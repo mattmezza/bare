@@ -17,11 +17,12 @@ def install(name, entry, output, cache):
     output.mkdir(parents=True, exist_ok=True)
     fingerprint = entry["sha256"]
     stamp = output / ".sha256"
-    if stamp.exists() and stamp.read_text() == fingerprint and all(
+    archive = cache / fingerprint
+    if archive.is_file() and stamp.exists() and stamp.read_text() == fingerprint and all(
         (output / filename).is_file() for filename in entry["files"]
     ):
+        stamp.touch()
         return
-    archive = cache / fingerprint
     if archive.exists():
         data = archive.read_bytes()
     else:

@@ -28,7 +28,7 @@ def main():
     # The archive was authenticated against the pinned SHA-256 by install().
     with tarfile.open(cache / lock["sha256"]) as archive:
         archive.extractall(args.output, filter="data")
-    (args.output / "libevent-release-2.1.13-stable").rename(source)
+    (args.output / f"libevent-release-{lock['version']}").rename(source)
     patch = ROOT / "third_party/libevent-connection-hook.patch"
     with patch.open("rb") as contents:
         subprocess.run(["patch", "-p1"], cwd=source, stdin=contents, check=True)
