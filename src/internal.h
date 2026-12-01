@@ -1,0 +1,57 @@
+#ifndef BARE_INTERNAL_H
+#define BARE_INTERNAL_H
+
+#include "bare.h"
+#include <stdatomic.h>
+
+#define BARE_LIMIT_HEADERS 64
+#define BARE_LIMIT_PARAMS 16
+#define BARE_LIMIT_RESPONSE_HEADERS 24
+#define BARE_LIMIT_TARGET 4096
+#define BARE_LIMIT_ALLOC (4 * 1024 * 1024)
+
+struct bare_allocation;
+
+struct bare_response {
+    int code;
+    const char *content_type;
+    bare_str body;
+    bare_header headers[BARE_LIMIT_RESPONSE_HEADERS];
+    size_t header_count;
+    bare_request *request;
+    bare_stream_next next;
+    bare_stream_close close;
+    void *stream_context;
+    unsigned tick_ms;
+};
+
+struct bare_request {
+    const bare_app *app;
+    bare_server *server;
+    const bare_route *route;
+    const void *actor;
+    bare_method method;
+    bare_str path, query, body;
+    bare_header headers[BARE_LIMIT_HEADERS];
+    bare_str params[BARE_LIMIT_PARAMS];
+    size_t header_count;
+    size_t max_response;
+    struct bare_allocation *allocations;
+    size_t bytes_allocated;
+    bare_response *response;
+    uint64_t id, deadline;
+    atomic_bool cancelled;
+};
+
+uint64_t bare_now_ms(void);
+void bare_request_init(bare_request *, const bare_app *, bare_method, size_t);
+void bare_request_clear(bare_request *);
+char *bare_copy(bare_request *, bare_str);
+bool bare_request_target(bare_request *, const char *);
+bool bare_add_request_header(bare_request *, const char *, const char *);
+bool bare_valid_header(const char *, const char *);
+bare_response *bare_dispatch(bare_request *);
+const char *bare_method_name(bare_method);
+int bare_status_http(bare_status);
+
+#endif

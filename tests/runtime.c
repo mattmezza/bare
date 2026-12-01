@@ -1,0 +1,201 @@
+#include "bare.h"
+
+#include <arpa/inet.h>
+#include <assert.h>
+#include <errno.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct {
+    atomic_bool entered, unblock, cancelled, host_done;
+    atomic_uint closed;
+    pthread_mutex_t mutex;
+    pthread_t main;
+    bare_host_task task;
+    void *argument;
+} fixture;
+
+static void pause_ms(void)
+{
+    struct timespec interval = {.tv_nsec = 1000000};
+    nanosleep(&interval, NULL);
+}
+
+static bare_response *ping(bare_request *request)
+{
+    return bare_reply(request, 200, "text/plain", BARE_STR("pong"));
+}
+
+static bare_response *hold(bare_request *request)
+{
+    fixture *state = bare_request_app_context(request);
+    atomic_store(&state->entered, true);
+    while (!atomic_load(&state->unblock)) {
+        if (bare_request_cancelled(request)) atomic_store(&state->cancelled, true);
+        pause_ms();
+    }
+    return ping(request);
+}
+
+static bare_stream_result heartbeat(void *context, bare_stream_buffer *buffer)
+{
+    (void)context;
+    memcpy(buffer->data, "data: alive\n\n", 13);
+    buffer->len = 13;
+    return BARE_STREAM_CHUNK;
+}
+
+static void stream_closed(void *context)
+{
+    fixture *state = context;
+    atomic_fetch_add(&state->closed, 1);
+}
+
+static bare_response *stream(bare_request *request)
+{
+    return bare_stream(request, "text/event-stream", 20, heartbeat, stream_closed,
+                       bare_request_app_context(request));
+}
+
+static bare_status dispatch_host(void *context, bare_host_task task, void *argument)
+{
+    fixture *state = context;
+    assert(!pthread_equal(pthread_self(), state->main));
+    pthread_mutex_lock(&state->mutex);
+    assert(!state->task);
+    state->task = task;
+    state->argument = argument;
+    pthread_mutex_unlock(&state->mutex);
+    return BARE_OK;
+}
+
+static void run_on_main(void *context)
+{
+    fixture *state = context;
+    assert(pthread_equal(pthread_self(), state->main));
+    atomic_store(&state->host_done, true);
+}
+
+static bare_response *host(bare_request *request)
+{
+    return bare_request_dispatch_host(request, run_on_main, bare_request_app_context(request))
+        == BARE_OK ? ping(request) : bare_error(request, BARE_INTERNAL);
+}
+
+static int send_request(const char *address, const char *method, const char *target,
+                        const char *extra)
+{
+    const char *port = strchr(address, ':') + 1;
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    assert(fd >= 0);
+    struct timeval timeout = {.tv_sec = 3};
+    assert(!setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)));
+    struct sockaddr_in remote = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
+                                 .sin_port = htons((uint16_t)atoi(port))};
+    assert(!connect(fd, (struct sockaddr *)&remote, sizeof(remote)));
+    char message[1024];
+    int len = snprintf(message, sizeof(message), "%s %s HTTP/1.1\r\nHost: %s\r\n%s",
+                       method, target, address, extra);
+    assert(write(fd, message, (size_t)len) == len);
+    return fd;
+}
+
+static void expect(int fd, const char *needle, bool close_fd)
+{
+    char response[4096] = {0};
+    size_t read_bytes = 0;
+    while (!strstr(response, needle) && read_bytes < sizeof(response) - 1) {
+        ssize_t n = read(fd, response + read_bytes, sizeof(response) - 1 - read_bytes);
+        if (n <= 0) break;
+        read_bytes += (size_t)n;
+    }
+    if (!strstr(response, needle)) fprintf(stderr, "Expected %s in %s\n", needle, response);
+    assert(strstr(response, needle));
+    if (close_fd) close(fd);
+}
+
+static void wait_flag(atomic_bool *flag)
+{
+    for (unsigned i = 0; i < 3000 && !atomic_load(flag); ++i) pause_ms();
+    assert(atomic_load(flag));
+}
+
+int main(void)
+{
+    fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+        {.method = BARE_GET, .path = "/hold", .access = BARE_PUBLIC, .handler = hold},
+        {.method = BARE_GET, .path = "/stream", .access = BARE_PUBLIC, .handler = stream},
+        {.method = BARE_GET, .path = "/host", .access = BARE_PUBLIC, .handler = host},
+        {.method = BARE_POST, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+    };
+    bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes), .context = &state};
+    const bare_route conflicting[] = {
+        {.method = BARE_GET, .path = "/thing/example", .access = BARE_PUBLIC, .handler = ping},
+        {.method = BARE_GET, .path = "/thing/{id}", .access = BARE_PUBLIC, .handler = ping},
+    };
+    assert(bare_app_check(&(bare_app){.routes = conflicting, .route_count = 2}) == BARE_CONFLICT);
+    bare_test_response response;
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/ping"},
+                             &response) == BARE_OK);
+    assert(response.code == 200 && !strcmp(response.body.data, "pong"));
+    bare_test_response_destroy(&response);
+
+    bare_server_options options = {.workers = 1, .queue_depth = 1, .max_body = 32,
+                                   .dispatch_to_host = dispatch_host, .host_context = &state};
+    bare_server *first, *second;
+    assert(bare_server_start(&app, &options, &first) == BARE_OK);
+    assert(bare_server_start(&app, NULL, &second) == BARE_OK);
+    const char *address = bare_server_address(first);
+    assert(strcmp(address, bare_server_address(second)));
+    expect(send_request(bare_server_address(second), "GET", "/ping", "\r\n"), "pong", true);
+    expect(send_request(address, "GET", "/ping", "Host: fake\r\n\r\n"), " 400 ", true);
+    expect(send_request(address, "POST", "/ping", "Content-Length: 0\r\n\r\n"), " 403 ", true);
+    expect(send_request(address, "POST", "/ping", "Content-Length: 999\r\n\r\n"), " 413 ", true);
+
+    int idle = send_request(address, "GET", "/stream", "\r\n");
+    expect(idle, "data: alive", false);
+    expect(send_request(address, "GET", "/ping", "\r\n"), "pong", true);
+    close(idle);
+    for (unsigned i = 0; i < 3000 && !atomic_load(&state.closed); ++i) pause_ms();
+    assert(atomic_load(&state.closed) == 1);
+
+    expect(send_request(address, "GET", "/host", "\r\n"), "pong", true);
+    assert(!atomic_load(&state.host_done));
+    pthread_mutex_lock(&state.mutex);
+    assert(state.task);
+    bare_host_task task = state.task;
+    void *argument = state.argument;
+    pthread_mutex_unlock(&state.mutex);
+
+    int worker = send_request(address, "GET", "/hold", "\r\n");
+    wait_flag(&state.entered);
+    int queued = send_request(address, "GET", "/ping", "\r\n");
+    for (unsigned i = 0; i < 3000 && !bare_server_metrics(first).queued; ++i) pause_ms();
+    assert(bare_server_metrics(first).queued == 1);
+    expect(send_request(address, "GET", "/ping", "\r\n"), " 503 ", true);
+    close(worker);
+    wait_flag(&state.cancelled);
+    assert(bare_server_stop(first, 10) == BARE_DEADLINE);
+    assert(bare_server_destroy(first) == BARE_BUSY);
+    atomic_store(&state.unblock, true);
+    assert(bare_server_stop(first, 10) == BARE_DEADLINE);
+    task(argument);
+    assert(atomic_load(&state.host_done));
+    assert(bare_server_stop(first, 2000) == BARE_OK);
+    assert(bare_server_metrics(first).rejected >= 1);
+    close(queued);
+    assert(bare_server_destroy(first) == BARE_OK);
+    assert(bare_server_stop(second, 2000) == BARE_OK);
+    assert(bare_server_destroy(second) == BARE_OK);
+    pthread_mutex_destroy(&state.mutex);
+    puts("runtime: dispatch, limits, streaming, disconnect, UI dispatch, multi-instance and stop pass");
+    return 0;
+}
