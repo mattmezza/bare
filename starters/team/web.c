@@ -1,5 +1,8 @@
 #include "app.h"
 #include "embedded.h"
+#ifdef BARE_DEV
+#include "dev.h"
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -8,10 +11,20 @@
 #define MARKUP(key, text) {.name = (key), .value = (text), .trusted_html = true}
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
 
+static const bare_templates *templates(bare_request *request)
+{
+#ifdef BARE_DEV
+    return app_dev_templates(request);
+#else
+    (void)request;
+    return &app_templates;
+#endif
+}
+
 static bare_status view(bare_request *request, const char *name, const bare_html_field *fields,
                         size_t count, bare_str *output)
 {
-    return bare_html_render(request, &app_templates, name, fields, count, output);
+    return bare_html_render(request, templates(request), name, fields, count, output);
 }
 
 static bare_response *page(bare_request *request, int code, bare_str title, bare_str content)
@@ -24,13 +37,20 @@ static bare_response *page(bare_request *request, int code, bare_str title, bare
         if (view(request, "session_controls", fields, COUNT(fields), &controls) != BARE_OK)
             return bare_error(request, BARE_INTERNAL);
     }
+    bare_str reload = {0};
+#ifdef BARE_DEV
+    reload = app_dev_injection(request);
+#endif
     const bare_html_field layout[] = {FIELD("title", title), MARKUP("content", content),
-        FIELD("locale", app_string(app->default_locale)), MARKUP("session_controls", controls)};
-    bare_response *response = bare_html(request, code, &app_templates, "layout", layout, COUNT(layout));
+        FIELD("locale", app_string(app->default_locale)), MARKUP("session_controls", controls), MARKUP("reload", reload)};
+    bare_response *response = bare_html(request, code, templates(request), "layout", layout, COUNT(layout));
     if (bare_htmx_vary(response) != BARE_OK) return bare_error(request, BARE_INTERNAL);
     bare_response_header(response, "Content-Security-Policy",
         "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     bare_response_header(response, "Referrer-Policy", "same-origin");
+#ifdef BARE_DEV
+    if (app_dev_cookie(request, response) != BARE_OK) return bare_error(request, BARE_INTERNAL);
+#endif
     return response;
 }
 
@@ -46,7 +66,7 @@ static bare_response *full(bare_request *request, int code, bare_str title, cons
 bare_response *web_error(bare_request *request, bare_status status)
 {
     const bare_route *route = bare_request_route(request);
-    if (route && route->api) return bare_error(request, status);
+    if (route && (route->api || route->access == BARE_API_TOKEN)) return bare_error(request, status);
     if (status == BARE_UNAUTHENTICATED) return bare_htmx_redirect(request, "/sign-in");
     int code;
     const char *message;
@@ -197,7 +217,8 @@ bare_response *web_list(bare_request *request)
             "&status=open" : "&status=draft";
         const bare_html_field fields[] = {FIELD("workspace", input.workspace_id),
             FIELD("after", issues[count - 1].value.issue_id), FIELD("limit", app_string(limit_text)),
-            FIELD("status_query", app_string(filter))};
+            FIELD("status_query", app_string(filter)),
+            FIELD("sort_query", app_string(app_equals(input.sort, "-slug") ? "&sort=-slug" : ""))};
         status = view(request, "next_page", fields, COUNT(fields), &next);
         if (status != BARE_OK) return web_error(request, status);
     }
@@ -224,7 +245,8 @@ static bare_response *render_issue(bare_request *request, issue_record *issue, i
     bare_status status = bare_db_read(app->db, request, role_tx, &query);
     if (status != BARE_OK) return web_error(request, status);
     bare_str editor = {0};
-    issue_policy policy = {.actor = *identity, .role = query.role, .action = ISSUE_WRITE};
+    issue_policy policy = {.actor = *identity, .workspace = issue->value.workspace_id,
+                           .role = query.role, .action = ISSUE_WRITE};
     if (issues_policy(&policy, issue)) {
         const bare_html_field fields[] = {FIELD("workspace", issue->value.workspace_id),
             FIELD("issue", issue->value.issue_id), FIELD("csrf", app_string(identity->csrf)),
@@ -236,7 +258,7 @@ static bare_response *render_issue(bare_request *request, issue_record *issue, i
         FIELD("visibility", app_string(issue->value.private ? "Private" : "Workspace")),
         FIELD("error", app_string(error)), MARKUP("editor", editor)};
     if (!bare_htmx_fragment(request)) return full(request, code, issue->value.title, "issue_form", fields, COUNT(fields));
-    bare_response *response = bare_html(request, code, &app_templates, "issue_form", fields, COUNT(fields));
+    bare_response *response = bare_html(request, code, templates(request), "issue_form", fields, COUNT(fields));
     return bare_htmx_vary(response) == BARE_OK ? response : bare_error(request, BARE_INTERNAL);
 }
 
@@ -392,5 +414,12 @@ static bare_response *asset(bare_request *request, const char *type, bare_str co
     return response;
 }
 
-bare_response *web_css(bare_request *request) { return asset(request, "text/css", app_css); }
+bare_response *web_css(bare_request *request)
+{
+#ifdef BARE_DEV
+    return bare_reply(request, 200, "text/css", app_dev_css(request));
+#else
+    return asset(request, "text/css", app_css);
+#endif
+}
 bare_response *web_htmx(bare_request *request) { return asset(request, "text/javascript", app_htmx); }

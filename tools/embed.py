@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate embedded assets and the ordered migration table."""
 import argparse
+import json
 from pathlib import Path
 import re
 
@@ -23,6 +24,16 @@ def migrations(folder):
     entries = list(sorted(folder.glob("*.sql")))
     if not entries:
         raise SystemExit(f"{folder}: add at least one migration")
+    manifest = folder / "steps.json"
+    steps = json.loads(manifest.read_text()) if manifest.is_file() else {}
+    if not isinstance(steps, dict) or set(steps) - {path.stem for path in entries}:
+        raise SystemExit(f"{manifest}: use existing migration identifiers")
+    for name, step in sorted(steps.items()):
+        if (not isinstance(step, dict) or set(step) != {"symbol", "version"} or
+            not isinstance(step["symbol"], str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,79}", step["symbol"]) or
+            not isinstance(step["version"], str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,80}", step["version"])):
+            raise SystemExit(f"{manifest}: {name}: invalid data step symbol or version")
+        lines.append(f'extern bare_status {step["symbol"]}(bare_tx *);')
     ids = set()
     for index, path in enumerate(entries):
         if not SAFE_MIGRATION.fullmatch(path.stem) or path.stem[:4] in ids:
@@ -31,7 +42,9 @@ def migrations(folder):
         lines.extend(data_array(f"migration_{index}", path))
     lines.append("const bare_migration app_migrations[] = {")
     for index, path in enumerate(entries):
-        lines.append(f'    {{.id = "{path.stem}", .sql = migration_{index}}},')
+        step = steps.get(path.stem)
+        hook = f', .step_version = "{step["version"]}", .data_step = {step["symbol"]}' if step else ""
+        lines.append(f'    {{.id = "{path.stem}", .sql = migration_{index}{hook}}},')
     lines.extend(["};", "const size_t app_migration_count = sizeof(app_migrations) / sizeof(*app_migrations);"])
     return lines
 

@@ -1,6 +1,10 @@
 #include "app.h"
+#ifdef BARE_DEV
+#include "dev.h"
+#endif
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
@@ -33,6 +37,23 @@ static bare_response *ready(bare_request *request)
     return bare_json(request, &health_output_spec, &health);
 }
 
+static bare_response *metrics(bare_request *request)
+{
+    bare_metrics m = bare_request_metrics(request);
+    char bytes[640];
+    int len = snprintf(bytes, sizeof(bytes),
+        "bare_requests_admitted_total %llu\nbare_requests_rejected_total %llu\n"
+        "bare_requests_completed_total %llu\nbare_requests_cancelled_total %llu\n"
+        "bare_connections_rejected_total %llu\nbare_requests_queued %llu\nbare_requests_active %llu\n"
+        "bare_streams_active %llu\nbare_connections_active %llu\n",
+        (unsigned long long)m.admitted, (unsigned long long)m.rejected,
+        (unsigned long long)m.completed, (unsigned long long)m.cancelled,
+        (unsigned long long)m.connection_rejects, (unsigned long long)m.queued,
+        (unsigned long long)m.active, (unsigned long long)m.streams, (unsigned long long)m.connections);
+    if (len <= 0 || (size_t)len >= sizeof(bytes)) return bare_error(request, BARE_INTERNAL);
+    return bare_reply(request, 200, "text/plain; version=0.0.4", (bare_str){bytes, (size_t)len});
+}
+
 static bare_response *openapi(bare_request *request)
 {
     app_state *state = bare_request_app_context(request);
@@ -57,6 +78,7 @@ static const bare_route routes[] = {
     API(BARE_GET, "/health/live", BARE_PUBLIC, empty_input_spec, health_output_spec, false, live),
     API(BARE_GET, "/health/ready", BARE_PUBLIC, empty_input_spec, health_output_spec, false, ready),
     WEB(BARE_GET, "/openapi.json", BARE_PUBLIC, NULL, openapi),
+    WEB(BARE_GET, "/metrics", BARE_API_TOKEN, NULL, metrics),
     API(BARE_GET, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
         issue_list_input_spec, issue_output_spec, true, issues_api_list),
     API(BARE_POST, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
@@ -83,6 +105,10 @@ static const bare_route routes[] = {
     WEB(BARE_POST, "/workspaces/{workspace_id}/members/{user_id}/transfer", BARE_WORKSPACE_MEMBER, &member_input_spec, web_transfer),
     WEB(BARE_GET, "/assets/app.css", BARE_PUBLIC, NULL, web_css),
     WEB(BARE_GET, "/assets/htmx.js", BARE_PUBLIC, NULL, web_htmx),
+#ifdef BARE_DEV
+    WEB(BARE_GET, "/__bare/reload.js", BARE_PUBLIC, NULL, app_dev_script),
+    WEB(BARE_GET, "/__bare/events", BARE_PUBLIC, NULL, app_dev_events),
+#endif
 #endif
 };
 
@@ -90,6 +116,9 @@ bare_app app_routes(app_state *state)
 {
     return (bare_app){.routes = routes, .route_count = COUNT(routes), .context = state,
         .authorize = app_authorize,
+#ifdef BARE_DEV
+        .before = app_dev_prepare,
+#endif
 #ifndef BARE_API_ONLY
         .on_error = web_error,
 #endif

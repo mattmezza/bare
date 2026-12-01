@@ -1,0 +1,230 @@
+#include "bare_drivers.h"
+
+#include <curl/curl.h>
+#include <limits.h>
+#include <stdio.h>
+#include <string.h>
+
+static bool endpoint(const bare_curl_endpoint *config, const char *scheme)
+{
+    if (!config || !config->endpoint || strlen(config->endpoint) > 1024 ||
+        strncmp(config->endpoint, scheme, strlen(scheme)) ||
+        strpbrk(config->endpoint, "?#@\\\r\n\t ") || config->timeout_ms > 60000 ||
+        (!config->username != !config->password)) return false;
+    const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
+    return version && version->ssl_version && !strncmp(version->ssl_version, "OpenSSL/", 8);
+}
+
+static int progress(void *context, curl_off_t total_in, curl_off_t current_in,
+                    curl_off_t total_out, curl_off_t current_out)
+{
+    (void)total_in; (void)current_in; (void)total_out; (void)current_out;
+    return context && bare_request_cancelled(context);
+}
+
+static bool configure(CURL *curl, const bare_curl_endpoint *config, const char *url,
+                      const char *protocol, const bare_request *request)
+{
+    unsigned timeout = config->timeout_ms ? config->timeout_ms : 5000;
+    if (request && bare_request_remaining_ms(request) < timeout)
+        timeout = bare_request_remaining_ms(request);
+    return timeout &&
+        curl_easy_setopt(curl, CURLOPT_URL, url) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, protocol) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)timeout) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)timeout) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, progress) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, (void *)request) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L) == CURLE_OK &&
+        (!config->ca_file || curl_easy_setopt(curl, CURLOPT_CAINFO, config->ca_file) == CURLE_OK) &&
+        (!config->username || (curl_easy_setopt(curl, CURLOPT_USERNAME, config->username) == CURLE_OK &&
+                              curl_easy_setopt(curl, CURLOPT_PASSWORD, config->password) == CURLE_OK));
+}
+
+static bare_status transfer_result(CURLcode result, const bare_request *request)
+{
+    if (request && bare_request_cancelled(request)) return BARE_CANCELLED;
+    if (result == CURLE_OPERATION_TIMEDOUT) return BARE_DEADLINE;
+    return result == CURLE_OK ? BARE_OK : BARE_IO;
+}
+
+typedef struct {
+    bare_blob_source source;
+    bare_blob_sink sink;
+    void *context;
+    size_t remaining;
+    bare_status status;
+} transfer_body;
+
+static size_t upload_blob(char *bytes, size_t size, size_t count, void *context)
+{
+    transfer_body *transfer = context;
+    if (size && count > SIZE_MAX / size) return CURL_READFUNC_ABORT;
+    size_t capacity = size * count;
+    if (capacity > transfer->remaining) capacity = transfer->remaining;
+    if (!capacity) return 0;
+    size_t length = 0;
+    transfer->status = transfer->source(transfer->context, bytes, capacity, &length);
+    if (transfer->status != BARE_OK) return CURL_READFUNC_ABORT;
+    if (!length || length > capacity) {
+        transfer->status = BARE_BAD_INPUT;
+        return CURL_READFUNC_ABORT;
+    }
+    transfer->remaining -= length;
+    return length;
+}
+
+static size_t download_blob(char *bytes, size_t size, size_t count, void *context)
+{
+    transfer_body *transfer = context;
+    if (size && count > SIZE_MAX / size) return CURL_WRITEFUNC_ERROR;
+    size_t length = size * count;
+    if (length > transfer->remaining) {
+        transfer->status = BARE_TOO_LARGE;
+        return CURL_WRITEFUNC_ERROR;
+    }
+    transfer->remaining -= length;
+    if (transfer->sink) {
+        transfer->status = transfer->sink(transfer->context, (bare_str){bytes, length});
+        if (transfer->status != BARE_OK) return CURL_WRITEFUNC_ERROR;
+    }
+    return length;
+}
+
+static bare_status s3_transfer(const bare_s3_options *options, const bare_request *request,
+                               bare_str key, transfer_body *transfer)
+{
+    char url[1200], signature[100];
+    int length = snprintf(url, sizeof(url), "%s/%.*s", options->connection.endpoint,
+                          (int)key.len, key.data);
+    if (length <= 0 || (size_t)length >= sizeof(url)) return BARE_INVALID;
+    length = snprintf(signature, sizeof(signature), "aws:amz:%s:s3", options->region);
+    if (length <= 0 || (size_t)length >= sizeof(signature)) return BARE_INVALID;
+    CURL *curl = curl_easy_init();
+    if (!curl) return BARE_INTERNAL;
+    transfer_body discarded = {.remaining = 65536};
+    bool ok = configure(curl, &options->connection, url, "https", request) &&
+        curl_easy_setopt(curl, CURLOPT_AWS_SIGV4, signature) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, download_blob) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, transfer->source ? &discarded : transfer) == CURLE_OK;
+    if (ok && transfer->source) {
+        ok = curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L) == CURLE_OK &&
+             curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)transfer->remaining) == CURLE_OK &&
+             curl_easy_setopt(curl, CURLOPT_READFUNCTION, upload_blob) == CURLE_OK &&
+             curl_easy_setopt(curl, CURLOPT_READDATA, transfer) == CURLE_OK;
+    }
+    CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
+    long status_code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
+    curl_easy_cleanup(curl);
+    if (transfer->status != BARE_OK) return transfer->status;
+    if (status_code == 404) return BARE_NOT_FOUND;
+    if (result == CURLE_OK && (status_code < 200 || status_code >= 300)) return BARE_IO;
+    if (result == CURLE_OK && transfer->source && transfer->remaining) return BARE_IO;
+    return transfer_result(result, request);
+}
+
+static bare_status s3_put(void *context, const bare_request *request, bare_str key,
+                          size_t length, bare_blob_source source, void *input)
+{
+    transfer_body transfer = {.source = source, .context = input, .remaining = length};
+    return s3_transfer(context, request, key, &transfer);
+}
+
+static bare_status s3_get(void *context, const bare_request *request, bare_str key,
+                          bare_blob_sink sink, void *output)
+{
+    const bare_s3_options *options = context;
+    transfer_body transfer = {.sink = sink, .context = output, .remaining = options->max_bytes};
+    return s3_transfer(options, request, key, &transfer);
+}
+
+bare_status bare_curl_s3(const bare_s3_options *options, bare_blob_driver *driver)
+{
+    if (!driver) return BARE_INVALID;
+    *driver = (bare_blob_driver){0};
+    if (!options || !endpoint(&options->connection, "https://") ||
+        !options->connection.username || !options->region || !options->max_bytes ||
+        options->max_bytes > INT64_MAX || strlen(options->region) > 63 ||
+        strspn(options->region, "0123456789abcdefghijklmnopqrstuvwxyz-") != strlen(options->region))
+        return BARE_INVALID;
+    *driver = (bare_blob_driver){(void *)options, s3_put, s3_get, options->max_bytes};
+    return BARE_OK;
+}
+
+static bool address(bare_str value)
+{
+    bool at = false;
+    for (size_t i = 0; i < value.len; ++i) {
+        char c = value.data[i];
+        if (c == '@' && !at && i && i + 1 < value.len) at = true;
+        else if (!c || !strchr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+_-", c))
+            return false;
+    }
+    return at;
+}
+
+static bool header(struct curl_slist **list, const char *name, bare_str value)
+{
+    char bytes[300];
+    int length = snprintf(bytes, sizeof(bytes), "%s: %.*s", name, (int)value.len, value.data);
+    if (length <= 0 || (size_t)length >= sizeof(bytes)) return false;
+    struct curl_slist *next = curl_slist_append(*list, bytes);
+    if (!next) return false;
+    *list = next;
+    return true;
+}
+
+static bare_status smtp_send(void *context, const bare_request *request, const bare_mail *mail)
+{
+    const bare_curl_endpoint *config = context;
+    if (!address(mail->from) || !address(mail->to)) return BARE_BAD_INPUT;
+    for (size_t i = 0; i < mail->subject.len; ++i) {
+        if ((unsigned char)mail->subject.data[i] >= 127) return BARE_BAD_INPUT;
+    }
+    char from[255] = {0}, to[255] = {0};
+    memcpy(from, mail->from.data, mail->from.len);
+    memcpy(to, mail->to.data, mail->to.len);
+    CURL *curl = curl_easy_init();
+    if (!curl) return BARE_INTERNAL;
+    struct curl_slist *recipients = curl_slist_append(NULL, to);
+    struct curl_slist *headers = NULL;
+    curl_mime *mime = curl_mime_init(curl);
+    curl_mimepart *part = mime ? curl_mime_addpart(mime) : NULL;
+    bool ok = recipients && part && header(&headers, "From", mail->from) &&
+        header(&headers, "To", mail->to) && header(&headers, "Subject", mail->subject) &&
+        configure(curl, config, config->endpoint, "smtps", request) &&
+        curl_mime_type(part, "text/plain; charset=UTF-8") == CURLE_OK &&
+        curl_mime_data(part, mail->body.data ? mail->body.data : "", mail->body.len) == CURLE_OK &&
+        curl_mime_encoder(part, "quoted-printable") == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_MAIL_FROM, from) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_MAIL_RCPT, recipients) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime) == CURLE_OK;
+    CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
+    curl_easy_cleanup(curl);
+    curl_mime_free(mime);
+    curl_slist_free_all(headers);
+    curl_slist_free_all(recipients);
+    return transfer_result(result, request);
+}
+
+bare_status bare_curl_smtp(const bare_curl_endpoint *config, bare_mail_driver *driver)
+{
+    if (!driver) return BARE_INVALID;
+    *driver = (bare_mail_driver){0};
+    if (!endpoint(config, "smtps://")) return BARE_INVALID;
+    *driver = (bare_mail_driver){(void *)config, smtp_send};
+    return BARE_OK;
+}
+
+const char *bare_curl_version(void)
+{
+    const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
+    return version ? version->version : NULL;
+}

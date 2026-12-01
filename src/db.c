@@ -192,7 +192,7 @@ static void release(bare_tx *transaction)
     free(transaction);
 }
 
-static bare_status begin(bare_db *db, const bare_request *request, bool write, bare_tx **out)
+static bare_status acquire(bare_db *db, const bare_request *request, bool write, bare_tx **out)
 {
     if (!db || !out) return BARE_INVALID;
     *out = NULL;
@@ -229,14 +229,21 @@ static bare_status begin(bare_db *db, const bare_request *request, bool write, b
                              .busy_until = until, .write = write};
     sqlite3_busy_handler(conn->sql, busy, transaction);
     sqlite3_progress_handler(conn->sql, 2000, progress, transaction);
-    int rc = transaction_control(transaction, write ? "BEGIN IMMEDIATE" : "BEGIN");
-    if (rc != SQLITE_OK) {
-        bare_status status = cancelled(transaction) ? BARE_CANCELLED : result(rc);
-        release(transaction);
-        return status;
-    }
     *out = transaction;
     return BARE_OK;
+}
+
+static bare_status begin(bare_db *db, const bare_request *request, bool write, bare_tx **out)
+{
+    bare_status status = acquire(db, request, write, out);
+    if (status != BARE_OK) return status;
+    bare_tx *transaction = *out;
+    int rc = transaction_control(transaction, write ? "BEGIN IMMEDIATE" : "BEGIN");
+    if (rc == SQLITE_OK) return BARE_OK;
+    status = cancelled(transaction) ? BARE_CANCELLED : result(rc);
+    release(transaction);
+    *out = NULL;
+    return status;
 }
 
 bare_status bare_tx_begin_read(bare_db *db, const bare_request *request, bare_tx **out)
@@ -567,6 +574,21 @@ bare_status bare_db_backup(bare_db *db, const char *destination)
     status = result(rc);
     if (status != BARE_OK) unlink(destination);
     return status;
+}
+
+bare_status bare_db_checkpoint(bare_db *db, bare_checkpoint *out)
+{
+    if (!out) return BARE_INVALID;
+    *out = (bare_checkpoint){.frames = -1, .checkpointed = -1};
+    bare_tx *transaction;
+    bare_status status = acquire(db, NULL, true, &transaction);
+    if (status != BARE_OK) return status;
+    uint64_t start = bare_now_ms();
+    int rc = sqlite3_wal_checkpoint_v2(transaction->connection->sql, "main", SQLITE_CHECKPOINT_PASSIVE,
+                                       &out->frames, &out->checkpointed);
+    out->elapsed_ms = bare_now_ms() - start;
+    release(transaction);
+    return result(rc);
 }
 
 const char *bare_db_version(void) { return sqlite3_libversion(); }

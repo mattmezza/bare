@@ -4,14 +4,19 @@
 #include "bare.h"
 #include "bare_db.h"
 #include "bare_jobs.h"
+#include "bare_identity.h"
 #include "contracts.gen.h"
 
 typedef struct {
     bare_db *db;
     bare_clock clock;
-    const char *broker_key, *issuer;
+    const char *broker_key, *issuer, *metrics_key;
     const char *default_locale;
     bool secure_cookie;
+    bare_identity_provider identity_provider; /* Optional trusted host adapter. */
+#ifdef BARE_DEV
+    const char *dev_directory, *dev_secret;
+#endif
 } app_state;
 
 typedef struct {
@@ -21,9 +26,7 @@ typedef struct {
 } actor;
 
 typedef enum { ROLE_NONE, ROLE_MEMBER, ROLE_ADMIN, ROLE_OWNER } workspace_role;
-typedef struct {
-    bare_str issuer, subject, email;
-} verified_identity;
+typedef bare_verified_identity verified_identity;
 
 typedef struct {
     issue_output value;
@@ -34,6 +37,7 @@ typedef struct {
 typedef enum { ISSUE_READ, ISSUE_WRITE, ISSUE_DELETE } issue_action;
 typedef struct {
     actor actor;
+    bare_str workspace;
     workspace_role role;
     issue_action action;
 } issue_policy;
@@ -56,6 +60,8 @@ bare_status app_jobs_list(bare_tx *, void *);
 bare_status app_identity_verify(bare_request *, verified_identity *);
 bare_status app_sign_in(app_state *, bare_request *, const verified_identity *, bare_str invitation,
                         char token[65], char workspace[41]);
+bare_status app_link_account(app_state *, bare_request *, const actor *,
+                             const verified_identity *, char rotated_token[65]);
 bare_status app_logout(app_state *, bare_request *, const actor *);
 bare_status app_bootstrap(app_state *, bare_str slug, bare_str name, const verified_identity *);
 bare_status app_invite(app_state *, bare_request *, const actor *, bare_str workspace,

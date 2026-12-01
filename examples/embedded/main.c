@@ -12,6 +12,7 @@ typedef struct {
     bare_host_task task;
     void *argument;
     unsigned count;
+    const char *token;
 } host_state;
 
 static bare_status dispatch_to_host(void *context, bare_host_task task, void *argument)
@@ -50,7 +51,8 @@ static bare_status authorize(bare_request *request, bare_access access)
 {
     (void)access;
     bare_str token = bare_request_header(request, "Authorization");
-    const char *expected = getenv("BARE_EMBED_TOKEN");
+    const host_state *host = bare_request_app_context(request);
+    const char *expected = host->token;
     size_t length = strlen(expected);
     if (token.len != length + 7 || memcmp(token.data, "Bearer ", 7)) {
         return BARE_UNAUTHENTICATED;
@@ -88,7 +90,7 @@ int main(void)
     sigaddset(&signals, SIGTERM);
     pthread_sigmask(SIG_BLOCK, &signals, NULL);
 
-    host_state host = {.mutex = PTHREAD_MUTEX_INITIALIZER};
+    host_state host = {.mutex = PTHREAD_MUTEX_INITIALIZER, .token = token};
     static const bare_route routes[] = {
         {.method = BARE_GET, .path = "/", .access = BARE_API_TOKEN, .handler = home},
         {.method = BARE_POST, .path = "/update", .access = BARE_API_TOKEN, .handler = update},

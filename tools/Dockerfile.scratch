@@ -1,0 +1,8 @@
+FROM scratch
+COPY app /app
+USER 65532:65532
+WORKDIR /data
+ENV BARE_DB=/data/app.db BARE_LISTEN=0.0.0.0:8080 BARE_STANDALONE=1
+EXPOSE 8080
+ENTRYPOINT ["/app"]
+CMD ["serve"]

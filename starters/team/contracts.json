@@ -9,6 +9,7 @@
     "workspace_id": {"type": "text", "max": 40, "source": "path"},
     "after": {"type": "text", "max": 40, "source": "query", "required": false},
     "limit": {"type": "i64", "source": "query", "required": false},
+    "sort": {"type": "text", "max": 8, "source": "query", "required": false},
     "status": {"type": "text", "max": 8, "source": "query", "required": false}
   }},
   "issue_update_input": {"kind": "input", "fields": {

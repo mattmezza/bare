@@ -30,6 +30,7 @@ struct bare_request {
     bare_server *server;
     const bare_route *route;
     const void *actor;
+    void *local;
     bare_method method;
     bare_str path, query, body;
     bare_header headers[BARE_LIMIT_HEADERS];

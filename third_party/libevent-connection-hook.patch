@@ -1,0 +1,61 @@
+--- a/http-internal.h
++++ b/http-internal.h
+@@ -167,6 +167,8 @@
+ 	void *gencbarg;
+ 	struct bufferevent* (*bevcb)(struct event_base *, void *);
+ 	void *bevcbarg;
++	int (*new_connection_cb)(struct evhttp_connection *, void *);
++	void *new_connection_arg;
+ 
+ 	struct event_base *base;
+ };
+--- a/include/event2/http.h
++++ b/include/event2/http.h
+@@ -297,6 +297,12 @@
+ EVENT2_EXPORT_SYMBOL
+ void evhttp_set_bevcb(struct evhttp *http,
+     struct bufferevent *(*cb)(struct event_base *, void *), void *arg);
++
++/** Observe incoming connections before parsing requests. Return nonzero to
++    close a connection immediately. The observer runs on the server base. */
++EVENT2_EXPORT_SYMBOL
++void evhttp_set_new_connection_cb(struct evhttp *,
++    int (*cb)(struct evhttp_connection *, void *), void *arg);
+ 
+ /**
+    Adds a virtual host to the http server.
+--- a/http.c
++++ b/http.c
+@@ -4411,6 +4411,11 @@
+ 	/* we need a connection object to put the http request on */
+ 	if (http->bevcb != NULL) {
+ 		bev = (*http->bevcb)(http->base, http->bevcbarg);
++		if (bev == NULL) {
++			mm_free(hostname);
++			mm_free(portname);
++			return (NULL);
++		}
+ 	}
+ 	evcon = evhttp_connection_base_bufferevent_new(
+ 		http->base, NULL, bev, hostname, atoi(portname));
+@@ -4506,10 +4511,19 @@
+ 	evcon->http_server = http;
+ 	TAILQ_INSERT_TAIL(&http->connections, evcon, next);
+ 
+-	if (evhttp_associate_new_request_with_connection(evcon) == -1)
++	if (evhttp_associate_new_request_with_connection(evcon) == -1 ||
++	    (http->new_connection_cb &&
++	     http->new_connection_cb(evcon, http->new_connection_arg)))
+ 		evhttp_connection_free(evcon);
+ }
+ 
++void
++evhttp_set_new_connection_cb(struct evhttp *http,
++    int (*cb)(struct evhttp_connection *, void *), void *arg)
++{
++	http->new_connection_cb = cb;
++	http->new_connection_arg = arg;
++}
+ 
+ /*
+  * Network helper functions that we do not want to export to the rest of

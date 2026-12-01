@@ -1,12 +1,30 @@
 ---
 name: bare
-description: Build and maintain bare C applications, including routes, persistence, authorization, rendering, jobs and Linux embedding. Use the installed bare version's headers, starter and verified commands for implementation.
+description: Build and maintain bare C applications using the bare CLI, typed contracts, SQLite migrations, htmx templates, workspace policies, durable jobs, and native embedding.
 ---
 
 # bare
 
 Framework version `0.1.0-dev`.
 
-Run `make test` from a bare framework checkout. See the [embedding recipe](references/embedding.md) for starting and stopping an instance from a host program.
+```sh
+bare new issues --starter team
+cd issues
+bare test
+./build/app migrate plan
+./build/app migrate apply
+bare dev
+```
 
-Keep route access explicit. Use request-owned allocations for borrowed views needed across a handler, and retain application context through successful server stop.
+Run `bare check` for route and generated-contract checks. Use `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` to locate a route and its input. The executable is `build/app`.
+
+Start with the closest recipe.
+
+- [Routes, JSON, htmx forms and scoped CRUD](references/feature.md)
+- [Schema, backfills, rollback and backups](references/schema.md)
+- [Broker login, invitation policy and denial tests](references/identity.md)
+- [Durable jobs and local mail capture](references/jobs.md)
+- [Embedding in a native or CUI host](references/embedding.md)
+- [Static build and deployment](references/deploy.md)
+
+Edit source contracts and templates. Generated C lives in `build/`. Branch on status at the call site and keep application authorization inside the service used by every transport.

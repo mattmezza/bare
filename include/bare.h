@@ -78,12 +78,15 @@ typedef struct {
     const char *listen_address; /* Numeric IPv4 and port. NULL means 127.0.0.1:0. */
     bare_exposure exposure;
     const char *host;           /* Exact HTTP Host. NULL uses the bound address. */
+    const char *tls_certificate, *tls_private_key; /* PEM. Both required for direct TLS. */
     const char *origin;         /* Required for unsafe loopback requests. NULL derives it. */
     unsigned workers;
     unsigned queue_depth;
     unsigned max_inflight;
+    unsigned max_connections;
     unsigned max_streams;
     unsigned timeout_ms;        /* Receive/send inactivity. */
+    unsigned receive_ms;        /* Absolute connection-to-request time. */
     unsigned handler_ms;        /* Queue + handler cooperative deadline. */
     unsigned send_ms;           /* Absolute response duration for ordinary responses. */
     unsigned stream_ms;         /* Absolute stream duration. */
@@ -97,7 +100,7 @@ typedef struct {
 
 typedef struct {
     uint64_t admitted, rejected, completed, cancelled;
-    uint64_t queued, active, streams;
+    uint64_t queued, active, streams, connections, connection_rejects;
 } bare_metrics;
 
 /* Lifecycle functions are serialized by the host. App, callbacks and contexts
@@ -108,6 +111,10 @@ bare_status bare_server_start(const bare_app *app, const bare_server_options *op
                               bare_server **out);
 const char *bare_server_address(const bare_server *server); /* Borrowed until destroy. */
 bare_metrics bare_server_metrics(bare_server *server);
+/* A metrics snapshot for handlers. The in-process harness returns zeros. */
+bare_metrics bare_request_metrics(const bare_request *request);
+const char *bare_http_version(void);
+bool bare_http_tls_enabled(void);
 /* Stop closes admission, signals cancellation and waits for workers and host
  * tasks. A deadline leaves the handle live. Retry stop while pumping the host. */
 bare_status bare_server_stop(bare_server *server, unsigned wait_ms);
@@ -127,6 +134,9 @@ bare_str bare_request_cookie(const bare_request *request, const char *name);
 void *bare_request_alloc(bare_request *request, size_t size);
 void bare_request_set_actor(bare_request *request, const void *actor);
 const void *bare_request_actor(const bare_request *request);
+/* Scratch context set by application middleware for this request only. */
+void bare_request_set_local(bare_request *, void *);
+void *bare_request_local(const bare_request *);
 uint64_t bare_request_id(const bare_request *request);
 unsigned bare_request_remaining_ms(const bare_request *request);
 bool bare_request_cancelled(const bare_request *request);

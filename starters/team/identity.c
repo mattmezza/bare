@@ -6,7 +6,7 @@
 typedef struct {
     const verified_identity *identity;
     const char *invitation_digest;
-    const char *session_digest, *csrf;
+    const char *session_digest, *csrf, *previous_digest;
     char *workspace;
     int64_t now, user;
 } login;
@@ -43,25 +43,34 @@ static bool valid_identity(const verified_identity *identity)
            !memchr(identity->subject.data, 0, identity->subject.len) && app_email(identity->email);
 }
 
-bare_status app_identity_verify(bare_request *request, verified_identity *identity)
+static bare_status broker_identity(void *context, bare_request *request, bare_verified_identity *identity)
 {
-    app_state *app = bare_request_app_context(request);
+    const app_state *app = context;
     bare_str marker = bare_request_header(request, "X-Bare-Broker");
     bare_str subject = bare_request_header(request, "X-Bare-Subject");
     bare_str email = bare_request_header(request, "X-Bare-Email");
 #ifdef BARE_TESTING
     /* The test executable uses real session issuance with a fixture identity. */
     if (app_equals(bare_request_header(request, "X-Test-Identity"), "invitee")) {
-        *identity = (verified_identity){BARE_STR("https://fixture.invalid"), BARE_STR("invitee"),
-                                        BARE_STR("invitee@example.test")};
+        *identity = (verified_identity){.issuer = BARE_STR("https://fixture.invalid"),
+            .subject = BARE_STR("invitee"), .email = BARE_STR("invitee@example.test")};
         return BARE_OK;
     }
 #endif
     if (!app->broker_key || !app->issuer || !marker.data ||
         marker.len != strlen(app->broker_key) ||
         CRYPTO_memcmp(marker.data, app->broker_key, marker.len)) return BARE_UNAUTHENTICATED;
-    *identity = (verified_identity){app_string(app->issuer), subject, email};
+    *identity = (verified_identity){.issuer = app_string(app->issuer), .subject = subject, .email = email};
     return valid_identity(identity) ? BARE_OK : BARE_UNAUTHENTICATED;
+}
+
+bare_status app_identity_verify(bare_request *request, verified_identity *identity)
+{
+    app_state *app = bare_request_app_context(request);
+    const bare_identity_provider provider = app->identity_provider.get ? app->identity_provider :
+        (bare_identity_provider){.get = broker_identity, .context = app};
+    bare_status status = bare_identity_verify(&provider, request, identity);
+    return status == BARE_OK && !valid_identity(identity) ? BARE_UNAUTHENTICATED : status;
 }
 
 static bare_status account_lookup(bare_tx *tx, const verified_identity *identity, int64_t *id)
@@ -119,6 +128,13 @@ static bare_status sign_in_tx(bare_tx *tx, void *context)
                                user, 1, read_workspace, pending->workspace);
         if (status != BARE_OK) return status;
     }
+    if (pending->previous_digest) {
+        const bare_value previous[] = {bare_text(app_string(pending->previous_digest)),
+                                       bare_i64(pending->user)};
+        status = bare_tx_exec(tx, "DELETE FROM sessions WHERE digest=?1 AND user_id=?2",
+                              previous, 2, NULL);
+        if (status != BARE_OK) return status;
+    }
     const bare_value session[] = {bare_text(app_string(pending->session_digest)), bare_i64(pending->user),
         bare_text(app_string(pending->csrf)), bare_i64(pending->now + 8 * 60 * 60)};
     return bare_tx_exec(tx, "INSERT INTO sessions(digest,user_id,csrf,expires_at) VALUES(?1,?2,?3,?4)",
@@ -131,18 +147,66 @@ bare_status app_sign_in(app_state *app, bare_request *request, const verified_id
     workspace[0] = '\0';
     if (!valid_identity(identity) || (app->issuer && !app_equals(identity->issuer, app->issuer)))
         return BARE_UNAUTHENTICATED;
-    char invitation_digest[65], digest[65], csrf[65];
+    char invitation_digest[65], digest[65], csrf[65], previous[65];
     if (invitation_token.len && !app_digest(invitation_token, invitation_digest)) return BARE_BAD_INPUT;
     if (app_secret(token) != BARE_OK || app_secret(csrf) != BARE_OK ||
         !app_digest(app_string(token), digest)) return BARE_INTERNAL;
+    bool rotate = request && app_digest(bare_request_cookie(request, "bare_session"), previous);
     login pending = {.identity = identity, .invitation_digest = invitation_token.len ? invitation_digest : NULL,
-        .session_digest = digest, .csrf = csrf, .workspace = workspace, .now = app_now(app)};
+        .session_digest = digest, .csrf = csrf, .previous_digest = rotate ? previous : NULL,
+        .workspace = workspace, .now = app_now(app)};
     bare_status status = bare_db_write(app->db, request, sign_in_tx, &pending);
     OPENSSL_cleanse(csrf, sizeof(csrf));
     if (status != BARE_OK) {
         OPENSSL_cleanse(token, 65);
         workspace[0] = '\0';
     }
+    return status;
+}
+
+typedef struct {
+    const actor *actor;
+    const verified_identity *identity;
+    const char *new_digest, *new_csrf;
+    int64_t now;
+} account_link;
+
+static bare_status link_tx(bare_tx *tx, void *context)
+{
+    account_link *link = context;
+    const bare_value session[] = {bare_text(app_string(link->actor->digest)),
+        bare_i64(link->actor->user_id), bare_i64(link->now)};
+    int64_t removed = 0;
+    bare_status status = bare_tx_exec(tx, "DELETE FROM sessions WHERE digest=?1 AND user_id=?2 AND expires_at>?3",
+                                     session, 3, &removed);
+    if (status != BARE_OK) return status;
+    if (!removed) return BARE_UNAUTHENTICATED;
+    const bare_value link_values[] = {bare_text(link->identity->issuer),
+        bare_text(link->identity->subject), bare_i64(link->actor->user_id)};
+    status = bare_tx_exec(tx, "INSERT INTO accounts(issuer,subject,user_id) VALUES(?1,?2,?3)",
+                          link_values, 3, NULL);
+    if (status != BARE_OK) return status;
+    const bare_value replacement[] = {bare_text(app_string(link->new_digest)),
+        bare_i64(link->actor->user_id), bare_text(app_string(link->new_csrf)), bare_i64(link->now + 28800)};
+    return bare_tx_exec(tx, "INSERT INTO sessions(digest,user_id,csrf,expires_at) VALUES(?1,?2,?3,?4)",
+                        replacement, 4, NULL);
+}
+
+bare_status app_link_account(app_state *app, bare_request *request, const actor *actor,
+                             const verified_identity *identity, char token[65])
+{
+    int64_t now = app_now(app);
+    if (!actor || actor->api || !actor->user_id || !valid_identity(identity) ||
+        (app->issuer && !app_equals(identity->issuer, app->issuer)) ||
+        identity->authenticated_at <= 0 || identity->authenticated_at > now ||
+        now - identity->authenticated_at > 120) return BARE_FORBIDDEN;
+    char digest[65], csrf[65];
+    if (app_secret(token) != BARE_OK || app_secret(csrf) != BARE_OK ||
+        !app_digest(app_string(token), digest)) return BARE_INTERNAL;
+    account_link link = {actor, identity, digest, csrf, now};
+    bare_status status = bare_db_write(app->db, request, link_tx, &link);
+    OPENSSL_cleanse(csrf, sizeof(csrf));
+    if (status != BARE_OK) OPENSSL_cleanse(token, 65);
     return status;
 }
 
@@ -217,11 +281,15 @@ bare_status app_authorize(bare_request *request, bare_access access)
         if (credential.len != 71 || memcmp(credential.data, "Bearer ", 7)) return BARE_UNAUTHENTICATED;
         credential = (bare_str){credential.data + 7, credential.len - 7};
     }
+    app_state *app = bare_request_app_context(request);
+    if (api && app_equals(bare_request_path(request), "/metrics")) {
+        return app->metrics_key && strlen(app->metrics_key) == 64 && CRYPTO_memcmp(credential.data, app->metrics_key, credential.len) == 0
+            ? BARE_OK : BARE_UNAUTHENTICATED;
+    }
     actor *identity = bare_request_alloc(request, sizeof(*identity));
     if (!identity) return BARE_INTERNAL;
     identity->api = api;
     if (!app_digest(credential, identity->digest)) return BARE_UNAUTHENTICATED;
-    app_state *app = bare_request_app_context(request);
     auth_query query = {.actor = identity, .workspace = bare_request_param(request, "workspace_id"),
                         .now = app_now(app), .membership = access == BARE_WORKSPACE_MEMBER};
     bare_status status = bare_db_read(app->db, request, authorize_tx, &query);

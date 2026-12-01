@@ -6,6 +6,10 @@
 #include <event2/bufferevent.h>
 #include <event2/event.h>
 #include <event2/http.h>
+#ifdef BARE_ENABLE_TLS
+#include <event2/bufferevent_ssl.h>
+#include <openssl/ssl.h>
+#endif
 #include <event2/keyvalq_struct.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -17,16 +21,29 @@
 #include <time.h>
 #include <unistd.h>
 
+typedef struct network_peer network_peer;
+
 typedef struct request_work {
     bare_request request;
     bare_server *server;
     struct request_work *next, *queued_next;
     struct evhttp_request *http, *orphan;
     struct event *peer_closed;
-    uint64_t received, started, finished, sending, next_tick;
+    uint64_t accepted, received, started, finished, sending, next_tick;
+    network_peer *peer;
     unsigned host_tasks;
+    int response_code;
     bool done, streaming, ending;
 } request_work;
+
+struct network_peer {
+    bare_server *server;
+    struct evhttp_connection *connection;
+    network_peer *next;
+    request_work *work;
+    uint64_t accepted;
+    bool complete_request;
+};
 
 struct bare_server {
     const bare_app *app;
@@ -34,6 +51,9 @@ struct bare_server {
     char address[32], host[256], origin[272];
     struct event_base *base;
     struct evhttp *http;
+#ifdef BARE_ENABLE_TLS
+    SSL_CTX *tls;
+#endif
     struct evhttp_bound_socket *listener;
     struct event *wake_event, *timer;
     int wake[2];
@@ -44,6 +64,7 @@ struct bare_server {
     pthread_cond_t changed;
     bool stopping, finished, joined;
     bare_metrics metrics;
+    network_peer *peers;
     request_work *head, *tail, *inflight;
     unsigned inflight_count;
 };
@@ -150,18 +171,56 @@ static void close_watch(request_work *work)
 static void connection_closed(struct evhttp_connection *connection, void *argument)
 {
     (void)connection;
-    request_work *work = argument;
-    close_watch(work);
-    work->orphan = work->http;
-    work->http = NULL;
-    atomic_store(&work->request.cancelled, true);
+    network_peer *peer = argument;
+    bare_server *server = peer->server;
+    if (peer->work) {
+        request_work *work = peer->work;
+        close_watch(work);
+        work->orphan = work->http;
+        work->http = NULL;
+        work->peer = NULL;
+        atomic_store(&work->request.cancelled, true);
+    }
+    network_peer **link = &server->peers;
+    while (*link != peer) link = &(*link)->next;
+    *link = peer->next;
+    pthread_mutex_lock(&server->mutex);
+    --server->metrics.connections;
+    pthread_mutex_unlock(&server->mutex);
+    free(peer);
+}
+
+static int accept_connection(struct evhttp_connection *connection, void *argument)
+{
+    bare_server *server = argument;
+    pthread_mutex_lock(&server->mutex);
+    if (server->stopping || server->metrics.connections >= server->options.max_connections) {
+        ++server->metrics.connection_rejects;
+        pthread_mutex_unlock(&server->mutex);
+        return -1;
+    }
+    network_peer *peer = calloc(1, sizeof(*peer));
+    if (!peer) {
+        ++server->metrics.connection_rejects;
+        pthread_mutex_unlock(&server->mutex);
+        return -1;
+    }
+    *peer = (network_peer){.server = server, .connection = connection,
+                          .next = server->peers, .accepted = bare_now_ms()};
+    server->peers = peer;
+    ++server->metrics.connections;
+    pthread_mutex_unlock(&server->mutex);
+    evhttp_connection_set_closecb(connection, connection_closed, peer);
+    return 0;
 }
 
 static void reply_complete(struct evhttp_request *http, void *argument)
 {
+    (void)http;
     request_work *work = argument;
     close_watch(work);
-    evhttp_connection_set_closecb(evhttp_request_get_connection(http), NULL, NULL);
+    work->peer->work = NULL;
+    work->peer = NULL;
     work->http = NULL;
 }
 
@@ -228,8 +287,12 @@ static int copy_request(request_work *work, struct evhttp_request *http)
     if (!host.data || strcmp(host.data, server->host)) {
         return 400;
     }
+    bare_str cookie = bare_request_header(request, "Cookie");
+    bare_str content_type = bare_request_header(request, "Content-Type");
+    bool form = content_type.data && (!strncasecmp(content_type.data, "application/x-www-form-urlencoded", 33) ||
+                                     !strncasecmp(content_type.data, "multipart/form-data", 19));
     if (request->method != BARE_GET &&
-        (server->options.exposure == BARE_LOOPBACK_ONLY || origin.data) &&
+        (server->options.exposure == BARE_LOOPBACK_ONLY || origin.data || cookie.data || form) &&
         (!origin.data || strcmp(origin.data, server->origin))) {
         return 403;
     }
@@ -249,6 +312,14 @@ static int copy_request(request_work *work, struct evhttp_request *http)
 static void receive_request(struct evhttp_request *http, void *argument)
 {
     bare_server *server = argument;
+    struct evhttp_connection *connection = evhttp_request_get_connection(http);
+    network_peer *peer = server->peers;
+    while (peer && peer->connection != connection) peer = peer->next;
+    if (!peer) {
+        simple_reply(http, 500);
+        return;
+    }
+    peer->complete_request = true;
     pthread_mutex_lock(&server->mutex);
     bool reject = server->stopping || server->metrics.queued >= server->options.queue_depth ||
                   server->inflight_count >= server->options.max_inflight;
@@ -269,6 +340,7 @@ static void receive_request(struct evhttp_request *http, void *argument)
                       server->options.max_response);
     work->server = server;
     work->request.server = server;
+    work->accepted = peer->accepted;
     work->received = bare_now_ms();
     work->request.deadline = work->received + server->options.handler_ms;
     int error = copy_request(work, http);
@@ -289,9 +361,9 @@ static void receive_request(struct evhttp_request *http, void *argument)
         return;
     }
     work->http = http;
+    work->peer = peer;
+    peer->work = work;
     evhttp_request_own(http);
-    struct evhttp_connection *connection = evhttp_request_get_connection(http);
-    evhttp_connection_set_closecb(connection, connection_closed, work);
     evhttp_request_set_on_complete_cb(http, reply_complete, work);
     if (event_base_get_features(server->base) & EV_FEATURE_EARLY_CLOSE) {
         int fd = bufferevent_getfd(evhttp_connection_get_bufferevent(connection));
@@ -320,6 +392,7 @@ static void send_response(request_work *work, uint64_t now, bool expired)
     bare_server *server = work->server;
     struct evhttp_request *http = work->http;
     work->sending = now;
+    work->response_code = expired ? 504 : 500;
     if (expired) {
         simple_reply(http, 504);
         return;
@@ -330,6 +403,7 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         return;
     }
 
+    work->response_code = response->code;
     struct evkeyvalq *headers = evhttp_request_get_output_headers(http);
     char id[32];
     snprintf(id, sizeof(id), "%llu", (unsigned long long)work->request.id);
@@ -360,6 +434,7 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         }
         pthread_mutex_unlock(&server->mutex);
         if (full) {
+            work->response_code = 503;
             evhttp_clear_headers(headers);
             simple_reply(http, 503);
             return;
@@ -374,6 +449,7 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         if (body) {
             evbuffer_free(body);
         }
+        work->response_code = 500;
         evhttp_clear_headers(headers);
         simple_reply(http, 500);
         return;
@@ -434,12 +510,14 @@ static void free_work(request_work *work, uint64_t now)
     }
     pthread_mutex_unlock(&server->mutex);
     if (server->options.log_requests) {
-        fprintf(stderr, "{\"request_id\":%llu,\"method\":\"%s\",\"queue_ms\":%llu,"
-                        "\"handler_ms\":%llu,\"send_ms\":%llu,\"cancelled\":%s}\n",
+        fprintf(stderr, "{\"request_id\":%llu,\"method\":\"%s\",\"receive_ms\":%llu,\"queue_ms\":%llu,"
+                        "\"handler_ms\":%llu,\"send_ms\":%llu,\"status\":%d,\"slow\":%s,\"cancelled\":%s}\n",
                 (unsigned long long)request->id, bare_method_name(request->method),
+                (unsigned long long)(work->received - work->accepted),
                 (unsigned long long)(work->started - work->received),
                 (unsigned long long)(work->finished - work->started),
                 (unsigned long long)(work->sending ? now - work->sending : 0),
+                work->response_code, now - work->accepted >= 250 ? "true" : "false",
                 cancelled ? "true" : "false");
     }
     bare_request_clear(request);
@@ -462,6 +540,15 @@ static void reactor_tick(evutil_socket_t fd, short events, void *argument)
         server->listener = NULL;
     }
     uint64_t now = bare_now_ms();
+    network_peer *peer = server->peers;
+    while (peer) {
+        network_peer *next = peer->next;
+        if (!peer->work && (stopping || (!peer->complete_request &&
+            now - peer->accepted >= server->options.receive_ms))) {
+            evhttp_connection_free(peer->connection);
+        }
+        peer = next;
+    }
     request_work **cursor = &server->inflight;
     while (*cursor) {
         request_work *work = *cursor;
@@ -526,6 +613,9 @@ static void release_server(bare_server *server)
     if (server->wake_event) event_free(server->wake_event);
     if (server->timer) event_free(server->timer);
     if (server->http) evhttp_free(server->http);
+#ifdef BARE_ENABLE_TLS
+    SSL_CTX_free(server->tls);
+#endif
     if (server->base) event_base_free(server->base);
     if (server->wake[0] >= 0) close(server->wake[0]);
     if (server->wake[1] >= 0) close(server->wake[1]);
@@ -545,8 +635,10 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     if (!o->workers) o->workers = 4;
     if (!o->queue_depth) o->queue_depth = 32;
     if (!o->max_inflight) o->max_inflight = 64;
+    if (!o->max_connections) o->max_connections = 128;
     if (!o->max_streams) o->max_streams = 16;
     if (!o->timeout_ms) o->timeout_ms = 5000;
+    if (!o->receive_ms) o->receive_ms = 10000;
     if (!o->handler_ms) o->handler_ms = 5000;
     if (!o->send_ms) o->send_ms = 5000;
     if (!o->stream_ms) o->stream_ms = 60000;
@@ -554,13 +646,15 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     if (!o->max_headers) o->max_headers = 16 * 1024;
     if (!o->max_response) o->max_response = 1024 * 1024;
 
-    if (o->workers > 128 || o->queue_depth > 4096 || o->max_inflight > 4096 ||
+    if (o->workers > 128 || o->queue_depth > 4096 || o->max_inflight > 4096 || o->max_connections > 4096 ||
         o->max_body > 1024 * 1024 || o->max_headers > 65536 || o->max_response > 1024 * 1024 ||
         o->max_response < 256 || (o->exposure != BARE_LOOPBACK_ONLY && o->exposure != BARE_STANDALONE) ||
         (o->host && (strlen(o->host) >= sizeof(server->host) || !bare_valid_header("Host", o->host))) ||
         (o->origin && (strlen(o->origin) >= sizeof(server->origin) || !bare_valid_header("Origin", o->origin)))) {
         return BARE_INVALID;
     }
+    if ((o->tls_certificate == NULL) != (o->tls_private_key == NULL) ||
+        (o->tls_certificate && !bare_http_tls_enabled())) return BARE_INVALID;
     const char *listen = o->listen_address ? o->listen_address : "127.0.0.1:0";
     char ip[INET_ADDRSTRLEN];
     const char *colon = strchr(listen, ':');
@@ -580,12 +674,46 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     return BARE_OK;
 }
 
+#ifdef BARE_ENABLE_TLS
+static struct bufferevent *tls_connection(struct event_base *base, void *argument)
+{
+    bare_server *server = argument;
+    SSL *ssl = SSL_new(server->tls);
+    if (!ssl) return NULL;
+    struct bufferevent *bev = bufferevent_openssl_socket_new(base, -1, ssl, BUFFEREVENT_SSL_ACCEPTING,
+                                                           BEV_OPT_CLOSE_ON_FREE);
+    if (!bev) SSL_free(ssl);
+    return bev;
+}
+
+static bare_status enable_tls(bare_server *server)
+{
+    server->tls = SSL_CTX_new(TLS_server_method());
+    if (!server->tls ||
+        !SSL_CTX_set_min_proto_version(server->tls, TLS1_2_VERSION) ||
+        SSL_CTX_use_certificate_chain_file(server->tls, server->options.tls_certificate) != 1 ||
+        SSL_CTX_use_PrivateKey_file(server->tls, server->options.tls_private_key, SSL_FILETYPE_PEM) != 1 ||
+        SSL_CTX_check_private_key(server->tls) != 1) return BARE_IO;
+    evhttp_set_bevcb(server->http, tls_connection, server);
+    return BARE_OK;
+}
+#endif
+
 static bare_status setup_http(bare_server *server, const struct sockaddr_in *address)
 {
     server->base = event_base_new();
     if (!server->base) return BARE_INTERNAL;
     server->http = evhttp_new(server->base);
     if (!server->http) return BARE_INTERNAL;
+    bool tls = server->options.tls_certificate != NULL;
+#ifdef BARE_ENABLE_TLS
+    if (tls) {
+        bare_status status = enable_tls(server);
+        if (status != BARE_OK) return status;
+    }
+#endif
+    server->options.tls_certificate = NULL;
+    server->options.tls_private_key = NULL;
     char ip[INET_ADDRSTRLEN];
     inet_ntop(AF_INET, &address->sin_addr, ip, sizeof(ip));
     server->listener = evhttp_bind_socket_with_handle(server->http, ip, ntohs(address->sin_port));
@@ -601,7 +729,7 @@ static bare_status setup_http(bare_server *server, const struct sockaddr_in *add
     if (server->options.origin) {
         snprintf(server->origin, sizeof(server->origin), "%s", server->options.origin);
     } else {
-        snprintf(server->origin, sizeof(server->origin), "http://%s", server->host);
+        snprintf(server->origin, sizeof(server->origin), "%s://%s", tls ? "https" : "http", server->host);
     }
     server->options.listen_address = server->address;
     server->options.host = server->host;
@@ -611,7 +739,10 @@ static bare_status setup_http(bare_server *server, const struct sockaddr_in *add
     evhttp_set_timeout_tv(server->http, &inactivity);
     evhttp_set_max_headers_size(server->http, (ev_ssize_t)server->options.max_headers);
     evhttp_set_max_body_size(server->http, (ev_ssize_t)server->options.max_body);
+    evhttp_set_allowed_methods(server->http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_PUT |
+                               EVHTTP_REQ_PATCH | EVHTTP_REQ_DELETE);
     evhttp_set_gencb(server->http, receive_request, server);
+    evhttp_set_new_connection_cb(server->http, accept_connection, server);
     if (pipe2(server->wake, O_NONBLOCK | O_CLOEXEC)) return BARE_IO;
     server->wake_event = event_new(server->base, server->wake[0], EV_READ | EV_PERSIST,
                                    reactor_tick, server);
@@ -686,6 +817,17 @@ bare_status bare_server_start(const bare_app *app, const bare_server_options *op
     return BARE_OK;
 }
 
+const char *bare_http_version(void) { return event_get_version(); }
+
+bool bare_http_tls_enabled(void)
+{
+#ifdef BARE_ENABLE_TLS
+    return true;
+#else
+    return false;
+#endif
+}
+
 const char *bare_server_address(const bare_server *server) { return server->address; }
 
 bare_metrics bare_server_metrics(bare_server *server)
@@ -694,6 +836,11 @@ bare_metrics bare_server_metrics(bare_server *server)
     bare_metrics metrics = server->metrics;
     pthread_mutex_unlock(&server->mutex);
     return metrics;
+}
+
+bare_metrics bare_request_metrics(const bare_request *request)
+{
+    return request && request->server ? bare_server_metrics(request->server) : (bare_metrics){0};
 }
 
 bare_status bare_server_stop(bare_server *server, unsigned wait_ms)

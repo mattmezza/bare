@@ -1,0 +1,7 @@
+# Set up login and workspace authorization
+
+Use [identity.c](../../../starters/team/identity.c) for broker identity handling, invite-only provisioning, sessions and memberships. The [deployment guide](../../../docs/deployment.md) gives Google-compatible broker and Caddy configuration. Google supplies a verified issuer and subject. Email is used as invitation contact data.
+
+Pass a verified identity to the provisioning transaction. Keep membership and resource checks in the application service. Pass the typed actor, action and current workspace role into `issues_policy`. Check field-level rules before the mutation, within the same write transaction. The [test fixture](../../../starters/team/tests.c) demonstrates an owner, an invitee and a second workspace. Exercise both direct access and scoped lists.
+
+Verify credential-free with `bare test`. Credentialed broker callbacks need the separate deployment lane.

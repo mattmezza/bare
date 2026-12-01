@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Benchmark mixed authenticated issue requests against the real HTTP app."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+ISSUES = "/workspaces/acme/issues"
+API = "/api" + ISSUES
+
+
+def percentile(values, portion):
+    return round(sorted(values)[max(0, math.ceil(portion * len(values)) - 1)] / 1_000_000, 3)
+
+
+def process_stats(pid):
+    stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
+    status = Path(f"/proc/{pid}/status").read_text()
+    peak = int(re.search(r"^VmHWM:\s+(\d+)", status, re.MULTILINE)[1])
+    rss = int(re.search(r"^VmRSS:\s+(\d+)", status, re.MULTILINE)[1])
+    return cpu, rss, peak
+
+
+def benchmark(app, requests, clients, cpus):
+    with tempfile.TemporaryDirectory(prefix="bare-benchmark-") as directory:
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        origin = f"http://127.0.0.1:{port}"
+        broker_key = "local-benchmark-secret-" * 3
+        environment = dict(os.environ, BARE_DB=str(Path(directory) / "app.db"), BARE_LOG_REQUESTS="0",
+                           BARE_INSECURE_LOOPBACK="1", BARE_LISTEN=f"127.0.0.1:{port}",
+                           BARE_BROKER_KEY=broker_key, BARE_OIDC_ISSUER="https://benchmark.invalid")
+
+        def run(*args):
+            return subprocess.check_output([app, *args], env=environment, text=True).strip()
+
+        run("migrate", "apply")
+        run("bootstrap", "acme", "Acme", "https://benchmark.invalid", "benchmark", "bench@example.test")
+        token = run("token", "acme", "1")
+        affinity = sorted(os.sched_getaffinity(0))[:cpus]
+        command = ["taskset", "-c", ",".join(str(cpu) for cpu in affinity), app, "serve"]
+        with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True) as server:
+            try:
+                assert server.stdout.readline().startswith("listening ")
+                def call(method, path, headers, body=None):
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    try:
+                        connection.request(method, path, body, headers)
+                        response = connection.getresponse()
+                        return response.status, response.getheaders(), response.read()
+                    finally:
+                        connection.close()
+
+                broker = {"X-Bare-Broker": broker_key, "X-Bare-Subject": "benchmark",
+                          "X-Bare-Email": "bench@example.test", "Origin": origin,
+                          "Content-Type": "application/x-www-form-urlencoded"}
+                code, headers, _ = call("POST", "/auth/login", broker, "invitation=")
+                assert code == 303
+                cookie = next(value.split(";", 1)[0] for key, value in headers if key.lower() == "set-cookie")
+                html = {"Cookie": cookie, "HX-Request": "true", "HX-Request-Type": "partial"}
+                api = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Origin": origin}
+                for index in range(100):
+                    payload = json.dumps({"issue_id": f"issue-{index:03}", "title": f"Initial {index}"})
+                    code, _, _ = call("POST", API, api, payload)
+                    assert code == 200
+                barrier = threading.Barrier(clients)
+                def load(client):
+                    latencies, failures = [], {}
+                    barrier.wait(timeout=10)
+                    for index in range(client, requests, clients):
+                        issue = f"issue-{index % 100:03}"
+                        start = time.perf_counter_ns()
+                        try:
+                            if index % 10 < 7:
+                                status, _, body = call("GET", f"{ISSUES}/{issue}", html)
+                                if status == 200 and b'id="issue-editor"' not in body:
+                                    status = "missing_fragment"
+                            elif index % 10 < 9:
+                                status, _, _ = call("GET", API + "?limit=20", api)
+                            else:
+                                status, _, _ = call("PATCH", f"{API}/{issue}", api,
+                                                    json.dumps({"title": f"Changed {index}"}))
+                        except (OSError, http.client.HTTPException) as error:
+                            status = type(error).__name__
+                        latencies.append(time.perf_counter_ns() - start)
+                        if status != 200:
+                            failures[str(status)] = failures.get(str(status), 0) + 1
+                    return latencies, failures
+
+                before, _, _ = process_stats(server.pid)
+                start = time.perf_counter()
+                with ThreadPoolExecutor(max_workers=clients) as pool:
+                    results = list(pool.map(load, range(clients)))
+                elapsed = time.perf_counter() - start
+                after, rss, peak = process_stats(server.pid)
+                milliseconds = [value for values, _ in results for value in values]
+                failures = {}
+                for _, errors in results:
+                    for key, count in errors.items():
+                        failures[key] = failures.get(key, 0) + count
+                return {"requests": requests, "clients": clients, "server_cpus": affinity,
+                        "workers": 4, "queue_depth": 32, "connection_limit": 128,
+                        "database": "SQLite WAL synchronous=FULL, seeded with 100 issues",
+                        "mix": "70% HTML fragments, 20% JSON lists, 10% JSON writes plus job enqueue",
+                        "duration_seconds": round(elapsed, 3), "requests_per_second": round(requests / elapsed, 1),
+                        "p50_ms": percentile(milliseconds, 0.50), "p95_ms": percentile(milliseconds, 0.95),
+                        "p99_ms": percentile(milliseconds, 0.99),
+                        "server_cpu_seconds": round(after - before, 3), "rss_kib": rss,
+                        "peak_rss_kib": peak, "failures": failures,
+                        "passive_checkpoint_after_load": json.loads(run("checkpoint"))}
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("--requests", type=int, default=5000)
+    parser.add_argument("--clients", type=int, default=8)
+    parser.add_argument("--cpus", type=int, default=2)
+    args = parser.parse_args()
+    print(json.dumps(benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus), indent=2))
+
+
+if __name__ == "__main__":
+    main()

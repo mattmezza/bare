@@ -5,12 +5,14 @@ CC ?= cc
 PYTHON ?= python3
 CFLAGS ?= -O2 -g
 PKG_CONFIG ?= pkg-config
-EVENT_LIBS ?= $(shell $(PKG_CONFIG) --libs libevent)
+ifneq ($(filter 1,$(TLS) $(NETWORK)),)
+TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
+endif
 CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
 
 override CPPFLAGS += -D_GNU_SOURCE -I$(BARE_HOME)/include -I$(BUILD) -I.
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
-override LDLIBS += $(EVENT_LIBS) $(CRYPTO_LIBS) -pthread -lm
+override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
@@ -22,7 +24,17 @@ else
 SOURCES += web.c
 GENERATED += $(BUILD)/assets.gen.c
 endif
+ifeq ($(DEV),1)
+ifneq ($(PROFILE),native)
+$(error DEV=1 requires the native profile)
+endif
+SOURCES += dev.c
+override CPPFLAGS += -DBARE_DEV
+endif
 ifeq ($(TESTING),1)
+ifeq ($(PROFILE),static)
+$(error TESTING=1 is unavailable in the static profile)
+endif
 override CPPFLAGS += -DBARE_TESTING
 endif
 OBJECTS = $(addprefix $(BUILD)/,$(SOURCES:.c=.o)) $(GENERATED:.c=.o)
@@ -33,10 +45,18 @@ all: $(BUILD)/app
 $(BUILD):
 	mkdir -p $@
 
+$(BUILD)/configuration: FORCE | $(BUILD)
+	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(DEV)' '$(TESTING)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(LDFLAGS)' '$(LDLIBS)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+$(BUILD)/assets.list: FORCE | $(BUILD)
+	@printf '%s\n' $(wildcard templates/*.html) $(wildcard migrations/*.sql migrations/steps.json) > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
 $(BUILD)/contracts.gen.h $(BUILD)/contracts.gen.c &: contracts.json $(BARE_HOME)/tools/contracts.py | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/contracts.py contracts.json $(BUILD)
 
-$(BUILD)/migrations.gen.c: $(wildcard migrations/*.sql) $(BARE_HOME)/tools/embed.py | $(BUILD)
+$(BUILD)/migrations.gen.c: $(BUILD)/assets.list $(wildcard migrations/*.sql migrations/steps.json) $(BARE_HOME)/tools/embed.py | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --migrations migrations
 
 $(BUILD)/htmx/.sha256: $(BARE_HOME)/tools/dependencies.py $(BARE_HOME)/third_party/versions.json | $(BUILD)
@@ -47,20 +67,20 @@ TAILWIND_STAMP = $(BARE_HOME)/tools/frontend/node_modules/.package-lock.json
 $(TAILWIND_STAMP): $(BARE_HOME)/tools/frontend/package-lock.json
 	npm --prefix $(BARE_HOME)/tools/frontend ci --no-audit --no-fund
 
-$(BUILD)/app.css: assets/app.css $(wildcard templates/*.html) $(TAILWIND_STAMP) | $(BUILD)
+$(BUILD)/app.css: $(BUILD)/assets.list assets/app.css $(wildcard templates/*.html) $(TAILWIND_STAMP) | $(BUILD)
 	NODE_PATH=$(abspath $(BARE_HOME)/tools/frontend/node_modules) $(TAILWIND) -i assets/app.css -o $@ --minify
 
-$(BUILD)/assets.gen.c: $(wildcard templates/*.html) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
+$(BUILD)/assets.gen.c: $(BUILD)/assets.list $(wildcard templates/*.html) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
 	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js
 
-$(BUILD)/%.o: %.c $(BUILD)/contracts.gen.h
+$(BUILD)/%.o: %.c $(BUILD)/contracts.gen.h $(BUILD)/configuration
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -MMD -MP -c $< -o $@
 
-$(BUILD)/%.gen.o: $(BUILD)/%.gen.c
+$(BUILD)/%.gen.o: $(BUILD)/%.gen.c $(BUILD)/configuration
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BARE_LIB): FORCE
-	$(MAKE) -C $(BARE_HOME) BUILD=$(BARE_LIB_DIR) PROFILE=$(PROFILE) CC="$(CC)" CFLAGS="$(filter-out -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread,$(CFLAGS))" $@
+	$(MAKE) -C $(BARE_HOME) BUILD=$(BARE_LIB_DIR) PROFILE=$(PROFILE) TLS=$(TLS) NETWORK=$(NETWORK) CC="$(CC)" CFLAGS="$(filter-out -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread,$(CFLAGS))" $@
 
 $(BUILD)/app: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@

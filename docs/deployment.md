@@ -1,0 +1,66 @@
+# Deployment
+
+Use an isolated Linux service account and a local writable SQLite directory. Run a desktop host's public web process separately. If the web process requires desktop operations, define an authenticated local IPC boundary limited to those operations.
+
+## Bare Linux host
+
+```sh
+make
+export PATH="$PWD/build:$PATH"
+bare new issues --starter team
+cd issues
+bare build --profile static
+install -d -m 700 data mail
+export BARE_DB="$PWD/data/app.db"
+export BARE_MAIL_DIR="$PWD/mail"
+./build/static/app migrate plan
+./build/static/app migrate apply
+./build/static/app version --json
+./build/static/app serve
+```
+
+The default listener is `127.0.0.1:8080`. Configure `BARE_HOST` as the exact Host the proxy forwards and `BARE_ORIGIN` as the external HTTPS origin. Preserve the HTTPS origin for browser writes. Configure secrets in the service environment using your deployment secret manager. Use Caddy for TLS termination in the default profile. Read the [release gates](release.md) for profile coverage.
+
+## Caddy and broker
+
+Use a dedicated OAuth2 Proxy instance with the generic `oidc` provider and a registered redirect URI `https://issues.example.com/oauth2/callback`. For Google use the issuer `https://accounts.google.com`. For a standards-compliant broker use its verified issuer and discovery URL. If evaluating Humux, first confirm it provides discovery and signed ID tokens with stable subject, verified email and nonce checks.
+
+Configure S256 PKCE, an explicit issuer, audience, secure encrypted cookies, and nonce verification. Set `oidc_insecure_skip_nonce=false` by using the broker's documented `--insecure-oidc-skip-nonce=false` flag. Set `--set-xauthrequest=true` and confirm the pinned broker maps `X-Auth-Request-User` to OIDC `sub`, and `X-Auth-Request-Email` to verified `email`. Do this before allowing invitation provisioning. Keep issuer verification enabled. Use a cookie lifetime suitable for the organization's sign-in policy. OAuth2 Proxy manages its own provider callback, state, token and nonce validation. The preview's adapter trusts the broker over the configured local proxy hop.
+
+Set `BARE_OIDC_ISSUER`, `BARE_BROKER_KEY` (at least 32 random characters), `BARE_HOST=issues.example.com` and `BARE_ORIGIN=https://issues.example.com` for the app. Set the same broker key in Caddy's environment.
+
+Use the repository [Caddyfile](../config/Caddyfile) with Caddy 2.11.9 and OAuth2 Proxy 7.15.6. Set `BARE_EDGE_HOST` to the public host. The two upstreams default to loopback.
+
+Bootstrap a workspace with the operator command `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Create a one-time code with `app invite WORKSPACE EMAIL member` and deliver it to the invitee through your usual channel. Browser login and logout use local, revocable sessions. The workspace role is re-read in the resource transaction. API requests instead use a workspace-bound bearer credential from `app token WORKSPACE USER_ID`; the starter issues credentials for 24 hours.
+
+Credentialed lane: complete a Google login and a broker login, including a new invitation and an existing account. Verify the issuer, stable subject and verified email reaching the app. Exercise altered state, replayed callback, wrong audience, expired token, a common-email different subject, and direct requests with forged identity headers. Use the provider/broker logs for callback failures and the app response for local decisions. The repository runs local fixture tests for app-side behavior. This lane requires a configured broker, DNS, TLS and provider credentials.
+
+References: [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/), [Caddy forward authentication](https://caddyserver.com/docs/caddyfile/directives/forward_auth).
+
+## Scratch image
+
+Use the scratch Dockerfile with `build/static/` as the context. Mount a volume owned by UID/GID 65532 at `/data` and apply the migration as that user. Set `BARE_HOST` and `BARE_ORIGIN` at runtime. Put the backend on a private network with Caddy. Keep the root filesystem read-only and give the process access only to its own data. For the optional networking profile, mount a verified CA bundle at runtime. [Scratch Dockerfile](../tools/Dockerfile.scratch)
+
+## Restore a pre-migration snapshot
+
+Run `app backup /private/path/before.db` while the service is live, and confirm the file opens and returns the expected migration status. Stop the server and worker before a destructive operation. To restore, create a new private data directory, copy the backup to a fresh database filename, and point `BARE_DB` at that restored file. Use the application version that matches the restored ledger. Run `app migrate status` before starting the matching server and worker. Preserve the original database and its sidecars for recovery. The integration tests open and upgrade a pre-migration snapshot.
+
+## Optional direct HTTPS and external drivers
+
+Build the optional libevent TLS transport and trimmed OpenSSL-based libcurl adapters with these commands from the checkout.
+
+```sh
+make -C starters/team TLS=1 NETWORK=1 BUILD="$PWD/build/network/team" BARE_LIB_DIR="$PWD/build/network/lib" test
+make TLS=1 NETWORK=1 BUILD="$PWD/build/network/lib" network-probe
+python3 tools/tls_smoke.py build/network/team/app build/network/lib/network-probe
+```
+
+Set `BARE_TLS_CERT` to a PEM certificate chain and `BARE_TLS_KEY` to its matching private key before starting a TLS-enabled app. Provision and rotate those files as part of service deployment. `BARE_HOST` and `BARE_ORIGIN` must match the name and HTTPS origin clients use. The direct listener speaks HTTP/1.1. Use Caddy for public HTTP/2 and HTTP/3.
+
+For the static optional profile, set `BARE_STATIC_TLS=1 BARE_STATIC_NETWORK=1 BARE_STATIC_SUFFIX=-network` and run `bare build --profile static`. Mount a runtime CA bundle at `/etc/ssl/certs/ca-certificates.crt` or pass the CA path in a driver configuration. The optional I/O adapters should run in the separate worker or other bounded integration capacity. Their operations are synchronous and honor request cancellation when supplied.
+
+From the framework checkout, `tools/scratch-network-smoke.sh` tests the static TLS listener and runs the static SMTP and S3 probes as UID 65532 in a read-only `scratch` container.
+
+The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
+
+Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer credential on `/metrics`. Give it to the monitoring service. Health routes expose a short status. Structured request logs include request ID, HTTP method, status, reception, queue, handler and send durations. They omit request targets, body data and credentials.

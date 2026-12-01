@@ -3,24 +3,45 @@
     "version": "2.1.13-stable",
     "url": "https://codeload.github.com/libevent/libevent/tar.gz/refs/tags/release-2.1.13-stable",
     "sha256": "1a0885e17dc78afbaeddf13cf849f9238bbc24acdc178464a0d1934d7c5ffbd5",
-    "files": {"LICENSE": "libevent-release-2.1.13-stable/LICENSE"}
+    "files": {
+      "LICENSE": "libevent-release-2.1.13-stable/LICENSE"
+    }
   },
   "sqlite": {
     "version": "3.54.1",
     "url": "https://sqlite.org/2026/sqlite-amalgamation-3540100.zip",
     "sha256": "0a9c8e34352dad46006aa82836d5383bff9dc6bc9ce5a60553c05aa30e6ad1f9",
-    "files": {"sqlite3.c": "sqlite-amalgamation-3540100/sqlite3.c", "sqlite3.h": "sqlite-amalgamation-3540100/sqlite3.h", "sqlite3ext.h": "sqlite-amalgamation-3540100/sqlite3ext.h"}
+    "files": {
+      "sqlite3.c": "sqlite-amalgamation-3540100/sqlite3.c",
+      "sqlite3.h": "sqlite-amalgamation-3540100/sqlite3.h",
+      "sqlite3ext.h": "sqlite-amalgamation-3540100/sqlite3ext.h"
+    }
   },
   "yyjson": {
     "version": "0.12.0",
     "url": "https://codeload.github.com/ibireme/yyjson/tar.gz/refs/tags/0.12.0",
     "sha256": "b16246f617b2a136c78d73e5e2647c6f1de1313e46678062985bdcf1f40bb75d",
-    "files": {"yyjson.c": "yyjson-0.12.0/src/yyjson.c", "yyjson.h": "yyjson-0.12.0/src/yyjson.h", "LICENSE": "yyjson-0.12.0/LICENSE"}
+    "files": {
+      "yyjson.c": "yyjson-0.12.0/src/yyjson.c",
+      "yyjson.h": "yyjson-0.12.0/src/yyjson.h",
+      "LICENSE": "yyjson-0.12.0/LICENSE"
+    }
   },
   "htmx": {
     "version": "4.0.2",
     "url": "https://registry.npmjs.org/htmx.org/-/htmx.org-4.0.2.tgz",
     "sha256": "4364721f369c5addcd305bb74f3ae48147e688cdcb02b004e0f9289abce5d1ae",
-    "files": {"htmx.js": "package/dist/htmx.esm.min.js", "LICENSE": "package/LICENSE"}
+    "files": {
+      "htmx.js": "package/dist/htmx.esm.min.js",
+      "LICENSE": "package/LICENSE"
+    }
+  },
+  "curl": {
+    "version": "8.23.0",
+    "url": "https://curl.se/download/curl-8.23.0.tar.xz",
+    "sha256": "8dadd7d2536a314f982ad05a651b713f426bf7d02cc2c76cffb9796f2218e6c5",
+    "files": {
+      "COPYING": "curl-8.23.0/COPYING"
+    }
   }
 }

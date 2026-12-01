@@ -1,0 +1,61 @@
+#include "bare_contract.h"
+#include "bare_html.h"
+
+#include <stdint.h>
+#include <string.h>
+
+typedef struct { bare_str text; bool flag, has_flag; } input;
+
+static const bare_field fields[] = {
+    {.name = "text", .type = BARE_FIELD_TEXT, .source = BARE_BODY_FIELD,
+     .offset = offsetof(input, text), .presence_offset = SIZE_MAX, .max_bytes = 4096},
+    {.name = "flag", .type = BARE_FIELD_BOOL, .source = BARE_BODY_FIELD,
+     .offset = offsetof(input, flag), .presence_offset = offsetof(input, has_flag)},
+};
+static const bare_contract contract = {
+    .name = "input", .source = __FILE__, .size = sizeof(input),
+    .fields = fields, .count = sizeof(fields) / sizeof(*fields),
+};
+
+static bare_response *bind_input(bare_request *request)
+{
+    input decoded;
+    bare_status status = bare_bind(request, &contract, &decoded);
+    if (status != BARE_OK) return bare_error(request, status);
+    return bare_reply(request, 200, "text/plain", decoded.text);
+}
+
+static bare_response *render_template(bare_request *request)
+{
+    const bare_template content[] = {
+        {.name = "fuzz", .content = bare_request_body(request)},
+    };
+    const bare_html_field defaults[] = {
+        {.name = "field", .value = {"<>&\"", 4}},
+    };
+    return bare_html(request, 200, &(bare_templates){content, 1}, "fuzz", defaults, 1);
+}
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
+{
+    if (!size || size > 16384) return 0;
+    static const bare_route routes[] = {
+        {.method = BARE_POST, .path = "/bind", .access = BARE_PUBLIC, .handler = bind_input},
+        {.method = BARE_POST, .path = "/render", .access = BARE_PUBLIC, .handler = render_template},
+        {.method = BARE_POST, .path = "/target/{segment}", .access = BARE_PUBLIC, .handler = bind_input},
+    };
+    const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes)};
+    const char *type = data[0] & 1 ? "application/json" : "application/x-www-form-urlencoded";
+    char target[256] = "/target/";
+    size_t length = size - 1 < sizeof(target) - 9 ? size - 1 : sizeof(target) - 9;
+    memcpy(target + 8, data + 1, length);
+    target[8 + length] = 0;
+    const bare_header header[] = {{"Content-Type", type}};
+    const char *path = data[0] & 4 ? target : data[0] & 2 ? "/render" : "/bind";
+    bare_test_input request = {.method = BARE_POST, .target = path, .headers = header,
+                               .header_count = 1, .body = {(const char *)data + 1, size - 1}};
+    bare_test_response response;
+    if (bare_test_request(&app, &request, &response) == BARE_OK)
+        bare_test_response_destroy(&response);
+    return 0;
+}

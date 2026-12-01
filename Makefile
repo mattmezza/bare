@@ -3,20 +3,40 @@ AR ?= ar
 PYTHON ?= python3
 PKG_CONFIG ?= pkg-config
 BUILD ?= build
+override BUILD := $(abspath $(BUILD))
 CFLAGS ?= -O2 -g
-override CPPFLAGS += -D_GNU_SOURCE -Iinclude -I$(BUILD)/deps/sqlite -I$(BUILD)/deps/yyjson $(shell $(PKG_CONFIG) --cflags libevent libcrypto)
+override CPPFLAGS += -D_GNU_SOURCE -Iinclude -I$(BUILD)/deps/sqlite -I$(BUILD)/deps/yyjson -I$(BUILD)/deps/$(EVENT_VARIANT)/source/include -I$(BUILD)/deps/$(EVENT_VARIANT)/build/include $(shell $(PKG_CONFIG) --cflags libcrypto)
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
-override LDLIBS += $(shell $(PKG_CONFIG) --libs libevent libcrypto) -pthread
-LIB_OBJECTS = $(addprefix $(BUILD)/,http.o server.o db.o sqlite3.o contract.o yyjson.o jobs.o)
+CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
+ifeq ($(TLS),1)
+override CPPFLAGS += -DBARE_ENABLE_TLS
+EVENT_VARIANT = libevent-tls
+EVENT_TLS_ARGUMENT = --tls
+else
+EVENT_VARIANT = libevent
+endif
+ifneq ($(filter 1,$(TLS) $(NETWORK)),)
+TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
+endif
+override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
+LIB_OBJECTS = $(addprefix $(BUILD)/,http.o server.o db.o sqlite3.o contract.o yyjson.o jobs.o drivers.o identity.o)
+ifeq ($(NETWORK),1)
+CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
+override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
+LIB_OBJECTS += $(BUILD)/curl_driver.o
+endif
 ifneq ($(PROFILE),api)
 LIB_OBJECTS += $(BUILD)/html.o
 endif
 
 .PHONY: all check test clean
-all: $(BUILD)/libbare.a $(BUILD)/embedded
+all: $(BUILD)/libbare.a $(BUILD)/embedded $(BUILD)/bare
 
 $(BUILD):
 	mkdir -p $@
+
+$(BUILD)/bare: tools/bare.py | $(BUILD)
+	ln -sfn "$(abspath $<)" $@
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -36,8 +56,31 @@ $(BUILD)/sqlite3.o: $(BUILD)/deps/sqlite/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
 	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
 
-$(BUILD)/libbare.a: $(LIB_OBJECTS)
-	$(AR) rcs $@ $^
+EVENT_ARCHIVE = $(BUILD)/deps/$(EVENT_VARIANT)/build/lib/libevent.a
+$(EVENT_ARCHIVE): tools/libevent.py tools/dependencies.py third_party/versions.json third_party/libevent-connection-hook.patch | $(BUILD)
+	$(PYTHON) tools/libevent.py $(BUILD)/deps/$(EVENT_VARIANT) "$(CC)" $(EVENT_TLS_ARGUMENT)
+
+.PHONY: FORCE
+$(BUILD)/configuration: FORCE | $(BUILD)
+	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+$(LIB_OBJECTS): $(BUILD)/configuration
+$(BUILD)/server.o: $(EVENT_ARCHIVE)
+ifeq ($(NETWORK),1)
+$(CURL_ARCHIVE): tools/curl_build.py tools/dependencies.py third_party/versions.json | $(BUILD)
+	$(PYTHON) tools/curl_build.py $(BUILD)/deps/curl "$(CC)"
+$(BUILD)/curl_driver.o: $(CURL_ARCHIVE)
+endif
+
+$(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(CURL_ARCHIVE)
+	rm -f $@.tmp
+	$(AR) rcs $@.tmp $(LIB_OBJECTS)
+	{ printf 'open %s\naddlib %s\n' '$@.tmp' '$(EVENT_ARCHIVE)'; \
+	  if test "$(TLS)" = 1; then printf 'addlib %s\n' '$(dir $(EVENT_ARCHIVE))libevent_openssl.a'; fi; \
+	  if test "$(NETWORK)" = 1; then printf 'addlib %s\n' '$(CURL_ARCHIVE)'; fi; \
+	  printf 'save\nend\n'; } | $(AR) -M
+	mv $@.tmp $@
 
 $(BUILD)/embedded: examples/embedded/main.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -45,9 +88,29 @@ $(BUILD)/embedded: examples/embedded/main.c $(BUILD)/libbare.a
 $(BUILD)/runtime-test: tests/runtime.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+$(BUILD)/fuzz: tests/fuzz.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -fsanitize=fuzzer $^ $(LDLIBS) -o $@
+
+.PHONY: fuzz
+fuzz: $(BUILD)/fuzz
+	mkdir -p $(BUILD)/fuzz-corpus
+	cp tests/fuzz_corpus/* $(BUILD)/fuzz-corpus/
+	$(BUILD)/fuzz $(BUILD)/fuzz-corpus -runs=10000 -max_len=4096
+
+$(BUILD)/drivers-test: tests/drivers.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+ifeq ($(NETWORK),1)
+.PHONY: network-probe
+network-probe: $(BUILD)/network-probe
+$(BUILD)/network-probe: tests/network_probe.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+endif
+
 check: all
-test: check $(BUILD)/runtime-test
+test: check $(BUILD)/runtime-test $(BUILD)/drivers-test
 	$(BUILD)/runtime-test
+	$(BUILD)/drivers-test
 clean:
 	rm -rf -- $(BUILD)
 

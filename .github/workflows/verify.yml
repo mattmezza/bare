@@ -1,0 +1,127 @@
+name: Verify
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev clang cmake patch
+      - run: make -j4 CC=${{ matrix.cc }} test
+      - name: Exercise project workflows
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          set -eu
+          export PATH="$PWD/build:$PATH"
+          python3 tools/verify-skill.py
+          bare new "$RUNNER_TEMP/issues" --starter team
+          python3 tools/verify-skill.py "$RUNNER_TEMP/issues/.agents/skills/bare"
+          cd "$RUNNER_TEMP/issues"
+          bare check
+          bare test
+          bare test --profile api
+          bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json | jq -e '.access == "workspace"'
+          ./build/app migrate status
+          ./build/app migrate plan
+          ./build/app migrate apply
+          ./build/app backup copy.db
+          ./build/app version --json | jq -e '.html and (.test_provider | not) and (.dev_reload | not)'
+          ./build/api/app version --json | jq -e '.html | not'
+          ! nm ./build/api/app | grep -q ' bare_html'
+          bare generate crud label --field title:text:80
+          bare check
+      - name: Browser workflows
+        if: matrix.cc == 'gcc'
+        run: |
+          npm --prefix tools/browser ci --no-audit --no-fund
+          tools/browser/node_modules/.bin/playwright install --with-deps chromium
+          make -C starters/team -j4 BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1 all
+          node tools/browser/team.mjs
+          node tools/browser/dev.mjs
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - flags: -fsanitize=address,undefined,fuzzer-no-link
+            lane: asan-ubsan-fuzz
+          - flags: -fsanitize=thread
+            lane: tsan
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: sudo apt-get update && sudo apt-get install -y clang libssl-dev cmake patch
+      - if: matrix.lane == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: make -j4 CC=clang CFLAGS="-O1 -g ${{ matrix.flags }} -fno-omit-frame-pointer" test
+      - if: matrix.lane == 'asan-ubsan-fuzz'
+        run: |
+          make -j4 CC=clang CFLAGS="-O1 -g ${{ matrix.flags }} -fno-omit-frame-pointer" fuzz
+          make -C starters/team -j4 CC=clang BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build"             CFLAGS="-O1 -g ${{ matrix.flags }} -fno-omit-frame-pointer" test
+
+  tls:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev cmake patch
+      - run: |
+          make -j4 NETWORK=1 TLS=1 network-probe
+          make -C starters/team -j4 BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build" NETWORK=1 TLS=1 test
+          python3 tools/tls_smoke.py build/team/app build/network-probe
+      - name: OIDC broker and Caddy fixtures
+        run: |
+          mkdir -p build/edge
+          broker=$(docker create quay.io/oauth2-proxy/oauth2-proxy:v7.15.6)
+          edge=$(docker create caddy:2.11.9-alpine)
+          docker cp "$broker:/bin/oauth2-proxy" build/edge/oauth2-proxy
+          docker cp "$edge:/usr/bin/caddy" build/edge/caddy
+          docker rm "$broker" "$edge"
+          python3 tools/oidc_smoke.py build/team/app build/edge/oauth2-proxy build/edge/caddy
+
+  static:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/static.sh starters/team
+      - run: tools/scratch-smoke.sh
+      - name: Static HTTPS and scratch egress fixtures
+        if: matrix.arch == 'amd64'
+        env:
+          BARE_STATIC_TLS: 1
+          BARE_STATIC_NETWORK: 1
+          BARE_STATIC_SUFFIX: -network
+        run: |
+          tools/static.sh starters/team
+          tools/scratch-network-smoke.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bare-linux-${{ matrix.arch }}
+          path: |
+            starters/team/build/static/
+            skills/bare/
+            third_party/

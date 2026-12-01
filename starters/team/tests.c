@@ -168,6 +168,17 @@ int main(void)
     assert(!strcmp(workspace, "acme"));
     assert(app_sign_in(&state, NULL, &invitee, app_string(invitation), duplicate, workspace) == BARE_FORBIDDEN);
     assert(app_sign_in(&state, NULL, &owner, (bare_str){0}, owner_session, workspace) == BARE_OK);
+    actor linking = {.user_id = 1};
+    assert(app_digest(app_string(owner_session), linking.digest));
+    verified_identity second_account = {.issuer = owner.issuer, .subject = BARE_STR("owner-linked"),
+                                        .email = owner.email, .authenticated_at = now - 121};
+    assert(app_link_account(&state, NULL, &linking, &second_account, duplicate) == BARE_FORBIDDEN);
+    second_account.authenticated_at = now;
+    assert(app_link_account(&state, NULL, &linking, &second_account, duplicate) == BARE_OK);
+    assert(app_link_account(&state, NULL, &linking, &second_account, owner_session) == BARE_UNAUTHENTICATED);
+    assert(app_digest(app_string(duplicate), linking.digest));
+    assert(app_link_account(&state, NULL, &linking, &second_account, owner_session) == BARE_CONFLICT);
+    assert(app_sign_in(&state, NULL, &second_account, (bare_str){0}, owner_session, workspace) == BARE_OK);
     bare_app app = app_routes(&state);
 #ifndef BARE_API_ONLY
     browser_cases(&app, member_session, owner_session);
@@ -184,6 +195,10 @@ int main(void)
     bare_test_response response = request(&app, BARE_GET, "/api/workspaces/acme/issues?limit=2", member, 2, NULL, 200);
     assert(!strstr(response.body.data, "private-draft"));
     expect_body(response, "public-draft");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?limit=1&sort=-slug",
+                        member, 2, NULL, 200), "public-draft");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?sort=other",
+                        member, 2, NULL, 422), NULL);
     expect_body(request(&app, BARE_GET, private_path, member, 2, NULL, 404), NULL);
     expect_body(request(&app, BARE_PATCH, private_path, member, 2, "{\"title\":\"No\"}", 404), NULL);
     expect_body(request(&app, BARE_GET, "/api/workspaces/other/issues", authorized, 2, NULL, 404), NULL);
@@ -227,6 +242,9 @@ int main(void)
 #endif
     now += 86401;
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues", member, 2, NULL, 401), NULL);
+    bare_checkpoint checkpoint;
+    assert(bare_db_checkpoint(state.db, &checkpoint) == BARE_OK);
+    assert(checkpoint.frames >= 0 && checkpoint.checkpointed >= 0);
     assert(bare_db_close(state.db) == BARE_OK);
     assert(!unlink(path) && !unlink(backup) && !rmdir(directory));
     puts("team: upgrade, failure rollback, restored snapshot, invite-only identity, scope, writes and leases pass");

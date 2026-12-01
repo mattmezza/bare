@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -88,8 +89,7 @@ static bare_response *host(bare_request *request)
         == BARE_OK ? ping(request) : bare_error(request, BARE_INTERNAL);
 }
 
-static int send_request(const char *address, const char *method, const char *target,
-                        const char *extra)
+static int open_connection(const char *address)
 {
     const char *port = strchr(address, ':') + 1;
     int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -99,6 +99,13 @@ static int send_request(const char *address, const char *method, const char *tar
     struct sockaddr_in remote = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK),
                                  .sin_port = htons((uint16_t)atoi(port))};
     assert(!connect(fd, (struct sockaddr *)&remote, sizeof(remote)));
+    return fd;
+}
+
+static int send_request(const char *address, const char *method, const char *target,
+                        const char *extra)
+{
+    int fd = open_connection(address);
     char message[1024];
     int len = snprintf(message, sizeof(message), "%s %s HTTP/1.1\r\nHost: %s\r\n%s",
                        method, target, address, extra);
@@ -135,6 +142,7 @@ int main(void)
         {.method = BARE_GET, .path = "/stream", .access = BARE_PUBLIC, .handler = stream},
         {.method = BARE_GET, .path = "/host", .access = BARE_PUBLIC, .handler = host},
         {.method = BARE_POST, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+        {.method = BARE_PATCH, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
     };
     bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes), .context = &state};
     const bare_route conflicting[] = {
@@ -149,6 +157,7 @@ int main(void)
     bare_test_response_destroy(&response);
 
     bare_server_options options = {.workers = 1, .queue_depth = 1, .max_body = 32,
+                                   .max_connections = 4, .receive_ms = 600,
                                    .dispatch_to_host = dispatch_host, .host_context = &state};
     bare_server *first, *second;
     assert(bare_server_start(&app, &options, &first) == BARE_OK);
@@ -159,6 +168,26 @@ int main(void)
     expect(send_request(address, "GET", "/ping", "Host: fake\r\n\r\n"), " 400 ", true);
     expect(send_request(address, "POST", "/ping", "Content-Length: 0\r\n\r\n"), " 403 ", true);
     expect(send_request(address, "POST", "/ping", "Content-Length: 999\r\n\r\n"), " 413 ", true);
+    char origin[128];
+    snprintf(origin, sizeof(origin), "Origin: http://%s\r\nContent-Length: 0\r\n\r\n", address);
+    expect(send_request(address, "PATCH", "/ping", origin), "pong", true);
+
+    int slow[4];
+    for (size_t i = 0; i < 4; ++i) {
+        slow[i] = open_connection(address);
+        assert(write(slow[i], "GET /ping HTTP/1.1\r\n", 20) == 20);
+    }
+    for (unsigned i = 0; i < 1000 && bare_server_metrics(first).connections < 4; ++i) pause_ms();
+    assert(bare_server_metrics(first).connections == 4);
+    int over_limit = open_connection(address);
+    char byte;
+    assert(read(over_limit, &byte, 1) == 0);
+    close(over_limit);
+    assert(bare_server_metrics(first).connection_rejects > 0);
+    for (size_t i = 0; i < 4; ++i) {
+        assert(read(slow[i], &byte, 1) == 0);
+        close(slow[i]);
+    }
 
     int idle = send_request(address, "GET", "/stream", "\r\n");
     expect(idle, "data: alive", false);

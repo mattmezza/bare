@@ -318,6 +318,8 @@ bare_str bare_request_body(const bare_request *r) { return r->body; }
 uint64_t bare_request_id(const bare_request *r) { return r->id; }
 void bare_request_set_actor(bare_request *r, const void *actor) { r->actor = actor; }
 const void *bare_request_actor(const bare_request *r) { return r->actor; }
+void bare_request_set_local(bare_request *r, void *local) { r->local = local; }
+void *bare_request_local(const bare_request *r) { return r->local; }
 
 unsigned bare_request_remaining_ms(const bare_request *request)
 {

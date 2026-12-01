@@ -1,0 +1,16 @@
+# Add a route or feature
+
+Use the issue feature as the compiling reference. Find route metadata in [routes.c](../../../starters/team/routes.c), generated field declarations in [contracts.json](../../../starters/team/contracts.json), HTML adapters in [web.c](../../../starters/team/web.c), JSON adapters in [api.c](../../../starters/team/api.c), and service policies and SQL in [issues.c](../../../starters/team/issues.c). The issue edit form is [edit_fields.html](../../../starters/team/templates/edit_fields.html).
+
+1. Declare each route's method, path and access. In API routes, specify the named input and output and mark array responses.
+2. Declare accepted fields in the form and JSON contracts. Match `source: "path"` field names to route parameter names. Keep database columns and response allowlists separate. An optional field generates `has_field`; preserve the current value when a partial update omits it.
+3. Bind with the generated `*_bind()`. Pass typed input to the existing service from both transports. Add form-only fields such as CSRF only to the browser contract.
+4. Validate privileges in the write transaction after loading scoped state. Filter SQL queries by workspace before applying a limit. Maintain matching visibility rules for singular reads and list queries.
+5. Add form fields to the issue form and pass their values through escaped template slots. Full views use the layout. Preserve the `#issue-editor` wrapper on a successful htmx edit or a 422 validation response.
+6. For an owner-only field, preserve it on omitted input and reject supplied changes by other roles. If only owners may see it, use an optional output field and leave its presence flag clear for other actors. Keep the value out of their HTML as well. Cover both transports and a cross-workspace attempt in [tests.c](../../../starters/team/tests.c).
+
+Verify with `bare test`, `bare check`, and `bare test --profile api`. Re-run OpenAPI and check its contract after changing public fields. Read the [schema recipe](schema.md) when a field needs persisted storage.
+
+To generate the contracts and an editable schema draft for another workspace resource, run `bare generate crud issue_label --field label:text:80`. The generated contracts are compiled by `bare check`. Review the draft in `features/issue_label/create.sql.draft` before adding it as an ordered migration. Use the issue service when wiring the new routes, policy and SQL.
+
+Protected responses use `Cache-Control: private, no-store` automatically. Leave that header to the runtime. For socket tests of loopback writes, send `Origin` equal to the server's bound HTTP origin.

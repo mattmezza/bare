@@ -68,6 +68,9 @@ bare_status bare_db_migrate(bare_db *, const bare_migration *, size_t, bare_migr
                             bare_migration_observer, void *);
 /* Online snapshot to a new, exclusively created file. */
 bare_status bare_db_backup(bare_db *, const char *destination);
+typedef struct { int frames, checkpointed; uint64_t elapsed_ms; } bare_checkpoint;
+/* A passive WAL checkpoint avoids waiting for readers. */
+bare_status bare_db_checkpoint(bare_db *, bare_checkpoint *);
 const char *bare_db_version(void);
 
 #endif

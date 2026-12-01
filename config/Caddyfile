@@ -1,0 +1,23 @@
+{$BARE_EDGE_HOST:issues.example.com} {
+    route {
+        request_header -X-Bare-Broker
+        request_header -X-Bare-Subject
+        request_header -X-Bare-Email
+        handle /oauth2/* {
+            reverse_proxy {$BARE_BROKER_UPSTREAM:127.0.0.1:4180}
+        }
+        @login path /auth/confirm /auth/login
+        handle @login {
+            forward_auth {$BARE_BROKER_UPSTREAM:127.0.0.1:4180} {
+                uri /oauth2/auth
+                copy_headers X-Auth-Request-User>X-Bare-Subject X-Auth-Request-Email>X-Bare-Email
+            }
+            reverse_proxy {$BARE_WEB_UPSTREAM:127.0.0.1:8080} {
+                header_up X-Bare-Broker {$BARE_BROKER_KEY}
+            }
+        }
+        handle {
+            reverse_proxy {$BARE_WEB_UPSTREAM:127.0.0.1:8080}
+        }
+    }
+}

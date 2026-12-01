@@ -4,8 +4,11 @@
 
 bool issues_policy(const issue_policy *policy, const issue_record *issue)
 {
-    if (policy->role == ROLE_NONE ||
-        (policy->actor.api && !app_equals(issue->value.workspace_id, policy->actor.workspace)))
+    bare_str scope = policy->workspace;
+    bare_str workspace = issue->value.workspace_id;
+    if (policy->role == ROLE_NONE || !scope.data || !workspace.data ||
+        scope.len != workspace.len || memcmp(scope.data, workspace.data, scope.len) ||
+        (policy->actor.api && !app_equals(workspace, policy->actor.workspace)))
         return false;
     bool own_issue = policy->actor.user_id == issue->author;
     bool elevated = policy->role >= ROLE_ADMIN;
@@ -57,7 +60,7 @@ typedef struct {
 static bare_status read_tx(bare_tx *tx, void *context)
 {
     issue_read *input = context;
-    issue_policy policy = {.actor = *input->identity, .action = ISSUE_READ};
+    issue_policy policy = {.actor = *input->identity, .workspace = input->workspace, .action = ISSUE_READ};
     bare_status status = app_membership(tx, input->identity, input->workspace, &policy.role);
     if (status != BARE_OK) return status;
     return fetch_issue(tx, input->workspace, input->slug, &policy, input->issue);
@@ -96,11 +99,14 @@ static bare_status list_tx(bare_tx *tx, void *context)
     const bare_value values[] = {bare_text(input->workspace_id), bare_i64(list->identity->user_id),
         bare_i64(role >= ROLE_ADMIN), bare_text(input->after), bare_text(input->status),
         bare_i64((int64_t)list->limit)};
-    return bare_tx_query(tx,
+    const char *sql = app_equals(input->sort, "-slug") ?
         "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
         " WHERE workspace=?1 AND (private=0 OR author_id=?2 OR ?3=1)"
-        " AND slug>?4 AND (?5='' OR status=?5) ORDER BY slug LIMIT ?6",
-        values, 6, read_list_row, list);
+        " AND (?4='' OR slug<?4) AND (?5='' OR status=?5) ORDER BY slug DESC LIMIT ?6" :
+        "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
+        " WHERE workspace=?1 AND (private=0 OR author_id=?2 OR ?3=1)"
+        " AND slug>?4 AND (?5='' OR status=?5) ORDER BY slug LIMIT ?6";
+    return bare_tx_query(tx, sql, values, 6, read_list_row, list);
 }
 
 bare_status issues_list_visible(app_state *app, bare_request *request, const actor *identity,
@@ -110,6 +116,7 @@ bare_status issues_list_visible(app_state *app, bare_request *request, const act
     *count = 0;
     if (!identity || !app_slug(input->workspace_id)) return BARE_NOT_FOUND;
     if (!capacity || capacity > 50 || (input->has_after && !app_slug(input->after)) ||
+        (input->has_sort && !app_equals(input->sort, "slug") && !app_equals(input->sort, "-slug")) ||
         (input->has_status && !app_equals(input->status, "draft") && !app_equals(input->status, "open")) ||
         (input->has_limit && (input->limit <= 0 || input->limit > (int64_t)capacity)))
         return BARE_BAD_INPUT;
@@ -142,7 +149,8 @@ static bare_status enqueue_change(bare_tx *tx, const issue_change *change)
 static bare_status change_tx(bare_tx *tx, void *context)
 {
     issue_change *change = context;
-    issue_policy policy = {.actor = *change->identity, .action = change->remove ? ISSUE_DELETE : ISSUE_WRITE};
+    issue_policy policy = {.actor = *change->identity, .workspace = change->workspace,
+                           .action = change->remove ? ISSUE_DELETE : ISSUE_WRITE};
     bare_status status = app_membership(tx, change->identity, change->workspace, &policy.role);
     if (status != BARE_OK) return status;
     if (!change->create) {
