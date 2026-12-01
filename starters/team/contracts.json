@@ -1,0 +1,101 @@
+{
+  "empty_input": {"kind": "input", "fields": {}},
+  "health_output": {"kind": "output", "fields": {"status": {"type": "text", "max": 20}}},
+  "issue_show_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "issue_id": {"type": "text", "max": 40, "source": "path"}
+  }},
+  "issue_list_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "after": {"type": "text", "max": 40, "source": "query", "required": false},
+    "limit": {"type": "i64", "source": "query", "required": false},
+    "status": {"type": "text", "max": 8, "source": "query", "required": false}
+  }},
+  "issue_update_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "issue_id": {"type": "text", "max": 40, "source": "path"},
+    "title": {"type": "text", "max": 80},
+    "private": {"type": "bool", "required": false},
+    "csrf": {"type": "text", "max": 64, "required": false}
+  }},
+  "issue_create_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "issue_id": {"type": "text", "max": 40},
+    "title": {"type": "text", "max": 80},
+    "private": {"type": "bool", "required": false},
+    "csrf": {"type": "text", "max": 64, "required": false}
+  }},
+  "issue_update_json": {
+    "kind": "input",
+    "fields": {
+      "workspace_id": {
+        "type": "text",
+        "max": 40,
+        "source": "path"
+      },
+      "issue_id": {
+        "type": "text",
+        "max": 40,
+        "source": "path"
+      },
+      "title": {
+        "type": "text",
+        "max": 80
+      },
+      "private": {
+        "type": "bool",
+        "required": false
+      }
+    }
+  },
+  "issue_create_json": {
+    "kind": "input",
+    "fields": {
+      "workspace_id": {
+        "type": "text",
+        "max": 40,
+        "source": "path"
+      },
+      "issue_id": {
+        "type": "text",
+        "max": 40
+      },
+      "title": {
+        "type": "text",
+        "max": 80
+      },
+      "private": {
+        "type": "bool",
+        "required": false
+      }
+    }
+  },
+  "issue_output": {"kind": "output", "fields": {
+    "workspace_id": {"type": "text", "max": 40},
+    "issue_id": {"type": "text", "max": 40},
+    "title": {"type": "text", "max": 80},
+    "status": {"type": "text", "max": 8},
+    "private": {"type": "bool"},
+    "priority": {"type": "i64"}
+  }},
+  "sign_in_input": {"kind": "input", "fields": {
+    "invitation": {"type": "text", "max": 64, "required": false}
+  }},
+  "csrf_input": {"kind": "input", "fields": {
+    "csrf": {"type": "text", "max": 64}
+  }},
+  "workspace_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"}
+  }},
+  "invite_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "email": {"type": "text", "max": 254},
+    "role": {"type": "text", "max": 8},
+    "csrf": {"type": "text", "max": 64}
+  }},
+  "member_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "user_id": {"type": "i64", "source": "path"},
+    "csrf": {"type": "text", "max": 64}
+  }}
+}

@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Generate embedded assets and the ordered migration table."""
+import argparse
+from pathlib import Path
+import re
+
+SAFE_MIGRATION = re.compile(r"[0-9]{4}_[a-z0-9_]+\Z")
+
+
+def data_array(symbol, path):
+    raw = path.read_bytes()
+    content = [f"static const char {symbol}[] = {{"]
+    if b"\x00" in raw or len(raw) > 1024 * 1024:
+        raise SystemExit(f"{path}: expected a text asset of at most 1 MiB")
+    for index in range(0, len(raw), 20):
+        content.append("    " + ", ".join(f"(char)0x{byte:02x}" for byte in raw[index:index + 20]) + ",")
+    content.extend(["    0,", "};"])
+    return content
+
+
+def migrations(folder):
+    lines = ["#include \"embedded.h\""]
+    entries = list(sorted(folder.glob("*.sql")))
+    if not entries:
+        raise SystemExit(f"{folder}: add at least one migration")
+    ids = set()
+    for index, path in enumerate(entries):
+        if not SAFE_MIGRATION.fullmatch(path.stem) or path.stem[:4] in ids:
+            raise SystemExit(f"{path}: expected a unique four-digit migration prefix")
+        ids.add(path.stem[:4])
+        lines.extend(data_array(f"migration_{index}", path))
+    lines.append("const bare_migration app_migrations[] = {")
+    for index, path in enumerate(entries):
+        lines.append(f'    {{.id = "{path.stem}", .sql = migration_{index}}},')
+    lines.extend(["};", "const size_t app_migration_count = sizeof(app_migrations) / sizeof(*app_migrations);"])
+    return lines
+
+
+def web(folder, css, htmx):
+    lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
+    entries = list(sorted(folder.glob("*.html")))
+    for index, path in enumerate(entries):
+        if not re.fullmatch(r"[a-z0-9_]+", path.stem):
+            raise SystemExit(f"{path}: use template names containing lowercase letters, digits or underscores")
+        lines.extend(data_array(f"template_{index}", path))
+    lines.append("static const bare_template templates[] = {")
+    for index, path in enumerate(entries):
+        lines.append(f'    {{.name = "{path.stem}", .content = {{.data = template_{index}, .len = sizeof(template_{index}) - 1}}}},')
+    lines.extend(["};", "const bare_templates app_templates = {templates, sizeof(templates) / sizeof(*templates)};"])
+    for name, path in [("app_css", css), ("app_htmx", htmx)]:
+        lines.extend(data_array(f"{name}_bytes", path))
+        lines.append(f"const bare_str {name} = {{.data = {name}_bytes, .len = sizeof({name}_bytes) - 1}};")
+    return lines
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--migrations", type=Path)
+    group.add_argument("--templates", type=Path)
+    parser.add_argument("--css", type=Path)
+    parser.add_argument("--htmx", type=Path)
+    args = parser.parse_args()
+    result = migrations(args.migrations) if args.migrations else web(args.templates, args.css, args.htmx)
+    args.output.write_text("/* Generated. Edit the source assets. */\n" + "\n".join(result) + "\n")
+
+
+if __name__ == "__main__":
+    main()

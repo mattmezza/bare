@@ -1,0 +1,97 @@
+#include "app.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define COUNT(a) (sizeof(a) / sizeof(*(a)))
+
+static bare_response *live(bare_request *request)
+{
+    health_output health = {.status = BARE_STR("alive")};
+    return bare_json(request, &health_output_spec, &health);
+}
+
+static bare_status observe_ready(const bare_row *row, void *context)
+{
+    (void)row;
+    *(bool *)context = true;
+    return BARE_OK;
+}
+
+static bare_status check_ready(bare_tx *tx, void *context)
+{
+    return bare_tx_query(tx, "SELECT 1 FROM bare_migrations LIMIT 1", NULL, 0, observe_ready, context);
+}
+
+static bare_response *ready(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    bool found = false;
+    bare_status status = bare_db_read(app->db, request, check_ready, &found);
+    if (status != BARE_OK || !found) return bare_error(request, BARE_BUSY);
+    health_output health = {.status = BARE_STR("ready")};
+    return bare_json(request, &health_output_spec, &health);
+}
+
+static bare_response *openapi(bare_request *request)
+{
+    app_state *state = bare_request_app_context(request);
+    bare_app app = app_routes(state);
+    size_t length = 0;
+    char *document = bare_openapi(&app, "bare issues", &length);
+    bare_response *response = document ?
+        bare_reply(request, 200, "application/json", (bare_str){document, length}) : NULL;
+    free(document);
+    return response ? response : bare_error(request, BARE_INTERNAL);
+}
+
+#define API(verb, path_text, guard, input_spec, output_spec, many, callback) \
+    {.method = (verb), .path = (path_text), .access = (guard), .api = true, .output_many = (many), \
+     .input = &(input_spec), .output = &(output_spec), .handler = (callback), .source = BARE_SOURCE}
+
+#define WEB(verb, path_text, guard, input_spec, callback) \
+    {.method = (verb), .path = (path_text), .access = (guard), .input = (input_spec), \
+     .handler = (callback), .source = BARE_SOURCE}
+
+static const bare_route routes[] = {
+    API(BARE_GET, "/health/live", BARE_PUBLIC, empty_input_spec, health_output_spec, false, live),
+    API(BARE_GET, "/health/ready", BARE_PUBLIC, empty_input_spec, health_output_spec, false, ready),
+    WEB(BARE_GET, "/openapi.json", BARE_PUBLIC, NULL, openapi),
+    API(BARE_GET, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
+        issue_list_input_spec, issue_output_spec, true, issues_api_list),
+    API(BARE_POST, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
+        issue_create_json_spec, issue_output_spec, false, issues_api_create),
+    API(BARE_GET, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
+        issue_show_input_spec, issue_output_spec, false, issues_api_show),
+    API(BARE_PATCH, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
+        issue_update_json_spec, issue_output_spec, false, issues_api_update),
+    API(BARE_DELETE, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
+        issue_show_input_spec, health_output_spec, false, issues_api_delete),
+#ifndef BARE_API_ONLY
+    WEB(BARE_GET, "/", BARE_SESSION, NULL, web_home),
+    WEB(BARE_GET, "/sign-in", BARE_PUBLIC, NULL, web_sign_in),
+    WEB(BARE_GET, "/auth/confirm", BARE_PUBLIC, NULL, web_confirm),
+    WEB(BARE_POST, "/auth/login", BARE_PUBLIC, &sign_in_input_spec, web_login),
+    WEB(BARE_POST, "/sign-out", BARE_SESSION, &csrf_input_spec, web_logout),
+    WEB(BARE_GET, "/workspaces/{workspace_id}/issues", BARE_WORKSPACE_MEMBER, &issue_list_input_spec, web_list),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/issues", BARE_WORKSPACE_MEMBER, &issue_create_input_spec, web_create),
+    WEB(BARE_GET, "/workspaces/{workspace_id}/issues/{issue_id}", BARE_WORKSPACE_MEMBER, &issue_show_input_spec, web_show),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/issues/{issue_id}", BARE_WORKSPACE_MEMBER, &issue_update_input_spec, web_edit),
+    WEB(BARE_GET, "/workspaces/{workspace_id}/settings", BARE_WORKSPACE_MEMBER, &workspace_input_spec, web_workspace),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/invitations", BARE_WORKSPACE_MEMBER, &invite_input_spec, web_invite),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/members/{user_id}/remove", BARE_WORKSPACE_MEMBER, &member_input_spec, web_remove),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/members/{user_id}/transfer", BARE_WORKSPACE_MEMBER, &member_input_spec, web_transfer),
+    WEB(BARE_GET, "/assets/app.css", BARE_PUBLIC, NULL, web_css),
+    WEB(BARE_GET, "/assets/htmx.js", BARE_PUBLIC, NULL, web_htmx),
+#endif
+};
+
+bare_app app_routes(app_state *state)
+{
+    return (bare_app){.routes = routes, .route_count = COUNT(routes), .context = state,
+        .authorize = app_authorize,
+#ifndef BARE_API_ONLY
+        .on_error = web_error,
+#endif
+    };
+}

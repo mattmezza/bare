@@ -1,0 +1,6 @@
+<h1 class="mb-5 text-3xl font-semibold">Continue as {{email}}</h1>
+<form class="grid max-w-lg gap-3" method="post" action="/auth/login">
+  <label class="font-medium" for="invitation">Invitation code (if you received one)</label>
+  <input class="rounded border border-slate-300 bg-white px-3 py-2" id="invitation" name="invitation" maxlength="64" autocomplete="off">
+  <button class="justify-self-start rounded bg-indigo-700 px-4 py-2 text-white">Open workspaces</button>
+</form>

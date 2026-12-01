@@ -38,6 +38,7 @@ typedef enum { BARE_LOOPBACK_ONLY, BARE_STANDALONE } bare_exposure;
 typedef bare_response *(*bare_handler)(bare_request *);
 typedef bare_status (*bare_guard)(bare_request *, bare_access);
 typedef bare_status (*bare_middleware)(bare_request *);
+typedef bare_response *(*bare_error_handler)(bare_request *, bare_status);
 
 /* Callbacks run on a request worker, or on the caller of bare_test_request.
  * A guard authorizes protected routes and may attach request-owned identity.
@@ -47,6 +48,7 @@ typedef struct {
     const char *path;
     bare_access access;
     bool api;
+    bool output_many;
     const bare_contract *input;
     const bare_contract *output;
     bare_handler handler;
@@ -62,6 +64,7 @@ typedef struct {
     size_t route_count;
     bare_guard authorize;
     bare_middleware before;
+    bare_error_handler on_error;
     void *context;
 } bare_app;
 

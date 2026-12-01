@@ -453,6 +453,10 @@ bare_response *bare_dispatch(bare_request *request)
         status = request->app->authorize(request, request->route->access);
     }
     if (status != BARE_OK) {
+        if (request->app->on_error) {
+            bare_response *response = request->app->on_error(request, status);
+            if (response) return response;
+        }
         return bare_error(request, status);
     }
     bare_response *response = request->route->handler(request);

@@ -1,0 +1,7 @@
+<div class="mt-2 flex gap-4">
+  <form method="post" action="/workspaces/{{workspace}}/members/{{user}}/remove">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <button class="text-sm font-medium text-rose-700 underline">Remove</button>
+  </form>
+  {{{transfer}}}
+</div>

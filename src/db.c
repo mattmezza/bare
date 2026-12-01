@@ -1,0 +1,572 @@
+#include "bare_db.h"
+#include "internal.h"
+
+#include <fcntl.h>
+#include <errno.h>
+#include <limits.h>
+#include <openssl/evp.h>
+#include <pthread.h>
+#include <sqlite3.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#define STATEMENT_CACHE 16
+
+typedef struct {
+    char *sql;
+    sqlite3_stmt *statement;
+} cached_statement;
+
+typedef struct {
+    sqlite3 *sql;
+    cached_statement cache[STATEMENT_CACHE];
+    unsigned next_statement;
+    bool checked_out, transaction_control, migration_sql;
+} connection;
+
+struct bare_db {
+    pthread_mutex_t mutex;
+    connection *connections;
+    unsigned count, busy_ms;
+    bool writer;
+};
+
+struct bare_tx {
+    bare_db *db;
+    connection *connection;
+    const bare_request *request;
+    uint64_t busy_until;
+    bool write, running;
+};
+
+struct bare_row { sqlite3_stmt *statement; };
+
+static bare_status result(int status)
+{
+    switch (status & 255) {
+    case SQLITE_OK: case SQLITE_DONE: case SQLITE_ROW: return BARE_OK;
+    case SQLITE_BUSY: case SQLITE_LOCKED: return BARE_BUSY;
+    case SQLITE_CONSTRAINT: return BARE_CONFLICT;
+    case SQLITE_INTERRUPT: return BARE_CANCELLED;
+    case SQLITE_TOOBIG: return BARE_TOO_LARGE;
+    case SQLITE_CANTOPEN: case SQLITE_IOERR: case SQLITE_READONLY: return BARE_IO;
+    default: return BARE_INTERNAL;
+    }
+}
+
+static void pause_one_ms(void)
+{
+    struct timespec interval = {.tv_nsec = 1000000};
+    nanosleep(&interval, NULL);
+}
+
+static bool cancelled(const bare_tx *transaction)
+{
+    return transaction->request && bare_request_cancelled(transaction->request);
+}
+
+static int progress(void *argument)
+{
+    return cancelled(argument);
+}
+
+static int busy(void *argument, int attempts)
+{
+    (void)attempts;
+    bare_tx *transaction = argument;
+    if (cancelled(transaction) || bare_now_ms() >= transaction->busy_until) return 0;
+    pause_one_ms();
+    return 1;
+}
+
+static int authorizer(void *argument, int operation, const char *first, const char *second,
+                      const char *db, const char *trigger)
+{
+    connection *conn = argument;
+    if (conn->migration_sql &&
+        ((first && !sqlite3_stricmp(first, "bare_migrations")) ||
+         (second && !sqlite3_stricmp(second, "bare_migrations")))) return SQLITE_DENY;
+    (void)db;
+    (void)trigger;
+    switch (operation) {
+    case SQLITE_TRANSACTION: return conn->transaction_control ? SQLITE_OK : SQLITE_DENY;
+    case SQLITE_PRAGMA:
+        return conn->migration_sql && first && !sqlite3_stricmp(first, "quick_check")
+            ? SQLITE_OK : SQLITE_DENY;
+    case SQLITE_SAVEPOINT: case SQLITE_ATTACH: case SQLITE_DETACH:
+        return SQLITE_DENY;
+    default:
+        return SQLITE_OK;
+    }
+}
+
+static int transaction_control(bare_tx *transaction, const char *sql)
+{
+    connection *conn = transaction->connection;
+    conn->transaction_control = true;
+    int rc = sqlite3_exec(conn->sql, sql, NULL, NULL, NULL);
+    conn->transaction_control = false;
+    return rc;
+}
+
+static void disconnect(connection *conn)
+{
+    for (size_t i = 0; i < STATEMENT_CACHE; ++i) {
+        sqlite3_finalize(conn->cache[i].statement);
+        free(conn->cache[i].sql);
+    }
+    if (conn->sql) sqlite3_close(conn->sql);
+}
+
+bare_status bare_db_open(const bare_db_options *options, bare_db **out)
+{
+    if (!out) return BARE_INVALID;
+    *out = NULL;
+    if (!options || !options->path || !*options->path || options->connections > 128 ||
+        options->busy_ms > 60000) return BARE_INVALID;
+    bare_db *db = calloc(1, sizeof(*db));
+    if (!db) return BARE_INTERNAL;
+    db->count = options->connections ? options->connections : 4;
+    if (!strcmp(options->path, ":memory:")) db->count = 1;
+    db->busy_ms = options->busy_ms ? options->busy_ms : 150;
+    db->connections = calloc(db->count, sizeof(*db->connections));
+    if (!db->connections || pthread_mutex_init(&db->mutex, NULL)) {
+        free(db->connections);
+        free(db);
+        return BARE_INTERNAL;
+    }
+    for (unsigned i = 0; i < db->count; ++i) {
+        connection *conn = &db->connections[i];
+        int rc = sqlite3_open_v2(options->path, &conn->sql,
+                                 SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, NULL);
+        if (rc == SQLITE_OK) rc = sqlite3_busy_timeout(conn->sql, (int)db->busy_ms);
+        if (rc == SQLITE_OK) rc = sqlite3_exec(conn->sql,
+            "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL;"
+            "PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=1000;",
+            NULL, NULL, NULL);
+        if (rc != SQLITE_OK) {
+            bare_db_close(db);
+            return result(rc);
+        }
+        sqlite3_limit(conn->sql, SQLITE_LIMIT_LENGTH, 4 * 1024 * 1024);
+        sqlite3_limit(conn->sql, SQLITE_LIMIT_SQL_LENGTH, 1024 * 1024);
+        sqlite3_limit(conn->sql, SQLITE_LIMIT_ATTACHED, 0);
+        sqlite3_db_config(conn->sql, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
+        sqlite3_set_authorizer(conn->sql, authorizer, conn);
+    }
+    *out = db;
+    return BARE_OK;
+}
+
+bare_status bare_db_close(bare_db *db)
+{
+    if (!db) return BARE_INVALID;
+    pthread_mutex_lock(&db->mutex);
+    for (unsigned i = 0; i < db->count; ++i) {
+        if (db->connections[i].checked_out) {
+            pthread_mutex_unlock(&db->mutex);
+            return BARE_BUSY;
+        }
+    }
+    for (unsigned i = 0; i < db->count; ++i) disconnect(&db->connections[i]);
+    pthread_mutex_unlock(&db->mutex);
+    pthread_mutex_destroy(&db->mutex);
+    free(db->connections);
+    free(db);
+    return BARE_OK;
+}
+
+static void release(bare_tx *transaction)
+{
+    bare_db *db = transaction->db;
+    sqlite3 *sql = transaction->connection->sql;
+    sqlite3_progress_handler(sql, 0, NULL, NULL);
+    sqlite3_busy_handler(sql, NULL, NULL);
+    pthread_mutex_lock(&db->mutex);
+    transaction->connection->checked_out = false;
+    if (transaction->write) db->writer = false;
+    pthread_mutex_unlock(&db->mutex);
+    free(transaction);
+}
+
+static bare_status begin(bare_db *db, const bare_request *request, bool write, bare_tx **out)
+{
+    if (!db || !out) return BARE_INVALID;
+    *out = NULL;
+    uint64_t until = bare_now_ms() + db->busy_ms;
+    connection *conn = NULL;
+    while (!conn) {
+        if (request && bare_request_cancelled(request)) return BARE_CANCELLED;
+        pthread_mutex_lock(&db->mutex);
+        if (!write || !db->writer) {
+            for (unsigned i = 0; i < db->count; ++i) {
+                if (!db->connections[i].checked_out) {
+                    conn = &db->connections[i];
+                    conn->checked_out = true;
+                    if (write) db->writer = true;
+                    break;
+                }
+            }
+        }
+        pthread_mutex_unlock(&db->mutex);
+        if (!conn) {
+            if (bare_now_ms() >= until) return BARE_BUSY;
+            pause_one_ms();
+        }
+    }
+    bare_tx *transaction = malloc(sizeof(*transaction));
+    if (!transaction) {
+        pthread_mutex_lock(&db->mutex);
+        conn->checked_out = false;
+        if (write) db->writer = false;
+        pthread_mutex_unlock(&db->mutex);
+        return BARE_INTERNAL;
+    }
+    *transaction = (bare_tx){.db = db, .connection = conn, .request = request,
+                             .busy_until = until, .write = write};
+    sqlite3_busy_handler(conn->sql, busy, transaction);
+    sqlite3_progress_handler(conn->sql, 2000, progress, transaction);
+    int rc = transaction_control(transaction, write ? "BEGIN IMMEDIATE" : "BEGIN");
+    if (rc != SQLITE_OK) {
+        bare_status status = cancelled(transaction) ? BARE_CANCELLED : result(rc);
+        release(transaction);
+        return status;
+    }
+    *out = transaction;
+    return BARE_OK;
+}
+
+bare_status bare_tx_begin_read(bare_db *db, const bare_request *request, bare_tx **out)
+{
+    return begin(db, request, false, out);
+}
+
+bare_status bare_tx_begin_write(bare_db *db, const bare_request *request, bare_tx **out)
+{
+    return begin(db, request, true, out);
+}
+
+void bare_tx_rollback(bare_tx *transaction)
+{
+    if (!transaction) return;
+    sqlite3_progress_handler(transaction->connection->sql, 0, NULL, NULL);
+    transaction_control(transaction, "ROLLBACK");
+    release(transaction);
+}
+
+bare_status bare_tx_commit(bare_tx *transaction)
+{
+    if (!transaction) return BARE_INVALID;
+    if (cancelled(transaction)) {
+        bare_tx_rollback(transaction);
+        return BARE_CANCELLED;
+    }
+    transaction->busy_until = bare_now_ms() + transaction->db->busy_ms;
+    bare_status status = result(transaction_control(transaction, "COMMIT"));
+    if (status == BARE_OK) release(transaction);
+    else bare_tx_rollback(transaction);
+    return status;
+}
+
+static bare_status prepare(connection *conn, const char *sql, sqlite3_stmt **out)
+{
+    for (unsigned i = 0; i < STATEMENT_CACHE; ++i) {
+        if (conn->cache[i].sql && !strcmp(conn->cache[i].sql, sql)) {
+            *out = conn->cache[i].statement;
+            return BARE_OK;
+        }
+    }
+    const char *tail = NULL;
+    sqlite3_stmt *statement = NULL;
+    int rc = sqlite3_prepare_v3(conn->sql, sql, -1, SQLITE_PREPARE_PERSISTENT, &statement, &tail);
+    if (rc != SQLITE_OK) return result(rc);
+    if (!statement || *tail) {
+        sqlite3_finalize(statement);
+        return BARE_INVALID;
+    }
+    char *copy = strdup(sql);
+    if (!copy) {
+        sqlite3_finalize(statement);
+        return BARE_INTERNAL;
+    }
+    cached_statement *slot = &conn->cache[conn->next_statement++ % STATEMENT_CACHE];
+    sqlite3_finalize(slot->statement);
+    free(slot->sql);
+    *slot = (cached_statement){copy, statement};
+    *out = statement;
+    return BARE_OK;
+}
+
+static int bind_value(sqlite3_stmt *statement, int index, bare_value value)
+{
+    switch (value.type) {
+    case BARE_NULL: return sqlite3_bind_null(statement, index);
+    case BARE_I64: return sqlite3_bind_int64(statement, index, value.i64);
+    case BARE_TEXT:
+        if (value.bytes.len && !value.bytes.data) return SQLITE_MISUSE;
+        return sqlite3_bind_text64(statement, index, value.bytes.data ? value.bytes.data : "",
+                                   value.bytes.len, SQLITE_TRANSIENT, SQLITE_UTF8);
+    case BARE_BLOB:
+        if (value.bytes.len && !value.bytes.data) return SQLITE_MISUSE;
+        return sqlite3_bind_blob64(statement, index, value.bytes.data ? value.bytes.data : "",
+                                   value.bytes.len, SQLITE_TRANSIENT);
+    }
+    return SQLITE_MISUSE;
+}
+
+static bare_status run(bare_tx *transaction, const char *sql, const bare_value *values,
+                       size_t count, bare_row_callback callback, void *context, int64_t *changed)
+{
+    if (!transaction || !sql || (count && !values) || transaction->running) return BARE_INVALID;
+    if (cancelled(transaction)) return BARE_CANCELLED;
+    sqlite3_stmt *statement = NULL;
+    bare_status status = prepare(transaction->connection, sql, &statement);
+    if (status != BARE_OK) return status;
+    if (count != (size_t)sqlite3_bind_parameter_count(statement) ||
+        (!transaction->write && !sqlite3_stmt_readonly(statement)) ||
+        (!callback && sqlite3_column_count(statement))) return BARE_INVALID;
+
+    transaction->busy_until = bare_now_ms() + transaction->db->busy_ms;
+    transaction->running = true;
+    int rc = SQLITE_OK;
+    for (size_t i = 0; i < count && rc == SQLITE_OK; ++i) {
+        rc = bind_value(statement, (int)i + 1, values[i]);
+    }
+    if (rc == SQLITE_OK) {
+        while ((rc = sqlite3_step(statement)) == SQLITE_ROW) {
+            bare_row row = {.statement = statement};
+            status = callback(&row, context);
+            if (status != BARE_OK) break;
+        }
+    }
+    if (changed && rc == SQLITE_DONE) *changed = sqlite3_changes64(transaction->connection->sql);
+    sqlite3_reset(statement);
+    sqlite3_clear_bindings(statement);
+    transaction->running = false;
+    if (cancelled(transaction)) return BARE_CANCELLED;
+    return status == BARE_OK ? result(rc) : status;
+}
+
+bare_status bare_tx_query(bare_tx *transaction, const char *sql, const bare_value *values,
+                          size_t count, bare_row_callback callback, void *context)
+{
+    if (!callback) return BARE_INVALID;
+    return run(transaction, sql, values, count, callback, context, NULL);
+}
+
+bare_status bare_tx_exec(bare_tx *transaction, const char *sql, const bare_value *values,
+                         size_t count, int64_t *changed)
+{
+    return run(transaction, sql, values, count, NULL, NULL, changed);
+}
+
+bare_value bare_row_get(const bare_row *row, unsigned column)
+{
+    if (column >= (unsigned)sqlite3_column_count(row->statement)) return (bare_value){0};
+    int index = (int)column;
+    switch (sqlite3_column_type(row->statement, index)) {
+    case SQLITE_INTEGER: return bare_i64(sqlite3_column_int64(row->statement, index));
+    case SQLITE_TEXT: {
+        const char *data = (const char *)sqlite3_column_text(row->statement, index);
+        return bare_text((bare_str){data, (size_t)sqlite3_column_bytes(row->statement, index)});
+    }
+    case SQLITE_BLOB: {
+        const char *data = sqlite3_column_blob(row->statement, index);
+        return (bare_value){.type = BARE_BLOB,
+                            .bytes = {data, (size_t)sqlite3_column_bytes(row->statement, index)}};
+    }
+    default: return (bare_value){0};
+    }
+}
+
+static bare_status with_transaction(bare_db *db, const bare_request *request, bool write,
+                                    bare_transaction callback, void *context)
+{
+    if (!callback) return BARE_INVALID;
+    bare_tx *transaction;
+    bare_status status = begin(db, request, write, &transaction);
+    if (status != BARE_OK) return status;
+    status = callback(transaction, context);
+    if (status == BARE_OK) return bare_tx_commit(transaction);
+    bare_tx_rollback(transaction);
+    return status;
+}
+
+bare_status bare_db_read(bare_db *db, const bare_request *request,
+                         bare_transaction callback, void *context)
+{
+    return with_transaction(db, request, false, callback, context);
+}
+
+bare_status bare_db_write(bare_db *db, const bare_request *request,
+                          bare_transaction callback, void *context)
+{
+    return with_transaction(db, request, true, callback, context);
+}
+
+static bool checksum(const bare_migration *migration, char output[65])
+{
+    unsigned char digest[32];
+    unsigned length = 0;
+    const char *step = migration->step_version ? migration->step_version : "";
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    bool ok = ctx && EVP_DigestInit_ex(ctx, EVP_sha256(), NULL) == 1 &&
+        EVP_DigestUpdate(ctx, migration->sql, strlen(migration->sql) + 1) == 1 &&
+        EVP_DigestUpdate(ctx, step, strlen(step)) == 1 &&
+        EVP_DigestFinal_ex(ctx, digest, &length) == 1 && length == sizeof(digest);
+    EVP_MD_CTX_free(ctx);
+    if (!ok) return false;
+    for (unsigned i = 0; i < length; ++i) snprintf(output + i * 2, 3, "%02x", digest[i]);
+    return true;
+}
+
+typedef struct {
+    const bare_migration *migrations;
+    char (*sums)[65];
+    size_t count, applied;
+    bool ledger_found;
+} migration_state;
+
+static bool value_equal(bare_value value, const char *expected)
+{
+    return value.type == BARE_TEXT && value.bytes.data &&
+           strlen(expected) == value.bytes.len && !memcmp(value.bytes.data, expected, value.bytes.len);
+}
+
+static bare_status check_ledger_row(const bare_row *row, void *argument)
+{
+    migration_state *state = argument;
+    size_t index = state->applied;
+    if (index == state->count || !value_equal(bare_row_get(row, 0), state->migrations[index].id) ||
+        !value_equal(bare_row_get(row, 1), state->sums[index])) return BARE_CONFLICT;
+    ++state->applied;
+    return BARE_OK;
+}
+
+static bare_status found_ledger(const bare_row *row, void *argument)
+{
+    (void)row;
+    migration_state *state = argument;
+    state->ledger_found = true;
+    return BARE_OK;
+}
+
+static bare_status inspect_history(bare_tx *transaction, migration_state *state)
+{
+    state->applied = 0;
+    state->ledger_found = false;
+    bare_status status = bare_tx_query(transaction,
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='bare_migrations'",
+        NULL, 0, found_ledger, state);
+    if (status == BARE_OK && state->ledger_found) {
+        status = bare_tx_query(transaction, "SELECT id,sha256 FROM bare_migrations ORDER BY id",
+                               NULL, 0, check_ledger_row, state);
+    }
+    return status;
+}
+
+static bare_status apply_one(bare_tx *transaction, const bare_migration *migration, const char *sum)
+{
+    connection *conn = transaction->connection;
+    conn->migration_sql = true;
+    bare_status status = result(sqlite3_exec(conn->sql, migration->sql, NULL, NULL, NULL));
+    conn->migration_sql = false;
+    if (status == BARE_OK && migration->data_step) status = migration->data_step(transaction);
+    if (status != BARE_OK) return status;
+    const bare_value values[] = {bare_text((bare_str){migration->id, strlen(migration->id)}),
+                                 bare_text((bare_str){sum, strlen(sum)})};
+    return bare_tx_exec(transaction, "INSERT INTO bare_migrations VALUES (?1,?2,unixepoch())",
+                        values, 2, NULL);
+}
+
+bare_status bare_db_migrate(bare_db *db, const bare_migration *migrations, size_t count,
+                            bare_migration_mode mode, bare_migration_observer observer, void *context)
+{
+    if (!db || (count && !migrations) || count > 4096 ||
+        (unsigned)mode > BARE_MIGRATE_APPLY) return BARE_INVALID;
+    char (*sums)[65] = calloc(count ? count : 1, sizeof(*sums));
+    if (!sums) return BARE_INTERNAL;
+    bare_status status = BARE_OK;
+    for (size_t i = 0; i < count; ++i) {
+        const bare_migration *m = &migrations[i];
+        if (!m->id || !*m->id || !m->sql || (m->data_step && !m->step_version) ||
+            (i && strcmp(migrations[i - 1].id, m->id) >= 0) || !checksum(m, sums[i])) {
+            free(sums);
+            return BARE_INVALID;
+        }
+    }
+    migration_state state = {.migrations = migrations, .count = count, .sums = sums};
+    for (;;) {
+        bare_tx *transaction;
+        status = begin(db, NULL, mode == BARE_MIGRATE_APPLY, &transaction);
+        if (status != BARE_OK) break;
+        status = inspect_history(transaction, &state);
+        size_t index = state.applied;
+        bool applying = mode == BARE_MIGRATE_APPLY && index < count;
+        if (status == BARE_OK && applying) {
+            if (!state.ledger_found) {
+                status = bare_tx_exec(transaction,
+                    "CREATE TABLE bare_migrations(id TEXT PRIMARY KEY, sha256 TEXT NOT NULL,"
+                    " applied_at INTEGER NOT NULL) STRICT", NULL, 0, NULL);
+            }
+            if (status == BARE_OK) status = apply_one(transaction, &migrations[index], sums[index]);
+        }
+        if (status != BARE_OK) {
+            bare_tx_rollback(transaction);
+            break;
+        }
+        status = bare_tx_commit(transaction);
+        if (status != BARE_OK) break;
+        if (!applying) {
+            if (observer && mode != BARE_MIGRATE_APPLY) {
+                for (size_t i = mode == BARE_MIGRATE_PLAN ? index : 0; i < count; ++i)
+                    observer(context, migrations[i].id, sums[i], i < index);
+            }
+            break;
+        }
+        if (observer) observer(context, migrations[index].id, sums[index], true);
+    }
+    free(sums);
+    return status;
+}
+
+bare_status bare_db_backup(bare_db *db, const char *destination)
+{
+    if (!db || !destination || !*destination) return BARE_INVALID;
+    int fd = open(destination, O_CREAT | O_EXCL | O_CLOEXEC | O_WRONLY, 0600);
+    if (fd < 0) return errno == EEXIST ? BARE_CONFLICT : BARE_IO;
+    close(fd);
+    bare_tx *source;
+    bare_status status = bare_tx_begin_read(db, NULL, &source);
+    if (status != BARE_OK) {
+        unlink(destination);
+        return status;
+    }
+    sqlite3 *target = NULL;
+    int rc = sqlite3_open_v2(destination, &target, SQLITE_OPEN_READWRITE | SQLITE_OPEN_NOMUTEX, NULL);
+    if (rc == SQLITE_OK) {
+        sqlite3_backup *backup = sqlite3_backup_init(target, "main", source->connection->sql, "main");
+        if (!backup) rc = sqlite3_errcode(target);
+        else {
+            uint64_t until = bare_now_ms() + 30000;
+            do {
+                rc = sqlite3_backup_step(backup, 128);
+                if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) pause_one_ms();
+            } while ((rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED) &&
+                     bare_now_ms() < until);
+            int finish = sqlite3_backup_finish(backup);
+            if (rc == SQLITE_DONE && finish != SQLITE_OK) rc = finish;
+            else if (rc == SQLITE_OK) rc = SQLITE_BUSY;
+        }
+    }
+    if (target) sqlite3_close(target);
+    bare_tx_rollback(source);
+    status = result(rc);
+    if (status != BARE_OK) unlink(destination);
+    return status;
+}
+
+const char *bare_db_version(void) { return sqlite3_libversion(); }

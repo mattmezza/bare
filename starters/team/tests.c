@@ -1,0 +1,234 @@
+#include "app.h"
+#include "embedded.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int64_t fake_clock(void *context) { return *(int64_t *)context; }
+
+static bare_status scalar(const bare_row *row, void *context)
+{
+    *(int64_t *)context = bare_row_get(row, 0).i64;
+    return BARE_OK;
+}
+
+static int64_t number(bare_db *db, const char *sql)
+{
+    bare_tx *tx;
+    assert(bare_tx_begin_read(db, NULL, &tx) == BARE_OK);
+    int64_t value = -1;
+    assert(bare_tx_query(tx, sql, NULL, 0, scalar, &value) == BARE_OK);
+    assert(bare_tx_commit(tx) == BARE_OK);
+    return value;
+}
+
+static bare_status old_rows(bare_tx *tx, void *context)
+{
+    (void)context;
+    return bare_tx_exec(tx, "INSERT INTO issues(workspace,slug,title,author_id,private,status) VALUES"
+        "('acme','legacy','Legacy',1,0,'open'),"
+        "('acme','private-draft','Confidential',1,1,'draft'),"
+        "('acme','public-draft','Public',1,0,'draft'),"
+        "('other','foreign-draft','Foreign',2,0,'draft')", NULL, 0, NULL);
+}
+
+static bare_test_response request(const bare_app *app, bare_method method, const char *path,
+                                  const bare_header *headers, size_t count, const char *body, int expect)
+{
+    bare_test_response response;
+    bare_status status = bare_test_request(app, &(bare_test_input){.method = method, .target = path,
+        .headers = headers, .header_count = count, .body = app_string(body)}, &response);
+    if (status != BARE_OK || response.code != expect)
+        fprintf(stderr, "%s %s: wanted %d, got %d %.*s\n", bare_method_name(method), path, expect,
+                response.code, (int)response.body.len, response.body.data ? response.body.data : "");
+    assert(status == BARE_OK);
+    assert(response.code == expect);
+    return response;
+}
+
+static void expect_body(bare_test_response response, const char *text)
+{
+    if (text) assert(strstr(response.body.data, text));
+    bare_test_response_destroy(&response);
+}
+
+static bare_status enqueue_then_fail(bare_tx *tx, void *context)
+{
+    (void)context;
+    assert(bare_tx_exec(tx, "UPDATE issues SET title='rollback' WHERE workspace='acme' AND slug='legacy'",
+                        NULL, 0, NULL) == BARE_OK);
+    assert(bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR("issue_changed"),
+        .payload = BARE_STR("rollback"), .locale = BARE_STR("de"), .max_attempts = 2}) == BARE_OK);
+    return BARE_CONFLICT;
+}
+
+static const verified_identity owner = {
+    .issuer = {"https://fixture.invalid", sizeof("https://fixture.invalid") - 1},
+    .subject = {"owner", 5}, .email = {"owner@example.test", 18},
+};
+
+static const verified_identity other = {
+    .issuer = {"https://fixture.invalid", sizeof("https://fixture.invalid") - 1},
+    .subject = {"elsewhere", 9}, .email = {"other@example.test", 18},
+};
+
+static const verified_identity invitee = {
+    .issuer = {"https://fixture.invalid", sizeof("https://fixture.invalid") - 1},
+    .subject = {"invitee", 7}, .email = {"invitee@example.test", 20},
+};
+
+#ifndef BARE_API_ONLY
+static void browser_cases(const bare_app *app, const char *member_session, const char *owner_session)
+{
+    char member_cookie[90], owner_cookie[90];
+    snprintf(member_cookie, sizeof(member_cookie), "bare_session=%s", member_session);
+    snprintf(owner_cookie, sizeof(owner_cookie), "bare_session=%s", owner_session);
+    const bare_header member_headers[] = {{"Cookie", member_cookie}};
+    const bare_header owner_headers[] = {{"Cookie", owner_cookie}};
+    bare_test_response response = request(app, BARE_GET, "/workspaces/acme/issues", member_headers, 1, NULL, 200);
+    assert(!strstr(response.body.data, "Confidential") && !strstr(response.body.data, "Foreign"));
+    expect_body(response, "<!doctype html>");
+    expect_body(request(app, BARE_GET, "/workspaces/acme/issues/private-draft", member_headers, 1, NULL, 404), NULL);
+    expect_body(request(app, BARE_GET, "/workspaces/other/issues", member_headers, 1, NULL, 404), NULL);
+    response = request(app, BARE_GET, "/workspaces/acme/issues/private-draft", owner_headers, 1, NULL, 200);
+    const char *csrf = strstr(response.body.data, "name=\"csrf\" value=\"");
+    assert(csrf);
+    csrf += strlen("name=\"csrf\" value=\"");
+    char form[180];
+    snprintf(form, sizeof(form), "csrf=%.64s&title=Escaped+%%3Ctag%%3E", csrf);
+    bare_test_response_destroy(&response);
+    bare_header partial[] = {owner_headers[0], {"Content-Type", "application/x-www-form-urlencoded"},
+        {"HX-Request", "true"}, {"HX-Request-Type", "partial"}};
+    response = request(app, BARE_POST, "/workspaces/acme/issues/private-draft", partial, 4, form, 200);
+    assert(!strstr(response.body.data, "<!doctype html>"));
+    assert(bare_test_header(&response, "Vary").data);
+    expect_body(response, "Escaped &lt;tag&gt;");
+    char *end = strstr(form, "&title=");
+    assert(end);
+    end[strlen("&title=")] = '\0';
+    expect_body(request(app, BARE_POST, "/workspaces/acme/issues/private-draft", partial, 4, form, 422),
+                "Enter a title");
+    expect_body(request(app, BARE_POST, "/workspaces/acme/issues/private-draft", partial, 4,
+                        "csrf=fake&title=Denied", 403), NULL);
+    const bare_header history[] = {owner_headers[0], {"HX-Request", "true"},
+        {"HX-Request-Type", "partial"}, {"HX-History-Restore-Request", "true"}};
+    expect_body(request(app, BARE_GET, "/workspaces/acme/issues/private-draft", history, 4, NULL, 200),
+                "<!doctype html>");
+    response = request(app, BARE_GET, "/workspaces/acme/issues/private-draft", partial + 2, 2, NULL, 200);
+    assert(app_equals(bare_test_header(&response, "HX-Redirect"), "/sign-in"));
+    bare_test_response_destroy(&response);
+}
+#endif
+
+int main(void)
+{
+    char directory[] = "/tmp/bare-app-test-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[512], backup[512];
+    snprintf(path, sizeof(path), "%s/working.db", directory);
+    snprintf(backup, sizeof(backup), "%s/backup.db", directory);
+    int64_t now = 1000;
+    app_state state = {.clock = {fake_clock, &now}, .default_locale = "de", .secure_cookie = true};
+    assert(bare_db_open(&(bare_db_options){.path = path}, &state.db) == BARE_OK);
+    assert(bare_db_migrate(state.db, app_migrations, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    assert(app_bootstrap(&state, BARE_STR("acme"), BARE_STR("Acme"), &owner) == BARE_OK);
+    assert(app_bootstrap(&state, BARE_STR("other"), BARE_STR("Other"), &other) == BARE_OK);
+    assert(bare_db_write(state.db, NULL, old_rows, NULL) == BARE_OK);
+    assert(bare_db_backup(state.db, backup) == BARE_OK);
+    assert(bare_db_backup(state.db, backup) == BARE_CONFLICT);
+    assert(bare_db_migrate(state.db, app_migrations, app_migration_count, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    assert(number(state.db, "SELECT priority FROM issues WHERE slug='legacy'") == 1);
+
+    bare_migration broken[] = {app_migrations[0], app_migrations[1],
+        {.id = "9999_bad", .sql = "CREATE TABLE accidental(id INTEGER); COMMIT;"}};
+    assert(bare_db_migrate(state.db, broken, 3, BARE_MIGRATE_APPLY, NULL, NULL) != BARE_OK);
+    assert(number(state.db, "SELECT count(*) FROM sqlite_schema WHERE name='accidental'") == 0);
+    assert(number(state.db, "SELECT count(*) FROM bare_migrations") == 2);
+    broken[0].sql = "SELECT 42;";
+    assert(bare_db_migrate(state.db, broken, 3, BARE_MIGRATE_STATUS, NULL, NULL) == BARE_CONFLICT);
+    bare_db *restored;
+    assert(bare_db_open(&(bare_db_options){.path = backup}, &restored) == BARE_OK);
+    assert(number(restored, "SELECT count(*) FROM issues") == 4);
+    assert(number(restored, "SELECT count(*) FROM bare_migrations") == 1);
+    assert(bare_db_migrate(restored, app_migrations, app_migration_count, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    assert(number(restored, "SELECT priority FROM issues WHERE slug='legacy'") == 1);
+    assert(bare_db_close(restored) == BARE_OK);
+
+    char invitation[65], expired[65], owner_session[65], member_session[65], duplicate[65], workspace[41];
+    assert(app_sign_in(&state, NULL, &invitee, (bare_str){0}, duplicate, workspace) == BARE_FORBIDDEN);
+    assert(app_invite(&state, NULL, NULL, BARE_STR("acme"), invitee.email, BARE_STR("member"), expired) == BARE_OK);
+    now += 86400;
+    assert(app_sign_in(&state, NULL, &invitee, app_string(expired), duplicate, workspace) == BARE_FORBIDDEN);
+    assert(app_invite(&state, NULL, NULL, BARE_STR("acme"), invitee.email, BARE_STR("member"), invitation) == BARE_OK);
+    assert(app_sign_in(&state, NULL, &other, app_string(invitation), duplicate, workspace) == BARE_FORBIDDEN);
+    assert(app_sign_in(&state, NULL, &invitee, app_string(invitation), member_session, workspace) == BARE_OK);
+    assert(!strcmp(workspace, "acme"));
+    assert(app_sign_in(&state, NULL, &invitee, app_string(invitation), duplicate, workspace) == BARE_FORBIDDEN);
+    assert(app_sign_in(&state, NULL, &owner, (bare_str){0}, owner_session, workspace) == BARE_OK);
+    bare_app app = app_routes(&state);
+#ifndef BARE_API_ONLY
+    browser_cases(&app, member_session, owner_session);
+#endif
+
+    char raw[65], owner_bearer[80], member_bearer[80];
+    assert(app_token(&state, BARE_STR("acme"), 1, raw) == BARE_OK);
+    snprintf(owner_bearer, sizeof(owner_bearer), "Bearer %s", raw);
+    assert(app_token(&state, BARE_STR("acme"), 3, raw) == BARE_OK);
+    snprintf(member_bearer, sizeof(member_bearer), "Bearer %s", raw);
+    const bare_header member[] = {{"Authorization", member_bearer}, {"Content-Type", "application/json"}};
+    const bare_header authorized[] = {{"Authorization", owner_bearer}, {"Content-Type", "application/json"}};
+    const char *private_path = "/api/workspaces/acme/issues/private-draft";
+    bare_test_response response = request(&app, BARE_GET, "/api/workspaces/acme/issues?limit=2", member, 2, NULL, 200);
+    assert(!strstr(response.body.data, "private-draft"));
+    expect_body(response, "public-draft");
+    expect_body(request(&app, BARE_GET, private_path, member, 2, NULL, 404), NULL);
+    expect_body(request(&app, BARE_PATCH, private_path, member, 2, "{\"title\":\"No\"}", 404), NULL);
+    expect_body(request(&app, BARE_GET, "/api/workspaces/other/issues", authorized, 2, NULL, 404), NULL);
+    expect_body(request(&app, BARE_PATCH, "/api/workspaces/other/issues/foreign-draft", authorized, 2,
+                        "{\"title\":\"No\"}", 404), NULL);
+    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2,
+                        "{\"title\":\"One\",\"title\":\"Two\"}", 422), NULL);
+    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":{}}", 422), NULL);
+    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":\"Updated\"}", 200), "Updated");
+    expect_body(request(&app, BARE_POST, "/api/workspaces/acme/issues", member, 2,
+                        "{\"issue_id\":\"invited\",\"title\":\"Hello\"}", 200), "invited");
+    expect_body(request(&app, BARE_PATCH, "/api/workspaces/acme/issues/invited", member, 2,
+                        "{\"title\":\"Hello\",\"private\":true}", 403), NULL);
+
+    int64_t jobs = number(state.db, "SELECT count(*) FROM bare_jobs");
+    assert(jobs >= 2);
+    assert(bare_db_write(state.db, NULL, enqueue_then_fail, NULL) == BARE_CONFLICT);
+    assert(number(state.db, "SELECT count(*) FROM bare_jobs") == jobs);
+    assert(number(state.db, "SELECT count(*) FROM issues WHERE title='rollback'") == 0);
+    bare_job first, repeated;
+    assert(bare_job_claim(state.db, now, 5, &first) == BARE_OK);
+    assert(!strcmp(first.locale, "de"));
+    assert(bare_job_claim(state.db, now + 5, 5, &repeated) == BARE_OK);
+    assert(first.id == repeated.id && repeated.attempt == first.attempt + 1);
+    assert(bare_job_ack(state.db, now + 5, &first) == BARE_CONFLICT);
+    assert(bare_job_ack(state.db, now + 5, &repeated) == BARE_OK);
+    assert(bare_job_ack(state.db, now + 5, &repeated) == BARE_CONFLICT);
+
+    actor owning = {.user_id = 1}, belonging = {.user_id = 3};
+    assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_FORBIDDEN);
+    assert(app_change_member(&state, NULL, &owning, BARE_STR("acme"), 3, true) == BARE_OK);
+    assert(number(state.db, "SELECT user_id FROM memberships WHERE workspace='acme' AND role='owner'") == 3);
+    assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_OK);
+    expect_body(request(&app, BARE_GET, private_path, authorized, 2, NULL, 404), NULL);
+    assert(app_digest(app_string(member_session), belonging.digest));
+    assert(app_logout(&state, NULL, &belonging) == BARE_OK);
+#ifndef BARE_API_ONLY
+    char cookie[90];
+    snprintf(cookie, sizeof(cookie), "bare_session=%s", member_session);
+    expect_body(request(&app, BARE_GET, "/", (bare_header[]){{"Cookie", cookie}}, 1, NULL, 303), NULL);
+#endif
+    now += 86401;
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues", member, 2, NULL, 401), NULL);
+    assert(bare_db_close(state.db) == BARE_OK);
+    assert(!unlink(path) && !unlink(backup) && !rmdir(directory));
+    puts("team: upgrade, failure rollback, restored snapshot, invite-only identity, scope, writes and leases pass");
+    return 0;
+}

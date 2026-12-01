@@ -1,0 +1,102 @@
+#ifndef APP_H
+#define APP_H
+
+#include "bare.h"
+#include "bare_db.h"
+#include "bare_jobs.h"
+#include "contracts.gen.h"
+
+typedef struct {
+    bare_db *db;
+    bare_clock clock;
+    const char *broker_key, *issuer;
+    const char *default_locale;
+    bool secure_cookie;
+} app_state;
+
+typedef struct {
+    int64_t user_id;
+    bool api;
+    char digest[65], csrf[65], workspace[41];
+} actor;
+
+typedef enum { ROLE_NONE, ROLE_MEMBER, ROLE_ADMIN, ROLE_OWNER } workspace_role;
+typedef struct {
+    bare_str issuer, subject, email;
+} verified_identity;
+
+typedef struct {
+    issue_output value;
+    int64_t author;
+    char workspace[41], slug[41], title[81], status[9];
+} issue_record;
+
+typedef enum { ISSUE_READ, ISSUE_WRITE, ISSUE_DELETE } issue_action;
+typedef struct {
+    actor actor;
+    workspace_role role;
+    issue_action action;
+} issue_policy;
+
+bare_app app_routes(app_state *);
+bare_status app_authorize(bare_request *, bare_access);
+int64_t app_now(const app_state *);
+bare_str app_string(const char *);
+bool app_equals(bare_str, const char *);
+bool app_slug(bare_str);
+bool app_email(bare_str);
+bare_status app_copy_column(const bare_row *, unsigned, char *, size_t);
+bare_status app_secret(char output[65]);
+bool app_digest(bare_str secret, char output[65]);
+bool app_csrf(const actor *, bare_str);
+const char *app_translate(const char *locale, const char *key);
+bare_status app_worker_once(app_state *, const char *);
+bare_status app_jobs_list(bare_tx *, void *);
+
+bare_status app_identity_verify(bare_request *, verified_identity *);
+bare_status app_sign_in(app_state *, bare_request *, const verified_identity *, bare_str invitation,
+                        char token[65], char workspace[41]);
+bare_status app_logout(app_state *, bare_request *, const actor *);
+bare_status app_bootstrap(app_state *, bare_str slug, bare_str name, const verified_identity *);
+bare_status app_invite(app_state *, bare_request *, const actor *, bare_str workspace,
+                       bare_str email, bare_str role, char token[65]);
+bare_status app_token(app_state *, bare_str workspace, int64_t user, char token[65]);
+bare_status app_membership(bare_tx *, const actor *, bare_str workspace, workspace_role *);
+bare_status app_change_member(app_state *, bare_request *, const actor *, bare_str workspace,
+                              int64_t user, bool transfer);
+
+bool issues_policy(const issue_policy *, const issue_record *);
+bare_status issues_read_visible(app_state *, bare_request *, const actor *, const issue_show_input *,
+                                issue_record *);
+bare_status issues_list_visible(app_state *, bare_request *, const actor *, const issue_list_input *,
+                                issue_record *, size_t capacity, size_t *count);
+bare_status issues_update(app_state *, bare_request *, const actor *, const issue_update_input *,
+                          issue_record *);
+bare_status issues_create(app_state *, bare_request *, const actor *, const issue_create_input *,
+                          issue_record *);
+bare_status issues_delete(app_state *, bare_request *, const actor *, const issue_show_input *);
+bare_response *issues_api_list(bare_request *);
+bare_response *issues_api_show(bare_request *);
+bare_response *issues_api_create(bare_request *);
+bare_response *issues_api_update(bare_request *);
+bare_response *issues_api_delete(bare_request *);
+
+#ifndef BARE_API_ONLY
+bare_response *web_error(bare_request *, bare_status);
+bare_response *web_home(bare_request *);
+bare_response *web_sign_in(bare_request *);
+bare_response *web_confirm(bare_request *);
+bare_response *web_login(bare_request *);
+bare_response *web_logout(bare_request *);
+bare_response *web_list(bare_request *);
+bare_response *web_show(bare_request *);
+bare_response *web_edit(bare_request *);
+bare_response *web_create(bare_request *);
+bare_response *web_workspace(bare_request *);
+bare_response *web_invite(bare_request *);
+bare_response *web_remove(bare_request *);
+bare_response *web_transfer(bare_request *);
+bare_response *web_css(bare_request *);
+bare_response *web_htmx(bare_request *);
+#endif
+#endif

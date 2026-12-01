@@ -1,0 +1,198 @@
+#include "app.h"
+#include "embedded.h"
+
+#include <event2/event.h>
+#include <openssl/crypto.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static const char *environment(const char *name, const char *fallback)
+{
+    const char *value = getenv(name);
+    return value && *value ? value : fallback;
+}
+
+static const char *status_name(bare_status status)
+{
+    static const char *const names[] = {"ok", "invalid input", "authentication required", "forbidden",
+        "not found", "conflict or migration history mismatch", "limit exceeded", "busy",
+        "deadline expired", "cancelled", "I/O failure", "invalid configuration or statement", "internal error"};
+    return (unsigned)status < sizeof(names) / sizeof(*names) ? names[status] : "unknown error";
+}
+
+static void migration_line(void *context, const char *id, const char *sum, bool applied)
+{
+    (void)context;
+    printf("%s\t%s\t%s\n", applied ? "applied" : "pending", id, sum);
+}
+
+static void pending_migration(void *context, const char *id, const char *sum, bool applied)
+{
+    if (!applied) {
+        *(bool *)context = true;
+        fprintf(stderr, "Pending migration %s (%s). Run ./app migrate apply.\n", id, sum);
+    }
+}
+
+static bare_status version(void)
+{
+    printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
+           "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
+           "\"tls\":false,\"smtp\":false,\"s3\":false,\"broker_oidc\":%s,"
+           "\"test_provider\":%s,\"dev_reload\":false}\n",
+           BARE_VERSION, event_get_version(), bare_db_version(), bare_json_version(),
+           OpenSSL_version(OPENSSL_VERSION),
+#ifdef BARE_API_ONLY
+           "false", "null", "null", "false",
+#else
+           "true", "\"4.0.2\"", "\"4.1.18\"", "true",
+#endif
+#ifdef BARE_TESTING
+           "true"
+#else
+           "false"
+#endif
+    );
+    return BARE_OK;
+}
+
+static bare_status describe(const bare_app *app, int argc, char **argv)
+{
+    size_t len = 0;
+    char *document = NULL;
+    if (argc == 2 && !strcmp(argv[1], "openapi")) document = bare_openapi(app, "bare issues", &len);
+    if ((argc == 5 || (argc == 6 && !strcmp(argv[5], "--json"))) &&
+        !strcmp(argv[1], "explain") && !strcmp(argv[2], "route")) {
+        bare_method method = BARE_GET;
+        while (method <= BARE_DELETE && strcmp(bare_method_name(method), argv[3])) ++method;
+        document = bare_explain_route(app, method, argv[4], &len);
+    }
+    if (!document) return BARE_NOT_FOUND;
+    fwrite(document, 1, len, stdout);
+    putchar('\n');
+    free(document);
+    return BARE_OK;
+}
+
+static bare_status serve(app_state *state, const bare_app *app, sigset_t *signals)
+{
+    bool pending = false;
+    bare_status status = bare_db_migrate(state->db, app_migrations, app_migration_count,
+                                         BARE_MIGRATE_STATUS, pending_migration, &pending);
+    if (status != BARE_OK || pending) return status == BARE_OK ? BARE_CONFLICT : status;
+    const char *listen = environment("BARE_LISTEN", "127.0.0.1:8080");
+    const char *host = environment("BARE_HOST", NULL);
+    const char *origin = environment("BARE_ORIGIN", NULL);
+    bool standalone = !strcmp(environment("BARE_STANDALONE", "0"), "1");
+    if ((standalone && (!host || !origin)) ||
+        (!state->secure_cookie && (strncmp(listen, "127.", 4) || standalone))) return BARE_INVALID;
+    bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
+        .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
+        .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0};
+    bare_server *server;
+    status = bare_server_start(app, &options, &server);
+    if (status != BARE_OK) return status;
+    printf("listening http://%s\n", bare_server_address(server));
+    fflush(stdout);
+    int signal;
+    sigwait(signals, &signal);
+    status = bare_server_stop(server, 5000);
+    while (status == BARE_DEADLINE) {
+        fputs("Waiting for outstanding requests.\n", stderr);
+        status = bare_server_stop(server, 5000);
+    }
+    if (status != BARE_OK) return status;
+    return bare_server_destroy(server);
+}
+
+static bare_status operate(app_state *state, const bare_app *app, int argc, char **argv, sigset_t *signals)
+{
+    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"))) return serve(state, app, signals);
+    if (argc == 3 && !strcmp(argv[1], "migrate")) {
+        bare_migration_mode mode;
+        if (!strcmp(argv[2], "status")) mode = BARE_MIGRATE_STATUS;
+        else if (!strcmp(argv[2], "plan")) mode = BARE_MIGRATE_PLAN;
+        else if (!strcmp(argv[2], "apply")) mode = BARE_MIGRATE_APPLY;
+        else return BARE_INVALID;
+        return bare_db_migrate(state->db, app_migrations, app_migration_count, mode, migration_line, NULL);
+    }
+    if (argc == 3 && !strcmp(argv[1], "backup")) return bare_db_backup(state->db, argv[2]);
+    if (argc == 7 && !strcmp(argv[1], "bootstrap")) {
+        const verified_identity identity = {app_string(argv[4]), app_string(argv[5]), app_string(argv[6])};
+        return app_bootstrap(state, app_string(argv[2]), app_string(argv[3]), &identity);
+    }
+    if (argc == 5 && !strcmp(argv[1], "invite")) {
+        char token[65];
+        bare_status status = app_invite(state, NULL, NULL, app_string(argv[2]), app_string(argv[3]),
+                                        app_string(argv[4]), token);
+        if (status == BARE_OK) puts(token);
+        return status;
+    }
+    if (argc == 4 && !strcmp(argv[1], "token")) {
+        if (strspn(argv[3], "0123456789") != strlen(argv[3])) return BARE_INVALID;
+        char token[65];
+        bare_status status = app_token(state, app_string(argv[2]), strtoll(argv[3], NULL, 10), token);
+        if (status == BARE_OK) puts(token);
+        return status;
+    }
+    if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
+    if ((argc == 2 || (argc == 3 && !strcmp(argv[2], "--once"))) && !strcmp(argv[1], "worker")) {
+        const char *directory = environment("BARE_MAIL_DIR", "mail");
+        do {
+            bare_status status = app_worker_once(state, directory);
+            if (status != BARE_OK && status != BARE_NOT_FOUND && status != BARE_BUSY) return status;
+            if (argc == 3) return BARE_OK;
+            struct timespec interval = {.tv_nsec = 200000000};
+            if (sigtimedwait(signals, NULL, &interval) >= 0) break;
+        } while (true);
+        return BARE_OK;
+    }
+    return BARE_INVALID;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc >= 2 && !strcmp(argv[1], "version")) return version() != BARE_OK;
+    app_state state = {.clock = {bare_clock_system, NULL},
+        .broker_key = environment("BARE_BROKER_KEY", NULL), .issuer = environment("BARE_OIDC_ISSUER", NULL),
+        .default_locale = environment("BARE_LOCALE", "en"),
+        .secure_cookie = strcmp(environment("BARE_INSECURE_LOOPBACK", "0"), "1") != 0};
+    bare_app app = app_routes(&state);
+    if (argc >= 2 && (!strcmp(argv[1], "openapi") || !strcmp(argv[1], "explain")))
+        return describe(&app, argc, argv) != BARE_OK;
+    if (argc == 2 && !strcmp(argv[1], "check")) return bare_app_check(&app) != BARE_OK;
+    if ((state.broker_key && strlen(state.broker_key) < 32) ||
+        (state.broker_key == NULL) != (state.issuer == NULL) ||
+        (strcmp(state.default_locale, "en") && strcmp(state.default_locale, "de"))) {
+        fputs("Invalid broker key, issuer or locale.\n", stderr);
+        return 2;
+    }
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &signals, NULL);
+    umask(0077);
+    bare_db_options db = {.path = environment("BARE_DB", "bare.db"), .connections = 8};
+    bare_status status = bare_db_open(&db, &state.db);
+    if (status == BARE_OK) {
+        status = operate(&state, &app, argc, argv, &signals);
+        bare_status closed = bare_db_close(state.db);
+        if (status == BARE_OK) status = closed;
+    }
+    if (status != BARE_OK) {
+        fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
+        if (status == BARE_INVALID)
+            fputs("Commands: serve, check, version --json, openapi, explain route METHOD PATH --json,\n"
+                  "  migrate status|plan|apply, backup DESTINATION, worker [--once], jobs,\n"
+                  "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n",
+                  stderr);
+    }
+    return status == BARE_OK ? 0 : 1;
+}
