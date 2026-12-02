@@ -25,6 +25,10 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
     bare_job job;
     bare_status status = bare_job_claim(app->db, app_now(app), 30, &job);
     if (status == BARE_OK) {
+        bare_span span;
+        bare_trace_context parent = {0};
+        if (app->tracer) bare_job_trace(app->db, &job, &parent);
+        bool traced = bare_span_begin(app->tracer, "job.process", BARE_SPAN_CONSUMER, parent, &span);
         if (!strcmp(job.kind, BARE_WEBHOOK_JOB)) {
             status = bare_webhook_send(&app->webhooks, &job, app->webhook_key, app_now(app));
         } else if (!strcmp(job.kind, APP_EXPORT_JOB) || !strcmp(job.kind, APP_RETENTION_JOB)) {
@@ -36,6 +40,7 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
         } else if (!strcmp(job.kind, "issue_changed")) {
             status = capture_issue_change(directory, &job);
         } else status = BARE_INVALID;
+        if (traced) bare_span_end(app->tracer, &span, status != BARE_OK);
         if (status == BARE_OK) status = bare_job_ack(app->db, app_now(app), &job);
         else {
             fprintf(stderr, "job id=%" PRId64 " attempt=%u status=%d\n", job.id, job.attempt, status);

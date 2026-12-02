@@ -67,7 +67,8 @@ static void pending_migration(void *context, const char *id, const char *sum, bo
 static bare_status version(void)
 {
     const char *curl = bare_curl_version();
-    printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
+    printf("{\"otel_traces\":%s,", curl ? "true" : "false");
+    printf("\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"sqlite_fts5\":true,\"multipart\":true,"
            "\"audit\":true,\"scheduler\":true,\"email_templates\":true,"
@@ -156,7 +157,8 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
         .workers = SERVER_WORKERS,
         .tls_certificate = settings->certificate, .tls_private_key = settings->private_key,
         .exposure = settings->standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
-        .log_requests = settings->log_requests, .trace_capacity = state->admin_enabled ? 128 : 0,
+        .log_requests = settings->log_requests, .tracer = state->tracer,
+        .trust_traceparent = settings->trusted_traceparent, .trace_capacity = state->admin_enabled ? 128 : 0,
         .upload_directory = (state->files || state->s3.put) ? settings->upload_directory : NULL,
         .upload_bytes = APP_UPLOAD_LIMIT + 8192};
     bare_rate_limiter *limit;
@@ -355,7 +357,17 @@ int main(int argc, char **argv)
                                     .cache_kib = settings.cache_kib};
         status = bare_db_open(&db, &state.db);
         if (status == BARE_OK) {
-            status = operate(&state, &settings, argc, argv, &signals);
+            bool working = argc >= 2 && !strcmp(argv[1], "worker");
+            if (settings.otlp.endpoint && (serving || working)) {
+                status = bare_otlp_open(&settings.otlp, &state.tracer);
+                if (status != BARE_OK) fputs("Check the OTLP endpoint, service name and credentials.\n", stderr);
+            }
+            if (status == BARE_OK) status = operate(&state, &settings, argc, argv, &signals);
+            if (state.tracer) {
+                if (bare_tracer_flush(state.tracer, 2500) == BARE_DEADLINE)
+                    fputs("Trace export flush expired. Discarding queued spans.\n", stderr);
+                bare_tracer_close(state.tracer);
+            }
             bare_status closed = bare_db_close(state.db);
             if (status == BARE_OK) status = closed;
         }

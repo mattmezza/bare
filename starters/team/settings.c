@@ -86,6 +86,10 @@ const char *app_settings_load(app_settings *out)
                .region = environment("BARE_S3_REGION", "us-east-1"), .max_bytes = APP_UPLOAD_LIMIT},
         .webhook = {.endpoint = environment("BARE_WEBHOOK_URL", NULL), .ca_file = environment("BARE_WEBHOOK_CA", NULL)},
         .webhook_key = environment("BARE_WEBHOOK_SECRET", NULL),
+        .otlp = {.endpoint = environment("BARE_OTEL_TRACES_ENDPOINT", NULL),
+                 .service_name = environment("BARE_OTEL_SERVICE_NAME", "bare-team"),
+                 .ca_file = environment("BARE_OTEL_CA", NULL),
+                 .bearer_token = environment("BARE_OTEL_BEARER_TOKEN", NULL), .capacity = 128},
 #ifdef BARE_DEV
         .dev_directory = environment("BARE_DEV_ROOT", NULL), .dev_secret = environment("BARE_RELOAD_SECRET", NULL),
 #endif
@@ -110,6 +114,11 @@ const char *app_settings_load(app_settings *out)
     else if (!strcmp(scope, "workspace")) out->actor_scope = APP_RATE_WORKSPACE;
     else if (strcmp(scope, "account")) return "BARE_ACTOR_SCOPE must be account, credential or workspace";
     if (!flag("BARE_ACTOR_SHARED", false, &out->actor_shared)) return "BARE_ACTOR_SHARED must be 0 or 1";
+    if (!decimal(environment("BARE_OTEL_SAMPLE", "1000"), 10000, &out->otlp.sample_basis_points))
+        return "BARE_OTEL_SAMPLE must be 0–10000 basis points";
+    if (!flag("BARE_TRUST_TRACEPARENT", false, &out->trusted_traceparent)) return "BARE_TRUST_TRACEPARENT must be 0 or 1";
+    if ((out->trusted_traceparent || out->otlp.ca_file || out->otlp.bearer_token) && !out->otlp.endpoint)
+        return "Set BARE_OTEL_TRACES_ENDPOINT before configuring trace trust or credentials";
     if (strcmp(out->locale, "en") && strcmp(out->locale, "de")) return "BARE_LOCALE must be en or de";
     bool loopback;
     if (!listen_valid(out->listen, &loopback)) return "BARE_LISTEN must be an IPv4 address and port";
@@ -164,7 +173,7 @@ bool app_settings_exposure_ready(const app_settings *settings)
 
 bare_status app_settings_drivers(const app_settings *settings, app_state *state, bool *network)
 {
-    *network = settings->webhook.endpoint || settings->s3.connection.endpoint || settings->mail_mode == MAIL_SMTP;
+    *network = settings->otlp.endpoint || settings->webhook.endpoint || settings->s3.connection.endpoint || settings->mail_mode == MAIL_SMTP;
     if (*network && bare_curl_init() != BARE_OK) {
         *network = false;
         fputs("Configured external drivers require the network build profile.\n", stderr);

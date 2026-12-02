@@ -362,6 +362,7 @@ typedef struct {
     const actor *actor;
     bare_str workspace, email, role, digest, key_version;
     const char *nonce, *locale;
+    bare_trace_context parent;
     int64_t now;
 } invite_request;
 
@@ -387,7 +388,7 @@ static bare_status invite_tx(bare_tx *tx, void *context)
              input->nonce, (int)input->digest.len, input->digest.data);
     return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR(APP_INVITE_MAIL_JOB),
         .payload = app_string(payload), .locale = app_string(input->locale),
-        .available_at = input->now, .max_attempts = 8});
+        .available_at = input->now, .max_attempts = 8, .parent = input->parent});
 }
 
 bare_status app_invite(app_state *app, bare_request *request, const actor *identity,
@@ -405,7 +406,7 @@ bare_status app_invite(app_state *app, bare_request *request, const actor *ident
     if (status == BARE_OK) {
         invite_request input = {.actor = identity, .workspace = workspace, .email = email, .role = role,
             .digest = app_string(digest), .nonce = delivery ? nonce : NULL, .key_version = version,
-            .locale = app->default_locale,
+            .locale = app->default_locale, .parent = bare_request_trace(request),
             .now = app_now(app)};
         status = bare_db_write(app->db, request, invite_tx, &input);
     }

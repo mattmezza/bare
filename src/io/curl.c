@@ -1,11 +1,13 @@
 #include "bare_drivers.h"
 #include "bare_webhook.h"
+#include "telemetry/otlp.h"
 
 #include <curl/curl.h>
 #include <event2/buffer.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static bool endpoint(const bare_curl_endpoint *config, const char *scheme)
@@ -305,6 +307,76 @@ bare_status bare_curl_webhook(const bare_curl_endpoint *config, bare_webhook_dri
     if (!endpoint(config, "https://") || config->username) return BARE_INVALID;
     *driver = (bare_webhook_driver){.context = (void *)config, .send = webhook_post};
     return BARE_OK;
+}
+
+typedef struct { char bytes[8192]; size_t length; } collector_response;
+
+static bare_status collector_read(void *context, bare_str bytes)
+{
+    collector_response *response = context;
+    if (bytes.len > sizeof(response->bytes) - response->length) return BARE_TOO_LARGE;
+    memcpy(response->bytes + response->length, bytes.data, bytes.len);
+    response->length += bytes.len;
+    return BARE_OK;
+}
+
+static bare_status export_otlp(void *context, const bare_span_record *spans, size_t count)
+{
+    const bare_otlp_options *options = context;
+    size_t length;
+    char *json = bare_otlp_json(options->service_name, spans, count, &length);
+    CURL *curl = json ? curl_easy_init() : NULL;
+    if (!curl) {
+        free(json);
+        return BARE_INTERNAL;
+    }
+    bool tls = !strncmp(options->endpoint, "https://", 8);
+    const bare_curl_endpoint config = {.endpoint = options->endpoint, .ca_file = options->ca_file,
+        .timeout_ms = options->timeout_ms ? options->timeout_ms : 2000};
+    collector_response response;
+    response.length = 0;
+    transfer_body reply = {.remaining = sizeof(response.bytes), .sink = collector_read, .context = &response};
+    struct curl_slist *headers = NULL;
+    bool ok = header(&headers, "Content-Type", BARE_STR("application/json")) &&
+        configure(curl, &config, options->endpoint, tls ? "https" : "http", NULL) &&
+        (!options->bearer_token ||
+         (curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_BEARER) == CURLE_OK &&
+          curl_easy_setopt(curl, CURLOPT_XOAUTH2_BEARER, options->bearer_token) == CURLE_OK)) &&
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, json) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)length) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, download_blob) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &reply) == CURLE_OK;
+    CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
+    long http = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    free(json);
+    if (reply.status != BARE_OK) return reply.status;
+    if (result == CURLE_OK && (http != 200 || !bare_otlp_success((bare_str){response.bytes, response.length})))
+        return BARE_IO;
+    return transfer_result(result, NULL);
+}
+
+bare_status bare_otlp_open(const bare_otlp_options *options, bare_tracer **out)
+{
+    if (!out) return BARE_INVALID;
+    *out = NULL;
+    if (!options || !options->endpoint || !options->service_name || !*options->service_name ||
+        strlen(options->service_name) > 96 || options->timeout_ms > 5000 ||
+        strspn(options->service_name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") !=
+            strlen(options->service_name)) return BARE_INVALID;
+    bool tls = !strncmp(options->endpoint, "https://", 8);
+    if (!tls && strncmp(options->endpoint, "http://127.0.0.1:", 17) &&
+        strncmp(options->endpoint, "http://127.0.0.1/", 17)) return BARE_INVALID;
+    if (options->bearer_token && (!tls || !*options->bearer_token || strlen(options->bearer_token) > 256 ||
+        strspn(options->bearer_token, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/=") !=
+            strlen(options->bearer_token))) return BARE_INVALID;
+    const bare_curl_endpoint config = {.endpoint = options->endpoint};
+    if (!endpoint(&config, tls ? "https://" : "http://")) return BARE_INVALID;
+    return bare_tracer_open(&(bare_tracer_options){.export = export_otlp, .context = (void *)options,
+        .sample_basis_points = options->sample_basis_points, .capacity = options->capacity}, out);
 }
 
 bare_status bare_curl_init(void)

@@ -20,6 +20,7 @@ typedef struct {
     bare_db *db;
     bare_clock clock;
     bare_layer actor_limit;
+    bare_tracer *tracer;
     const char *broker_key, *issuer, *metrics_key;
     const char *default_locale;
     bool secure_cookie;

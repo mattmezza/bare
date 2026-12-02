@@ -145,6 +145,7 @@ static bare_status activity_rows(bare_request *request, rows *activity)
         char id[24], status[24], recv[24], queue[24], handle[24], send[24];
         const bare_html_field fields[] = {
             FIELD("id", number(id, trace->id)), FIELD("method", app_string(bare_method_name(trace->method))),
+            FIELD("trace_id", app_string(trace->trace_id)),
             FIELD("route", app_string(trace->route[0] ? trace->route : "(unmatched)")),
             FIELD("status", trace->status ? number(status, (uint64_t)trace->status) : BARE_STR("—")),
             FIELD("receive", number(recv, trace->receive_ms)), FIELD("queue", number(queue, trace->queue_ms)),

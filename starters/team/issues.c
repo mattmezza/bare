@@ -186,7 +186,7 @@ static bare_status enqueue_change(bare_tx *tx, const issue_change *change)
     return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR("issue_changed"),
         .payload = {text, change->workspace.len + change->slug.len + 1},
         .locale = app_string(change->app->default_locale), .available_at = app_now(change->app),
-        .max_attempts = 5});
+        .max_attempts = 5, .parent = bare_request_trace(change->request)});
 }
 
 static bare_status enqueue_webhook(bare_tx *tx, const issue_change *change)

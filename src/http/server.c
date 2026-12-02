@@ -93,6 +93,19 @@ static void wake_reactor(bare_server *server)
 
 static void wake_for_disk(void *context) { wake_reactor(context); }
 
+static void begin_request_trace(bare_server *server, bare_request *request)
+{
+    if (!server->options.tracer) return;
+    bare_trace_context parent = {0};
+    if (server->options.trust_traceparent)
+        bare_trace_parse(bare_request_header(request, "traceparent"), &parent);
+    bare_span span;
+    if (!bare_span_begin(server->options.tracer, bare_method_name(request->method), BARE_SPAN_SERVER, parent, &span))
+        return;
+    request->span = bare_request_alloc(request, sizeof(span));
+    if (request->span) *request->span = span;
+}
+
 static void *worker_main(void *argument)
 {
     bare_server *server = argument;
@@ -114,6 +127,7 @@ static void *worker_main(void *argument)
         pthread_mutex_unlock(&server->mutex);
 
         work->started = bare_now_ms();
+        begin_request_trace(server, &work->request);
         work->request.response = bare_dispatch(&work->request);
         work->finished = bare_now_ms();
 
@@ -692,8 +706,30 @@ static void free_work(request_work *work, uint64_t now)
         .receive_ms = work->received - work->accepted, .queue_ms = work->started - work->received,
         .handler_ms = work->finished - work->started, .send_ms = work->sending ? now - work->sending : 0,
         .cancelled = cancelled};
-    if (server->traces && request->route)
+    if ((server->traces || request->span) && request->route)
         snprintf(trace.route, sizeof(trace.route), "%s", request->route->path);
+    if (request->span) {
+        bare_span *span = request->span;
+        span->record.method = trace.method;
+        span->record.http_status = trace.status;
+        span->record.receive_ms = trace.receive_ms;
+        span->record.queue_ms = trace.queue_ms;
+        span->record.handler_ms = trace.handler_ms;
+        span->record.send_ms = trace.send_ms;
+        span->record.cancelled = cancelled;
+        if (trace.route[0]) {
+            memcpy(span->record.route, trace.route, sizeof(trace.route));
+            snprintf(span->record.name, sizeof(span->record.name), "%s %s",
+                     bare_method_name(trace.method), trace.route);
+        }
+        memcpy(trace.trace_id, span->record.context.traceparent + 3, 32);
+        uint64_t pre_worker = (trace.receive_ms + trace.queue_ms) * UINT64_C(1000000);
+        if (span->record.start_unix_ns > pre_worker && span->monotonic_start > pre_worker) {
+            span->record.start_unix_ns -= pre_worker;
+            span->monotonic_start -= pre_worker;
+        }
+        bare_span_end(server->options.tracer, span, cancelled || trace.status >= 500 || trace.status == 0);
+    }
     pthread_mutex_lock(&server->mutex);
     ++server->metrics.completed;
     if (cancelled) {
@@ -710,12 +746,13 @@ static void free_work(request_work *work, uint64_t now)
     pthread_mutex_unlock(&server->mutex);
     if (server->options.log_requests) {
         fprintf(stderr, "{\"request_id\":%llu,\"method\":\"%s\",\"receive_ms\":%llu,\"queue_ms\":%llu,"
-                        "\"handler_ms\":%llu,\"send_ms\":%llu,\"status\":%d,\"slow\":%s,\"cancelled\":%s}\n",
+                        "\"handler_ms\":%llu,\"send_ms\":%llu,\"status\":%d,\"slow\":%s,\"cancelled\":%s%s%s%s}\n",
                 (unsigned long long)request->id, bare_method_name(request->method),
                 (unsigned long long)trace.receive_ms, (unsigned long long)trace.queue_ms,
                 (unsigned long long)trace.handler_ms, (unsigned long long)trace.send_ms,
                 work->response_code, now - work->accepted >= 250 ? "true" : "false",
-                cancelled ? "true" : "false");
+                cancelled ? "true" : "false", trace.trace_id[0] ? ",\"trace_id\":\"" : "",
+                trace.trace_id, trace.trace_id[0] ? "\"" : "");
     }
     bare_request_clear(request);
     bare_spool_discard(request->spool);

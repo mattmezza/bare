@@ -101,6 +101,7 @@ jobs:
           make -j4 NETWORK=1 TLS=1 network-probe
           make -C starters/team -j4 BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build" NETWORK=1 TLS=1 test
           python3 tools/tls_smoke.py build/team/app build/network-probe
+          python3 tools/trace_smoke.py build/team/app
       - name: OIDC broker and Caddy fixtures
         run: |
           mkdir -p build/edge

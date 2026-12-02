@@ -19,10 +19,42 @@ bool bare_job_input_valid(const bare_job_input *job)
 bare_status bare_job_enqueue(bare_tx *tx, const bare_job_input *job)
 {
     if (!bare_job_input_valid(job)) return BARE_INVALID;
+    size_t trace_size = strnlen(job->parent.traceparent, sizeof(job->parent.traceparent));
+    bare_trace_context parent;
+    if (trace_size && (!bare_trace_parse((bare_str){job->parent.traceparent, trace_size}, &parent) ||
+                       trace_size != 55)) return BARE_INVALID;
     const bare_value values[] = {bare_text(job->kind), bare_text(job->payload), bare_text(job->locale),
         bare_i64(job->available_at), bare_i64(job->max_attempts)};
-    return bare_tx_exec(tx, "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts)"
-                            " VALUES (?1,?2,?3,?4,?5)", values, 5, NULL);
+    bare_status status = bare_tx_exec(tx, "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts)"
+                                      " VALUES (?1,?2,?3,?4,?5)", values, 5, NULL);
+    if (status != BARE_OK || !trace_size) return status;
+    const bare_value value = bare_text((bare_str){parent.traceparent, trace_size});
+    return bare_tx_exec(tx, "INSERT INTO bare_job_traces(job_id,traceparent) VALUES(last_insert_rowid(),?1)",
+                        &value, 1, NULL);
+}
+
+typedef struct { int64_t id; bare_trace_context *parent; } job_trace;
+
+static bare_status trace_row(const bare_row *row, void *context)
+{
+    job_trace *trace = context;
+    return bare_trace_parse(bare_row_get(row, 0).bytes, trace->parent) ? BARE_OK : BARE_INVALID;
+}
+
+static bare_status trace_tx(bare_tx *tx, void *context)
+{
+    job_trace *trace = context;
+    const bare_value id = bare_i64(trace->id);
+    return bare_tx_query(tx, "SELECT traceparent FROM bare_job_traces WHERE job_id=?1", &id, 1, trace_row, trace);
+}
+
+bare_status bare_job_trace(bare_db *db, const bare_job *job, bare_trace_context *parent)
+{
+    if (!parent) return BARE_INVALID;
+    *parent = (bare_trace_context){0};
+    if (!db || !job || job->id <= 0) return BARE_INVALID;
+    job_trace trace = {.id = job->id, .parent = parent};
+    return bare_db_read(db, NULL, trace_tx, &trace);
 }
 
 typedef struct { bare_job *job; int64_t now; unsigned lease; } claim_request;

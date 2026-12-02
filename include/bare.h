@@ -10,6 +10,7 @@
 typedef struct bare_request bare_request;
 typedef struct bare_response bare_response;
 typedef struct bare_server bare_server;
+typedef struct bare_tracer bare_tracer;
 typedef struct bare_contract bare_contract;
 
 typedef struct {
@@ -118,6 +119,8 @@ typedef struct {
     bare_host_dispatcher dispatch_to_host;
     void *host_context;
     bool log_requests;          /* Structured records to stderr, without paths or bodies. */
+    bare_tracer *tracer;         /* Optional. Host keeps it alive through stop. */
+    bool trust_traceparent;     /* Only behind a trusted proxy that manages parent context. */
     unsigned trace_capacity;    /* Redacted request history. Disabled at zero. Maximum 512. */
     const char *upload_directory; /* Existing private local directory. NULL disables upload routes. */
     size_t upload_bytes;          /* Spool body ceiling. Defaults to 8 MiB, maximum 64 MiB. */

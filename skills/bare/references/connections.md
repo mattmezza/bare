@@ -16,3 +16,7 @@ Follow the [embedded echo route](../../../examples/embedded/main.c) for an autho
 ## Limit verified actors
 
 Apply migrations and configure `BARE_ACTOR_REQUESTS=120 BARE_ACTOR_WINDOW=60 BARE_ACTOR_SCOPE=account`. Use `BARE_ACTOR_SHARED=1` to share the limit across local server processes using the same SQLite database. The [starter policy](../../../starters/team/rate.c) installs `bare_rate_limit()` after the guard and uses only verified identity. Run `bare test` to verify that one actor gets 429 across instances while another can continue.
+
+## Export a trace across the web process and worker
+
+Build with `bare build --network` and configure `BARE_OTEL_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces` on both processes. In an issue write, follow the [job enqueue example](../../../starters/team/issues.c) to pass `bare_request_trace(request)` as the parent. Run `python3 tools/trace_smoke.py build/team/app` on a network-enabled reference build to verify parentage, timings, redaction and collector failure handling.

@@ -12,6 +12,8 @@ typedef struct {
     bare_secret_key invite_active, invite_previous;
     bare_curl_endpoint smtp, webhook;
     bare_s3_options s3;
+    bare_otlp_options otlp;
+    bool trusted_traceparent;
     unsigned cache_kib;
     unsigned actor_requests, actor_window;
     app_rate_scope actor_scope;

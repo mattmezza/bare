@@ -2,6 +2,7 @@
 #define BARE_INTERNAL_H
 
 #include "bare.h"
+#include "bare_trace.h"
 #include <stdatomic.h>
 
 #define BARE_LIMIT_HEADERS 64
@@ -53,6 +54,7 @@ struct bare_request {
     bare_response *response;
     uint64_t id, deadline;
     atomic_bool cancelled;
+    bare_span *span;
 };
 
 uint64_t bare_now_ms(void);

@@ -11,6 +11,7 @@ typedef struct {
     int status; /* Zero if disconnected before a response. */
     bool cancelled;
     char route[160];
+    char trace_id[33]; /* Present when this request is sampled for export. */
 } bare_trace;
 
 /* Copy newest-first into caller memory. An empty snapshot means diagnostics

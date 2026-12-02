@@ -168,7 +168,7 @@ bool bare_add_request_header(bare_request *request, const char *name, const char
     if (!strcasecmp(name, "Host") || !strcasecmp(name, "Origin") ||
         !strcasecmp(name, "Authorization") || !strcasecmp(name, "Content-Type") ||
         !strcasecmp(name, "Cookie") || !strcasecmp(name, "If-Match") ||
-        !strcasecmp(name, "Idempotency-Key")) {
+        !strcasecmp(name, "Idempotency-Key") || !strcasecmp(name, "traceparent")) {
         if (bare_request_header(request, name).data) {
             return false;
         }

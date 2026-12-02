@@ -1,6 +1,7 @@
 #ifndef BARE_JOBS_H
 #define BARE_JOBS_H
 #include "bare_db.h"
+#include "bare_trace.h"
 
 /* Application migrations must create the bare_jobs table using the starter's
  * schema. Time values are UTC epoch seconds from the app's clock. Enqueue
@@ -9,6 +10,7 @@ typedef struct {
     bare_str kind, payload, locale;
     int64_t available_at;
     unsigned max_attempts;
+    bare_trace_context parent; /* Optional. Uses the application's job trace migration. */
 } bare_job_input;
 
 typedef struct {
@@ -21,6 +23,9 @@ typedef struct {
 bare_status bare_job_enqueue(bare_tx *, const bare_job_input *);
 /* Claim is atomic. An expired lease permits another delivery. A returned job
  * belongs to the caller. Ack and fail are fenced by attempt and lease expiry. */
+/* Load a job's persisted parent on the caller thread. An empty context is
+ * a successful result for older or untraced jobs. Call only with tracing enabled. */
+bare_status bare_job_trace(bare_db *, const bare_job *, bare_trace_context *);
 bare_status bare_job_claim(bare_db *, int64_t now, unsigned lease_seconds, bare_job *);
 bare_status bare_job_ack(bare_db *, int64_t now, const bare_job *);
 bare_status bare_job_fail(bare_db *, int64_t now, const bare_job *);
