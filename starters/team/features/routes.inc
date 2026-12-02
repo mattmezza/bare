@@ -1,0 +1,1 @@
+/* Register a reviewed feature by including its routes.inc here. */

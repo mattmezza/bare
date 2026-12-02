@@ -4,7 +4,7 @@ Run `bare dev` in the generated app after applying migrations. It starts a loopb
 
 | Edit | What the supervisor does |
 | --- | --- |
-| A template under `templates/` | Publishes a new view snapshot and refreshes full documents |
+| A template under `templates/` or `features/*/` | Publishes a new view snapshot and refreshes full documents |
 | A Tailwind input under `assets/` | Compiles CSS and publishes the new asset generation |
 | App C source or a contract | Compiles and starts a candidate, then falls back to the last healthy build if readiness fails |
 | A C edit with a compiler error | Prints the compiler diagnostic and continues serving the last healthy child |
@@ -20,7 +20,7 @@ An open document subscribes to the local reload endpoint over authenticated SSE.
 4. Render the form with escaped values. Put the fields and their validation message inside the same fragment element so htmx can swap it on success or a 422.
 5. Add an ordered migration when data needs to be stored. Use `bare build` to compile it, then `./build/app migrate plan` to inspect it before applying. Restart the supervisor after changing the ledger.
 
-The issue starter has a complete example. [Route table](../starters/team/routes.c) · [Issue service](../starters/team/issues.c) · [Edit form](../starters/team/templates/edit_fields.html)
+Use the [CRUD generator](crud.md) for a new workspace resource. The issue starter also has a complete example of a hand-written feature. [Route table](../starters/team/routes.c) · [Issue service](../starters/team/issues.c) · [Edit form](../starters/team/templates/edit_fields.html)
 
 ## Choose the shortest verification path
 

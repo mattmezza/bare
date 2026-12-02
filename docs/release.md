@@ -1,5 +1,9 @@
 # bare release notes
 
+## Development
+
+The workspace CRUD generator now writes editable SQLite queries, JSON routes, browser forms and a loopback test. A clean project compiles and exercises the generated feature in native and API-only builds. Chromium covers create, edit, delete, escaping, and denied writes. [CRUD walkthrough](crud.md)
+
 ## 0.4.0
 
 Operators can list and revoke API credentials by workspace and user. Removing a member revokes their workspace tokens in the same transaction. The new migration adds an index and preserves previously issued credentials until they expire or are revoked. The documentation site adds worked guides, searchable code examples, and plain-text copies.
@@ -69,7 +73,6 @@ The default public deployment uses Caddy and a separate least-privilege process.
 ## Remaining v1 gates
 
 - Run the real Google or organization OIDC provider sign-in and fresh-linking flow, SMTP delivery, and S3 integration with deployment credentials. The local fixtures exercise the relevant protocols with controlled endpoints.
-- Build out higher-level CRUD route generation from the current typed contracts and schema drafts. Product policies and field access require app decisions.
 
 The current file API accepts one raw file per request and one range per response. Multipart form uploads and resumable uploads remain extensions. Additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
 

@@ -1,4 +1,7 @@
 #include "app.h"
+#define BARE_DECLARE_FEATURE_HANDLERS
+#include "features/routes.inc"
+#undef BARE_DECLARE_FEATURE_HANDLERS
 #ifdef BARE_DEV
 #include "dev.h"
 #endif
@@ -101,6 +104,7 @@ static const bare_route routes[] = {
         file_input_spec, health_output_spec, false, files_delete),
     {.method = BARE_GET, .path = "/api/workspaces/{workspace_id}/files/{file_id}/download", .access = BARE_API_TOKEN,
      .api = true, .binary_output = true, .input = &file_input_spec, .handler = files_download, .source = BARE_SOURCE},
+#include "features/routes.inc"
 #ifndef BARE_API_ONLY
     WEB(BARE_GET, "/", BARE_SESSION, NULL, web_home),
     WEB(BARE_GET, "/sign-in", BARE_PUBLIC, NULL, web_sign_in),

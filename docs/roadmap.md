@@ -7,9 +7,10 @@ description: Open v1 verification gates and proposed batteries-included modules 
 Current verified capabilities and the open credentialed lanes are in the [release notes](release.md). The following work would round out v1.
 
 - **Verify production integrations.** Exercise live sign-in and fresh account linking with a real provider, and run delivery against credentialed SMTP and S3 endpoints.
-- **Generate more of a CRUD feature.** Produce editable routes, scoped parameterized queries, forms and denial tests from separate input, output and model contracts. Keep policy choices and transaction boundaries visible in the app.
 - **Complete browser uploads.** Add a bounded multipart flow for a native form submission, from handler to browser tests. Add a resumable protocol when an app needs it.
 - **Record release evidence.** Keep benchmarks, binary builds, browser flows, deployment and clean-project tooling checks ahead of any v1 tag.
+
+The [CRUD generator](crud.md) ships editable SQL, typed routes, browser forms and denial tests using the team starter. Review its example policy when the feature needs different permissions.
 
 ## Batteries worth adding
 
@@ -22,5 +23,12 @@ Current verified capabilities and the open credentialed lanes are in the [releas
 | Email templates and previews | Invitations and notifications need consistent, testable HTML and text | Localized rendering, capture previews, and a shared test harness |
 | Optimistic concurrency and idempotent REST writes | Retries and two-tab edits can repeat side effects or overwrite work | Resource versions or ETags and an opt-in SQLite-backed idempotency key |
 | Trace export | Logs and the local console are useful while operating a single process | An optional trace and metrics adapter for downstream collection |
+| Transactional outbox | Publishing events to external services can race with database commits | Typed event records with consumer cursors and at-least-once delivery |
+| Configuration and secret rotation | Operators repeatedly write validation and update procedures | A typed startup schema, a redacted effective configuration, and overlapping credential versions |
+| Rate limits and quotas | Teams repeat abuse controls for sign-in, storage, and external API calls | Per-actor and per-workspace limits with explicit local or shared persistence |
+| SQLite search and filters | Common lists need search without a separate service | Optional FTS5 with tenant-scoped queries and stable cursors |
+| Consent and retention | User exports and deletion requests touch several stores | Background export and deletion tasks with application-defined retention and audit records |
+| Rollout flags | Teams need to release changes to selected workspaces | Typed per-workspace flags, stable cohorts and a traceable operator change |
+| Image and attachment processing | File-heavy apps need previews and quarantine | Bounded job-driven thumbnail and content inspection hooks with separately selected tools |
 
 Keep these capabilities opt-in where they add threads, persistent state or network dependencies. The [architecture](architecture.md) and [performance guide](performance.md) describe the runtime boundaries and measurement method.

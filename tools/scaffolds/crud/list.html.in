@@ -1,0 +1,4 @@
+<h1 class="mb-6 text-3xl font-semibold">${title}</h1>
+<ul class="mb-6 list-disc pl-5 text-indigo-700">{{{items}}}</ul>
+{{{next}}}
+{{{form}}}

@@ -154,7 +154,7 @@ The 422 response contains up to 32 entries with a declared field name, input sou
 
 A generated team project contains editable routes, contracts, issue services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks.
 
-- Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates typed declarations and an editable model and migration draft. Wire the routes, policy, queries and templates using the issue feature as a model.
+- Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates editable JSON routes, SQLite queries, HTML forms, authorization tests and a draft migration. Review the policy, register the routes and apply the ordered migration using the [CRUD guide](docs/crud.md).
 - Draft an additive change with `bare schema diff old-model.json features/issue_label/model.json`. Review the SQL before adding it to the ordered migrations.
 - Use `bare dev` for the edit loop. Template and CSS changes publish independently. A passing C rebuild restarts the child. Failed builds leave the previous version serving. Reloads use same-origin SSE on development builds.
 - Render pages with the template layout, includes and named fragments. Slots escape text by default. Keep trusted markup explicit. Use the htmx helpers for history restoration, partial updates, redirects and `Vary`.

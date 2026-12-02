@@ -11,6 +11,15 @@ Use the issue feature as the compiling reference. Find route metadata in [routes
 
 Verify with `bare test`, `bare check`, and `bare test --profile api`. Re-run OpenAPI and check its contract after changing public fields. Read the [schema recipe](schema.md) when a field needs persisted storage.
 
-To generate the contracts and an editable schema draft for another workspace resource, run `bare generate crud issue_label --field label:text:80`. The generated contracts are compiled by `bare check`. Review the draft in `features/issue_label/create.sql.draft` before adding it as an ordered migration. Use the issue service when wiring the new routes, policy and SQL.
+Generate an editable workspace resource with `bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool`. Review the generated policy and drafts. For a fresh project, run:
+
+```sh
+cp features/issue_label/create.sql.draft migrations/0006_issue_label.sql
+printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
+bare test
+python3 features/issue_label/test.py build/app
+```
+
+Choose the next migration number for a populated project. The test applies migrations to a separate SQLite fixture and checks scoped lists, individual reads, writes and role denials. Use `bare test --profile api` and `python3 features/issue_label/test.py build/api/app` to verify the API-only build. [CRUD walkthrough](../../../docs/crud.md)
 
 Protected responses use `Cache-Control: private, no-store` automatically. Leave that header to the runtime. For socket tests of loopback writes, send `Origin` equal to the server's bound HTTP origin.

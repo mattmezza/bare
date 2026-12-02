@@ -1,0 +1,26 @@
+#ifdef BARE_DECLARE_FEATURE_HANDLERS
+#include "handlers.h"
+#else
+API(BARE_GET, "/api/workspaces/{workspace_id}/${name}", BARE_API_TOKEN,
+    ${name}_list_input_spec, ${name}_summary_spec, true, ${name}_api_list),
+API(BARE_POST, "/api/workspaces/{workspace_id}/${name}", BARE_API_TOKEN,
+    ${name}_create_json_spec, ${name}_output_spec, false, ${name}_api_create),
+API(BARE_GET, "/api/workspaces/{workspace_id}/${name}/{resource_id}", BARE_API_TOKEN,
+    ${name}_show_input_spec, ${name}_output_spec, false, ${name}_api_show),
+API(BARE_PATCH, "/api/workspaces/{workspace_id}/${name}/{resource_id}", BARE_API_TOKEN,
+    ${name}_update_json_spec, ${name}_output_spec, false, ${name}_api_update),
+API(BARE_DELETE, "/api/workspaces/{workspace_id}/${name}/{resource_id}", BARE_API_TOKEN,
+    ${name}_show_input_spec, health_output_spec, false, ${name}_api_delete),
+#ifndef BARE_API_ONLY
+WEB(BARE_GET, "/workspaces/{workspace_id}/${name}", BARE_WORKSPACE_MEMBER,
+    &${name}_list_input_spec, ${name}_web_list),
+WEB(BARE_POST, "/workspaces/{workspace_id}/${name}", BARE_WORKSPACE_MEMBER,
+    &${name}_create_form_spec, ${name}_web_create),
+WEB(BARE_GET, "/workspaces/{workspace_id}/${name}/{resource_id}", BARE_WORKSPACE_MEMBER,
+    &${name}_show_input_spec, ${name}_web_show),
+WEB(BARE_POST, "/workspaces/{workspace_id}/${name}/{resource_id}", BARE_WORKSPACE_MEMBER,
+    &${name}_update_form_spec, ${name}_web_update),
+WEB(BARE_POST, "/workspaces/{workspace_id}/${name}/{resource_id}/delete", BARE_WORKSPACE_MEMBER,
+    &${name}_delete_form_spec, ${name}_web_delete),
+#endif
+#endif

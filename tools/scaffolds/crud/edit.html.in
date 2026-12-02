@@ -1,0 +1,11 @@
+<a class="text-indigo-700" href="/workspaces/{{workspace_id}}/${name}">${title}</a>
+<h1 class="mb-6 mt-2 text-3xl font-semibold">{{resource_id}}</h1>
+<form class="grid gap-3 rounded border border-slate-200 bg-white p-5" method="post" action="/workspaces/{{workspace_id}}/${name}/{{resource_id}}">
+  <input type="hidden" name="csrf" value="{{csrf}}">
+${inputs}
+  <button class="justify-self-start rounded bg-indigo-700 px-4 py-2 text-white">Save record</button>
+</form>
+<form class="mt-4" method="post" action="/workspaces/{{workspace_id}}/${name}/{{resource_id}}/delete">
+  <input type="hidden" name="csrf" value="{{csrf}}">
+  <button class="rounded border border-slate-300 bg-white px-4 py-2 text-rose-700">Delete record</button>
+</form>

@@ -49,12 +49,25 @@ def migrations(folder):
     return lines
 
 
-def web(folder, css, htmx):
-    lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
-    entries = list(sorted(folder.glob("*.html")))
-    for index, path in enumerate(entries):
+def template_paths(folder, features):
+    entries = [*folder.glob("*.html")]
+    if features is not None:
+        entries.extend(features.glob("*/*.html"))
+    entries.sort(key=lambda path: path.name)
+    names = set()
+    for path in entries:
         if not re.fullmatch(r"[a-z0-9_]+", path.stem):
             raise SystemExit(f"{path}: use template names containing lowercase letters, digits or underscores")
+        if path.stem in names:
+            raise SystemExit(f"{path}: duplicate template name {path.stem}")
+        names.add(path.stem)
+    return entries
+
+
+def web(folder, css, htmx, features):
+    lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
+    entries = template_paths(folder, features)
+    for index, path in enumerate(entries):
         lines.extend(data_array(f"template_{index}", path))
     lines.append("static const bare_template templates[] = {")
     for index, path in enumerate(entries):
@@ -72,10 +85,12 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--migrations", type=Path)
     group.add_argument("--templates", type=Path)
+    parser.add_argument("--feature-templates", type=Path)
     parser.add_argument("--css", type=Path)
     parser.add_argument("--htmx", type=Path)
     args = parser.parse_args()
-    result = migrations(args.migrations) if args.migrations else web(args.templates, args.css, args.htmx)
+    result = (migrations(args.migrations) if args.migrations else
+              web(args.templates, args.css, args.htmx, args.feature_templates))
     args.output.write_text("/* Generated. Edit the source assets. */\n" + "\n".join(result) + "\n")
 
 

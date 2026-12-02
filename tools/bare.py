@@ -75,18 +75,23 @@ def fingerprint(files):
 def changes(folder):
     return (
         fingerprint([*folder.glob("*.c"), *folder.glob("*.h"), folder / "Makefile",
+                     *folder.glob("features/**/*.c"), *folder.glob("features/**/*.h"),
+                     *folder.glob("features/**/*.inc"),
                      folder / "contracts.json", *ROOT.glob("src/**/*.c"), *ROOT.glob("src/**/*.h"),
                      *ROOT.glob("include/*.h")]),
-        fingerprint([*folder.glob("templates/*.html"), *folder.glob("assets/*.css")]),
+        fingerprint([*folder.glob("templates/*.html"), *folder.glob("features/*/*.html"),
+                     *folder.glob("assets/*.css")]),
         fingerprint([*folder.glob("migrations/*.sql"), folder / "migrations/steps.json"]),
     )
 
 
 def update_assets(folder, out, live):
+    from embed import template_paths
+
     generation = secrets.token_hex(12)
     snapshot = live / generation
     snapshot.mkdir(mode=0o700)
-    for template in (folder / "templates").glob("*.html"):
+    for template in template_paths(folder / "templates", folder / "features"):
         shutil.copyfile(template, snapshot / template.name)
     shutil.copyfile(out / "app.css", snapshot / "app.css")
     latest = live / ".latest"

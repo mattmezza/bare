@@ -1,0 +1,352 @@
+#include "app.h"
+#include "handlers.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+#define COUNT(array) (sizeof(array) / sizeof(*(array)))
+#define PAGE_SIZE 25
+#define PAGE_MAX 50
+
+typedef enum { CREATE, UPDATE, REMOVE } change;
+
+typedef struct {
+    bare_request *request;
+    const actor *identity;
+    ${name}_show_input key;
+    ${name}_output record;
+    ${name}_update_json changes;
+    workspace_role role;
+    int64_t author;
+    change action;
+} resource;
+
+typedef struct {
+    bare_request *request;
+    const actor *identity;
+    ${name}_list_input input;
+    ${name}_summary items[PAGE_MAX + 1];
+    size_t count;
+} listing;
+
+static bare_status read_text(bare_request *request, const bare_row *row, unsigned column, bare_str *out)
+{
+    bare_value value = bare_row_get(row, column);
+    if (value.type != BARE_TEXT || !value.bytes.data) return BARE_INTERNAL;
+    char *text = bare_request_alloc(request, value.bytes.len + 1);
+    if (!text) return BARE_INTERNAL;
+    memcpy(text, value.bytes.data, value.bytes.len);
+    *out = (bare_str){text, value.bytes.len};
+    return BARE_OK;
+}
+
+static bare_status record_row(const bare_row *row, void *context)
+{
+    resource *item = context;
+    item->author = bare_row_get(row, 0).i64;
+    item->record.workspace_id = item->key.workspace_id;
+    item->record.resource_id = item->key.resource_id;
+${read_columns}
+    return BARE_OK;
+}
+
+static bare_status find_record(bare_tx *tx, resource *item)
+{
+    const bare_value key[] = {bare_text(item->key.workspace_id), bare_text(item->key.resource_id)};
+    item->author = 0;
+    bare_status status = bare_tx_query(tx,
+        "SELECT author_id,${field_columns} FROM \"${name}\""
+        " WHERE workspace_id=?1 AND resource_id=?2", key, COUNT(key), record_row, item);
+    return status == BARE_OK && !item->author ? BARE_NOT_FOUND : status;
+}
+
+static bare_status read_record(bare_tx *tx, void *context)
+{
+    resource *item = context;
+    bare_status status = app_membership(tx, item->identity, item->key.workspace_id, &item->role);
+    return status == BARE_OK ? find_record(tx, item) : status;
+}
+
+static bool can_edit(const resource *item)
+{
+    return item->role >= ROLE_ADMIN || item->identity->user_id == item->author;
+}
+
+static bare_status insert_record(bare_tx *tx, resource *item)
+{
+    const bare_value values[] = {bare_text(item->key.workspace_id), bare_text(item->key.resource_id),
+        bare_i64(item->identity->user_id),
+${insert_values}
+    };
+    return bare_tx_exec(tx,
+        "INSERT INTO \"${name}\" (workspace_id,resource_id,author_id,${field_columns})"
+        " VALUES (${insert_parameters})", values, COUNT(values), NULL);
+}
+
+static bare_status update_record(bare_tx *tx, resource *item)
+{
+    const bare_value values[] = {bare_text(item->key.workspace_id), bare_text(item->key.resource_id),
+${update_values}
+    };
+    return bare_tx_exec(tx,
+        "UPDATE \"${name}\" SET ${update_assignments}"
+        " WHERE workspace_id=?1 AND resource_id=?2", values, COUNT(values), NULL);
+}
+
+static bare_status change_record(bare_tx *tx, void *context)
+{
+    resource *item = context;
+    bare_status status = app_membership(tx, item->identity, item->key.workspace_id, &item->role);
+    if (status != BARE_OK) return status;
+    if (item->action == CREATE) {
+        status = insert_record(tx, item);
+    } else {
+        status = find_record(tx, item);
+        if (status != BARE_OK) return status;
+        if (!can_edit(item)) return BARE_NOT_FOUND;
+        if (item->action == REMOVE) {
+            const bare_value key[] = {bare_text(item->key.workspace_id), bare_text(item->key.resource_id)};
+            return bare_tx_exec(tx, "DELETE FROM \"${name}\" WHERE workspace_id=?1 AND resource_id=?2",
+                                key, COUNT(key), NULL);
+        }
+        status = update_record(tx, item);
+    }
+    return status == BARE_OK ? find_record(tx, item) : status;
+}
+
+static bare_status list_row(const bare_row *row, void *context)
+{
+    listing *list = context;
+    if (list->count >= COUNT(list->items)) return BARE_INTERNAL;
+    ${name}_summary *item = &list->items[list->count++];
+    item->workspace_id = list->input.workspace_id;
+    return read_text(list->request, row, 0, &item->resource_id);
+}
+
+static bare_status read_list(bare_tx *tx, void *context)
+{
+    listing *list = context;
+    workspace_role role;
+    bare_status status = app_membership(tx, list->identity, list->input.workspace_id, &role);
+    if (status != BARE_OK) return status;
+    bare_str after = list->input.has_after ? list->input.after : BARE_STR("");
+    const bare_value values[] = {bare_text(list->input.workspace_id), bare_text(after),
+                                bare_i64(list->input.limit + 1)};
+    return bare_tx_query(tx, "SELECT resource_id FROM \"${name}\""
+        " WHERE workspace_id=?1 AND resource_id>?2 ORDER BY resource_id LIMIT ?3",
+        values, COUNT(values), list_row, list);
+}
+
+static bare_status load_list(listing *list, bare_validation *errors)
+{
+    bare_status status = ${name}_list_input_bind_checked(list->request, &list->input, errors);
+    if (status != BARE_OK) return status;
+    if (!list->input.has_limit) list->input.limit = PAGE_SIZE;
+    app_state *app = bare_request_app_context(list->request);
+    return bare_db_read(app->db, list->request, read_list, list);
+}
+
+static resource from_request(bare_request *request)
+{
+    return (resource){.request = request, .identity = bare_request_actor(request)};
+}
+
+static bare_status save(resource *item, change action)
+{
+    app_state *app = bare_request_app_context(item->request);
+    item->action = action;
+    return bare_db_write(app->db, item->request, change_record, item);
+}
+
+static bare_response *api_error(bare_request *request, bare_status status, const bare_validation *errors)
+{
+    return status == BARE_BAD_INPUT ? bare_validation_error(request, errors) : bare_error(request, status);
+}
+
+bare_response *${name}_api_list(bare_request *request)
+{
+    listing list = {.request = request, .identity = bare_request_actor(request)};
+    bare_validation errors = {0};
+    bare_status status = load_list(&list, &errors);
+    if (status != BARE_OK) return api_error(request, status, &errors);
+    size_t limit = (size_t)list.input.limit;
+    return bare_json_list(request, &${name}_summary_spec, list.items, list.count > limit ? limit : list.count);
+}
+
+bare_response *${name}_api_show(bare_request *request)
+{
+    resource item = from_request(request);
+    bare_validation errors = {0};
+    bare_status status = ${name}_show_input_bind_checked(request, &item.key, &errors);
+    app_state *app = bare_request_app_context(request);
+    if (status == BARE_OK) status = bare_db_read(app->db, request, read_record, &item);
+    return status == BARE_OK ? bare_json(request, &${name}_output_spec, &item.record)
+                             : api_error(request, status, &errors);
+}
+
+bare_response *${name}_api_create(bare_request *request)
+{
+    ${name}_create_json input;
+    bare_validation errors = {0};
+    bare_status status = ${name}_create_json_bind_checked(request, &input, &errors);
+    if (status != BARE_OK) return api_error(request, status, &errors);
+    resource item = from_request(request);
+    item.key = (${name}_show_input){.workspace_id = input.workspace_id, .resource_id = input.resource_id};
+    item.changes = (${name}_update_json){
+${from_form}
+    };
+    status = save(&item, CREATE);
+    return status == BARE_OK ? bare_json(request, &${name}_output_spec, &item.record)
+                             : api_error(request, status, &errors);
+}
+
+bare_response *${name}_api_update(bare_request *request)
+{
+    resource item = from_request(request);
+    bare_validation errors = {0};
+    bare_status status = ${name}_update_json_bind_checked(request, &item.changes, &errors);
+    if (status != BARE_OK) return api_error(request, status, &errors);
+    item.key = (${name}_show_input){.workspace_id = item.changes.workspace_id, .resource_id = item.changes.resource_id};
+    status = save(&item, UPDATE);
+    return status == BARE_OK ? bare_json(request, &${name}_output_spec, &item.record)
+                             : api_error(request, status, &errors);
+}
+
+bare_response *${name}_api_delete(bare_request *request)
+{
+    resource item = from_request(request);
+    bare_validation errors = {0};
+    bare_status status = ${name}_show_input_bind_checked(request, &item.key, &errors);
+    if (status == BARE_OK) status = save(&item, REMOVE);
+    health_output output = {.status = BARE_STR("deleted")};
+    return status == BARE_OK ? bare_json(request, &health_output_spec, &output)
+                             : api_error(request, status, &errors);
+}
+
+#ifndef BARE_API_ONLY
+#define FIELD(key, text) {.name = (key), .value = (text)}
+#define MARKUP(key, text) {.name = (key), .value = (text), .trusted_html = true}
+
+static bare_response *view(bare_request *request, const char *name,
+                           const bare_html_field *fields, size_t count)
+{
+    bare_str content;
+    bare_status status = web_view(request, name, fields, count, &content);
+    return status == BARE_OK ? web_frame(request, 200, BARE_STR("${title}"), content, "layout")
+                             : web_error(request, status);
+}
+
+static bare_status render_fields(bare_request *request, const char *name, const resource *item, bare_str *content)
+{
+${format_fields}
+    bare_html_field fields[] = {FIELD("workspace_id", item->key.workspace_id),
+        FIELD("resource_id", item->key.resource_id), FIELD("csrf", app_string(item->identity->csrf)),
+${html_fields}
+    };
+    return web_view(request, name, fields, COUNT(fields), content);
+}
+
+bare_response *${name}_web_list(bare_request *request)
+{
+    listing list = {.request = request, .identity = bare_request_actor(request)};
+    bare_validation errors = {0};
+    bare_status status = load_list(&list, &errors);
+    if (status != BARE_OK) return web_error(request, status);
+
+    /* Slugs come from the validated write contract. All other data uses escaped views. */
+    char links[PAGE_MAX * 180];
+    size_t length = 0;
+    size_t limit = (size_t)list.input.limit;
+    for (size_t i = 0; i < list.count && i < limit; ++i) {
+        bare_str id = list.items[i].resource_id;
+        if (!app_slug(id)) return web_error(request, BARE_INTERNAL);
+        int n = snprintf(links + length, sizeof(links) - length,
+            "<li><a href=\"/workspaces/%.*s/${name}/%.*s\">%.*s</a></li>",
+            (int)list.input.workspace_id.len, list.input.workspace_id.data, (int)id.len, id.data,
+            (int)id.len, id.data);
+        if (n < 0 || (size_t)n >= sizeof(links) - length) return web_error(request, BARE_INTERNAL);
+        length += (size_t)n;
+    }
+    bare_str next = {0};
+    if (list.count > limit) {
+        const bare_html_field fields[] = {FIELD("workspace_id", list.input.workspace_id),
+            FIELD("after", list.items[limit - 1].resource_id)};
+        status = web_view(request, "${name}_next", fields, COUNT(fields), &next);
+        if (status != BARE_OK) return web_error(request, status);
+    }
+    resource item = from_request(request);
+    item.key.workspace_id = list.input.workspace_id;
+    bare_str form;
+    status = render_fields(request, "${name}_create", &item, &form);
+    if (status != BARE_OK) return web_error(request, status);
+    const bare_html_field fields[] = {MARKUP("items", ((bare_str){links, length})),
+        MARKUP("next", next), MARKUP("form", form)};
+    return view(request, "${name}_list", fields, COUNT(fields));
+}
+
+bare_response *${name}_web_show(bare_request *request)
+{
+    resource item = from_request(request);
+    bare_status status = ${name}_show_input_bind(request, &item.key);
+    app_state *app = bare_request_app_context(request);
+    if (status == BARE_OK) status = bare_db_read(app->db, request, read_record, &item);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_str content;
+    const char *name = can_edit(&item) ? "${name}_edit" : "${name}_show";
+    status = render_fields(request, name, &item, &content);
+    return status == BARE_OK ? web_frame(request, 200, BARE_STR("${title}"), content, "layout")
+                             : web_error(request, status);
+}
+
+static bare_response *submit(bare_request *request, resource *item, change action, bare_str csrf)
+{
+    if (!app_csrf(item->identity, csrf)) return web_error(request, BARE_FORBIDDEN);
+    bare_status status = save(item, action);
+    if (status != BARE_OK) return web_error(request, status);
+    char path[144];
+    bare_str workspace = item->key.workspace_id, id = item->key.resource_id;
+    if (action == REMOVE)
+        snprintf(path, sizeof(path), "/workspaces/%.*s/${name}", (int)workspace.len, workspace.data);
+    else
+        snprintf(path, sizeof(path), "/workspaces/%.*s/${name}/%.*s", (int)workspace.len, workspace.data,
+                 (int)id.len, id.data);
+    return bare_htmx_redirect(request, path);
+}
+
+bare_response *${name}_web_create(bare_request *request)
+{
+    ${name}_create_form input;
+    bare_status status = ${name}_create_form_bind(request, &input);
+    if (status != BARE_OK) return web_error(request, status);
+    resource item = from_request(request);
+    item.key = (${name}_show_input){.workspace_id = input.workspace_id, .resource_id = input.resource_id};
+    item.changes = (${name}_update_json){
+${from_form}
+    };
+    return submit(request, &item, CREATE, input.csrf);
+}
+
+bare_response *${name}_web_update(bare_request *request)
+{
+    ${name}_update_form input;
+    bare_status status = ${name}_update_form_bind(request, &input);
+    if (status != BARE_OK) return web_error(request, status);
+    resource item = from_request(request);
+    item.key = (${name}_show_input){.workspace_id = input.workspace_id, .resource_id = input.resource_id};
+    item.changes = (${name}_update_json){
+${from_form}
+    };
+    return submit(request, &item, UPDATE, input.csrf);
+}
+
+bare_response *${name}_web_delete(bare_request *request)
+{
+    ${name}_delete_form input;
+    bare_status status = ${name}_delete_form_bind(request, &input);
+    if (status != BARE_OK) return web_error(request, status);
+    resource item = from_request(request);
+    item.key = (${name}_show_input){.workspace_id = input.workspace_id, .resource_id = input.resource_id};
+    return submit(request, &item, REMOVE, input.csrf);
+}
+#endif

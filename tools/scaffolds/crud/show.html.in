@@ -1,0 +1,5 @@
+<a class="text-indigo-700" href="/workspaces/{{workspace_id}}/${name}">${title}</a>
+<h1 class="mb-6 mt-2 text-3xl font-semibold">{{resource_id}}</h1>
+<dl class="grid gap-3 rounded border border-slate-200 bg-white p-5">
+${outputs}
+</dl>

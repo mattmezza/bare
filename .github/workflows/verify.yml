@@ -41,8 +41,13 @@ jobs:
           ./build/app version --json | jq -e '.html and (.test_provider | not) and (.dev_reload | not)'
           ./build/api/app version --json | jq -e '.html | not'
           ! nm ./build/api/app | grep -q ' bare_html'
-          bare generate crud label --field title:text:80
-          bare check
+          bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
+          cp features/issue_label/create.sql.draft migrations/0006_issue_label.sql
+          printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
+          bare test
+          bare test --profile api
+          python3 features/issue_label/test.py build/app
+          python3 features/issue_label/test.py build/api/app
       - name: Browser workflows
         if: matrix.cc == 'gcc'
         run: |
@@ -50,6 +55,8 @@ jobs:
           tools/browser/node_modules/.bin/playwright install --with-deps chromium
           make -C starters/team -j4 BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1 all
           node tools/browser/team.mjs
+          make -C "$RUNNER_TEMP/issues" -j4 TESTING=1 all
+          node tools/browser/crud.mjs "$RUNNER_TEMP/issues/build/app"
           node tools/browser/dev.mjs
 
   sanitizers:

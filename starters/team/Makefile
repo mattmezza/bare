@@ -16,8 +16,10 @@ override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
-SOURCES = common.c identity.c issues.c api.c files.c routes.c worker.c
+SOURCES = common.c identity.c issues.c api.c files.c routes.c worker.c $(wildcard features/*/*.c)
 GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c
+MIGRATIONS = $(wildcard migrations/*.sql migrations/steps.json)
+TEMPLATES = $(wildcard templates/*.html features/*/*.html)
 ifeq ($(PROFILE),api)
 override CPPFLAGS += -DBARE_API_ONLY
 else
@@ -49,14 +51,22 @@ $(BUILD)/configuration: FORCE | $(BUILD)
 	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(DEV)' '$(TESTING)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(LDFLAGS)' '$(LDLIBS)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
-$(BUILD)/assets.list: FORCE | $(BUILD)
-	@printf '%s\n' $(wildcard templates/*.html) $(wildcard migrations/*.sql migrations/steps.json) > $@.tmp
+$(BUILD)/templates.list: FORCE | $(BUILD)
+	@printf '%s\n' $(TEMPLATES) > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+$(BUILD)/migrations.list: FORCE | $(BUILD)
+	@printf '%s\n' $(MIGRATIONS) > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
+$(BUILD)/objects.list: FORCE | $(BUILD)
+	@printf '%s\n' $(OBJECTS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(BUILD)/contracts.gen.h $(BUILD)/contracts.gen.c &: contracts.json $(BARE_HOME)/tools/contracts.py | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/contracts.py contracts.json $(BUILD)
 
-$(BUILD)/migrations.gen.c: $(BUILD)/assets.list $(wildcard migrations/*.sql migrations/steps.json) $(BARE_HOME)/tools/embed.py | $(BUILD)
+$(BUILD)/migrations.gen.c: $(BUILD)/migrations.list $(MIGRATIONS) $(BARE_HOME)/tools/embed.py | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --migrations migrations
 
 $(BUILD)/htmx/.sha256: $(BARE_HOME)/tools/dependencies.py $(BARE_HOME)/third_party/versions.json | $(BUILD)
@@ -67,13 +77,14 @@ TAILWIND_STAMP = $(BARE_HOME)/tools/frontend/node_modules/.package-lock.json
 $(TAILWIND_STAMP): $(BARE_HOME)/tools/frontend/package-lock.json
 	npm --prefix $(BARE_HOME)/tools/frontend ci --no-audit --no-fund
 
-$(BUILD)/app.css: $(BUILD)/assets.list assets/app.css $(wildcard templates/*.html) $(TAILWIND_STAMP) | $(BUILD)
+$(BUILD)/app.css: $(BUILD)/templates.list assets/app.css $(TEMPLATES) $(TAILWIND_STAMP) | $(BUILD)
 	NODE_PATH=$(abspath $(BARE_HOME)/tools/frontend/node_modules) $(TAILWIND) -i assets/app.css -o $@ --minify
 
-$(BUILD)/assets.gen.c: $(BUILD)/assets.list $(wildcard templates/*.html) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
-	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js
+$(BUILD)/assets.gen.c: $(BUILD)/templates.list $(TEMPLATES) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
+	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --feature-templates features --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js
 
 $(BUILD)/%.o: %.c $(BUILD)/contracts.gen.h $(BUILD)/configuration
+	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/%.gen.o: $(BUILD)/%.gen.c $(BUILD)/configuration
@@ -82,11 +93,11 @@ $(BUILD)/%.gen.o: $(BUILD)/%.gen.c $(BUILD)/configuration
 $(BARE_LIB): FORCE
 	$(MAKE) -C $(BARE_HOME) BUILD=$(BARE_LIB_DIR) PROFILE=$(PROFILE) TLS=$(TLS) NETWORK=$(NETWORK) CC="$(CC)" CFLAGS="$(filter-out -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread,$(CFLAGS))" $@
 
-$(BUILD)/app: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/app: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out $(BUILD)/objects.list,$^) $(LDLIBS) -o $@
 
-$(BUILD)/app-test: $(BUILD)/tests.o $(OBJECTS) $(BARE_LIB)
-	$(CC) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+$(BUILD)/app-test: $(BUILD)/tests.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
+	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out $(BUILD)/objects.list,$^) $(LDLIBS) -o $@
 
 check: $(BUILD)/app
 	$(PYTHON) $(BARE_HOME)/tools/contracts.py contracts.json $(BUILD) --check

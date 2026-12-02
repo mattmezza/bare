@@ -1,0 +1,100 @@
+"""Exercise this resource through a temporary app on loopback."""
+import http.client
+import json
+import os
+from pathlib import Path
+import select
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlsplit
+
+
+def exercise(app, directory):
+    database = directory / "fixture.db"
+    env = {key: value for key, value in os.environ.items() if not key.startswith("BARE_")}
+    env.update(BARE_DB=str(database), BARE_LISTEN="127.0.0.1:0", BARE_LOG_REQUESTS="0")
+
+    def cli(*args):
+        return subprocess.check_output([app, *args], env=env, cwd=directory, text=True, timeout=10).strip()
+
+    cli("migrate", "apply")
+    cli("bootstrap", "demo", "Demo", "https://fixture.invalid", "owner", "owner@example.test")
+    cli("bootstrap", "other", "Other", "https://fixture.invalid", "member", "member@example.test")
+    with sqlite3.connect(database) as db:
+        db.execute("INSERT INTO memberships(workspace,user_id,role) VALUES('demo',2,'member')")
+    owner = cli("token", "demo", "1")
+    member = cli("token", "demo", "2")
+    outsider = cli("token", "other", "2")
+    pattern = "/api/workspaces/{workspace_id}/${name}"
+    spec = json.loads(cli("openapi"))["paths"]
+    assert spec[pattern]["get"]["responses"]["200"]
+    assert spec[pattern + "/{resource_id}"]["patch"]["requestBody"]
+
+    with subprocess.Popen([app, "serve"], env=env, cwd=directory,
+                          stdout=subprocess.PIPE, text=True) as server:
+        try:
+            assert select.select([server.stdout], [], [], 10)[0], "server startup timed out"
+            line = server.stdout.readline().strip()
+            assert line.startswith("listening "), line
+            base = urlsplit(line.removeprefix("listening "))
+
+            def request(method, path, status, token=owner, data=None):
+                connection = http.client.HTTPConnection(base.hostname, base.port, timeout=5)
+                try:
+                    headers = {"Origin": base.geturl()}
+                    if token:
+                        headers["Authorization"] = f"Bearer {token}"
+                    if data is not None:
+                        headers["Content-Type"] = "application/json"
+                    body = json.dumps(data) if data is not None else None
+                    connection.request(method, path, body=body, headers=headers)
+                    reply = connection.getresponse()
+                    content = json.loads(reply.read())
+                    assert reply.status == status, (method, path, reply.status, content)
+                    return content
+                finally:
+                    connection.close()
+
+            collection = pattern.replace("{workspace_id}", "demo")
+            other_collection = pattern.replace("{workspace_id}", "other")
+            item = collection + "/first"
+            values = ${sample_values}
+            update = ${update_values}
+            first = {"resource_id": "first", **values}
+            second = {"resource_id": "second", **values}
+
+            request("POST", collection, 200, data=first)
+            request("POST", collection, 200, token=member, data=second)
+            request("POST", other_collection, 200, token=outsider, data={"resource_id": "other-only", **values})
+            request("POST", collection, 409, data=first)
+            assert request("GET", collection + "?limit=1", 200) == [
+                {"workspace_id": "demo", "resource_id": "first"}]
+            assert request("GET", collection + "?limit=2&after=first", 200) == [
+                {"workspace_id": "demo", "resource_id": "second"}]
+            assert request("GET", item, 200, token=member) == {"workspace_id": "demo", **first}
+            request("GET", collection, 401, token=None)
+            request("GET", collection, 404, token=outsider)
+            request("GET", collection + "/other-only", 404)
+            request("GET", item, 404, token=outsider)
+            request("PATCH", item, 404, token=outsider, data=update)
+            request("DELETE", item, 404, token=outsider)
+            request("PATCH", item, 404, token=member, data=update)
+            request("DELETE", item, 404, token=member)
+            invalid = request("PATCH", item, 422, data={"_unexpected_test_field": "ignored"})
+            assert invalid["error"]["status"] == 422
+            assert request("PATCH", item, 200, data=update) == {"workspace_id": "demo", **first, **update}
+            request("PATCH", collection + "/second", 200, data=update)
+            request("DELETE", collection + "/second", 200, token=member)
+            request("DELETE", item, 200)
+            request("GET", item, 404)
+        finally:
+            server.terminate()
+            assert server.wait(timeout=10) == 0
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="bare-resource-test-") as directory:
+        exercise(Path(sys.argv[1] if len(sys.argv) > 1 else "build/app").resolve(), Path(directory))
+    print("Resource ${name}: contracts, pagination, owner rules and tenant boundaries pass")
