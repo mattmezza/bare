@@ -22,6 +22,7 @@ Start with the closest recipe.
 
 - [Routes, JSON, htmx forms, write correctness and rollout controls](references/feature.md)
 - [Schema, backfills, rollback and backups](references/schema.md)
+- [Cache an expensive read](references/caching.md)
 - [Broker login, per-actor limits and workspace denial tests](references/identity.md)
 - [Durable jobs, email previews and invitation key rotation](references/jobs.md)
 - [Attachments, WebSockets, metrics, logs and traces](references/connections.md)

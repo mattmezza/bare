@@ -11,6 +11,7 @@ The team starter ships editable English and German invitation and issue-change e
 - Workspace rollout operators can set time-limited overrides and inspect the effective cohort from the CLI or audit console. [Rollout controls](rollouts.md)
 - Optional attachment review holds originals until approval. Workers can produce small private PNG previews from supported PNG and JPEG files. [Attachments](attachments.md)
 - Invitation workers can continue serving queued mail while signing keys rotate. The operator command counts pending work by key version. [Secret rotation](secret-rotation.md)
+- `bare_cache_remember()` caches successful reads with an explicit key, TTL and memory budget. Use `bare_cache_forget()` after committing a source change. [Caching guide](caching.md)
 
 Back up the database, apply the pending migrations with `./app migrate apply`, and update REST clients to supply `If-Match` before deploying. See the [conditional edit walkthrough](write-correctness.md) and the [authenticated workload results](performance.md#conditional-write-workload).
 

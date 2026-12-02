@@ -48,6 +48,7 @@ nav:
       - File transfers and WebSockets: connections.md
       - Attachment review and previews: attachments.md
       - SQLite and jobs: storage.md
+      - Cache an expensive read: caching.md
       - Email templates and previews: email.md
       - Edit and test locally: development.md
       - Embedding: embedding.md
