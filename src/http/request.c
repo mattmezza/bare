@@ -13,6 +13,12 @@ struct bare_allocation {
     void *data;
 };
 
+struct bare_cleanup {
+    struct bare_cleanup *next;
+    void (*callback)(void *);
+    void *context;
+};
+
 uint64_t bare_now_ms(void)
 {
     struct timespec time;
@@ -34,6 +40,8 @@ void bare_request_init(bare_request *request, const bare_app *app, bare_method m
 
 void bare_request_clear(bare_request *request)
 {
+    for (struct bare_cleanup *entry = request->cleanups; entry; entry = entry->next)
+        entry->callback(entry->context);
     struct bare_allocation *allocation = request->allocations;
     while (allocation) {
         struct bare_allocation *next = allocation->next;
@@ -41,6 +49,15 @@ void bare_request_clear(bare_request *request)
         free(allocation);
         allocation = next;
     }
+}
+
+bool bare_on_cleanup(bare_request *request, void (*callback)(void *), void *context)
+{
+    struct bare_cleanup *entry = bare_request_alloc(request, sizeof(*entry));
+    if (!entry) return false;
+    *entry = (struct bare_cleanup){request->cleanups, callback, context};
+    request->cleanups = entry;
+    return true;
 }
 
 void *bare_request_alloc(bare_request *request, size_t size)
@@ -103,6 +120,7 @@ bool bare_request_target(bare_request *request, const char *target)
     }
     return true;
 }
+
 
 bool bare_valid_header(const char *name, const char *value)
 {
@@ -268,6 +286,21 @@ const char *bare_method_name(bare_method method)
     return (unsigned)method < sizeof(names) / sizeof(*names) ? names[method] : "";
 }
 
+bool bare_route_spools(const bare_app *app, bare_method method, const char *target)
+{
+    if (!target || target[0] != '/') return false;
+    size_t size = strcspn(target, "?");
+    if (size > BARE_LIMIT_TARGET) return false;
+    char path[BARE_LIMIT_TARGET + 1];
+    memcpy(path, target, size);
+    path[size] = '\0';
+    for (size_t i = 0; i < app->route_count; ++i) {
+        const bare_route *route = &app->routes[i];
+        if (route->method == method && route->spool_body && match(route->path, path, false, NULL)) return true;
+    }
+    return false;
+}
+
 static bool valid_layers(const bare_layer *layers, size_t count)
 {
     if (count > 32 || (count && !layers)) return false;
@@ -289,6 +322,7 @@ bare_status bare_app_check(const bare_app *app)
             route->access < BARE_PUBLIC || route->access > BARE_WORKSPACE_MEMBER ||
             (route->access != BARE_PUBLIC && !app->authorize) ||
             (route->api && (!route->input || !route->output)) ||
+            (route->spool_body && route->method != BARE_POST && route->method != BARE_PUT && route->method != BARE_PATCH) ||
             !valid_layers(route->layers, route->layer_count)) {
             return BARE_INVALID;
         }

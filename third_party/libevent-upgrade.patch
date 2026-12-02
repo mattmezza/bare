@@ -1,0 +1,47 @@
+--- a/http.c
++++ b/http.c
+@@ -2606,6 +2606,29 @@
+ 	return (NULL);
+ }
+ 
++struct bufferevent *
++evhttp_request_detach_bufferevent(struct evhttp_request *req)
++{
++	struct evhttp_connection *evcon = req ? req->evcon : NULL;
++	struct bufferevent *bev;
++
++	if (!evcon || !evcon->http_server || evcon->state != EVCON_WRITING ||
++	    TAILQ_FIRST(&evcon->requests) != req || TAILQ_NEXT(req, next) ||
++	    !(bufferevent_get_options_(evcon->bufev) & BEV_OPT_CLOSE_ON_FREE))
++		return NULL;
++
++	bev = evcon->bufev;
++	bufferevent_disable(bev, EV_READ | EV_WRITE);
++	bufferevent_setcb(bev, NULL, NULL, NULL, NULL);
++	evcon->bufev = NULL;
++	evcon->fd = -1;
++	TAILQ_REMOVE(&evcon->requests, req, next);
++	req->evcon = NULL;
++	evhttp_request_free(req);
++	evhttp_connection_free(evcon);
++	return bev;
++}
++
+ struct bufferevent* evhttp_connection_get_bufferevent(struct evhttp_connection *evcon)
+ {
+ 	return evcon->bufev;
+--- a/include/event2/http.h
++++ b/include/event2/http.h
+@@ -298,6 +298,12 @@
+ void evhttp_set_bevcb(struct evhttp *http,
+     struct bufferevent *(*cb)(struct event_base *, void *), void *arg);
+ 
++/** Move the transport of the sole incoming request to another protocol.
++    On success this consumes the request and HTTP connection, without calling
++    completion or close callbacks. The caller owns the returned transport. */
++EVENT2_EXPORT_SYMBOL
++struct bufferevent *evhttp_request_detach_bufferevent(struct evhttp_request *);
++
+ /** Observe incoming connections before parsing requests. Return nonzero to
+     close a connection immediately. The observer runs on the server base. */
+ EVENT2_EXPORT_SYMBOL

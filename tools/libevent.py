@@ -29,9 +29,9 @@ def main():
     with tarfile.open(cache / lock["sha256"]) as archive:
         archive.extractall(args.output, filter="data")
     (args.output / f"libevent-release-{lock['version']}").rename(source)
-    patch = ROOT / "third_party/libevent-connection-hook.patch"
-    with patch.open("rb") as contents:
-        subprocess.run(["patch", "-p1"], cwd=source, stdin=contents, check=True)
+    for patch in ("libevent-connection-hook.patch", "libevent-upgrade.patch", "libevent-request-policy.patch"):
+        with (ROOT / "third_party" / patch).open("rb") as contents:
+            subprocess.run(["patch", "-p1"], cwd=source, stdin=contents, check=True)
     target = os.environ.get("BARE_EVENT_TARGET_ARCH")
     cross = [f"-DCMAKE_SYSTEM_PROCESSOR={target}", "-DCMAKE_SYSTEM_NAME=Linux"] if target else []
     subprocess.run(["cmake", "-S", source, "-B", build, *cross,

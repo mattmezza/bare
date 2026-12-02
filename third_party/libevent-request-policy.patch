@@ -1,0 +1,81 @@
+--- a/http.c
++++ b/http.c
+@@ -2477,6 +2477,20 @@
+ 		return;
+ 	}
+ 
++	if (req->kind == EVHTTP_REQUEST && evcon->http_server &&
++	    evcon->http_server->request_policy) {
++		struct evhttp *http = evcon->http_server;
++		int status = http->request_policy(req, http->request_policy_arg);
++		if (status) {
++			bufferevent_disable(evcon->bufev, EV_READ);
++			evcon->state = EVCON_WRITING;
++			evhttp_add_header(req->output_headers, "Connection", "close");
++			evhttp_add_header(req->output_headers, "Cache-Control", "no-store");
++			evhttp_send_reply(req, status, NULL, NULL);
++			return;
++		}
++	}
++
+ 	/* Callback can shut down connection with negative return value */
+ 	if (req->header_cb != NULL) {
+ 		if ((*req->header_cb)(req, req->cb_arg) < 0) {
+@@ -4541,6 +4555,27 @@
+ }
+ 
+ void
++evhttp_set_request_policy(struct evhttp *http,
++    int (*cb)(struct evhttp_request *, void *), void *arg)
++{
++	http->request_policy = cb;
++	http->request_policy_arg = arg;
++}
++
++void *
++evhttp_get_request_policy_arg(struct evhttp *http)
++{
++	return http->request_policy_arg;
++}
++
++void
++evhttp_request_set_body_limit(struct evhttp_request *req, ev_uint64_t limit)
++{
++	if (req->evcon)
++		req->evcon->max_body_size = limit;
++}
++
++void
+ evhttp_set_new_connection_cb(struct evhttp *http,
+     int (*cb)(struct evhttp_connection *, void *), void *arg)
+ {
+--- a/http-internal.h
++++ b/http-internal.h
+@@ -169,6 +169,8 @@
+ 	void *bevcbarg;
+ 	int (*new_connection_cb)(struct evhttp_connection *, void *);
+ 	void *new_connection_arg;
++	int (*request_policy)(struct evhttp_request *, void *);
++	void *request_policy_arg;
+ 
+ 	struct event_base *base;
+ };
+--- a/include/event2/http.h
++++ b/include/event2/http.h
+@@ -304,6 +304,16 @@
+ EVENT2_EXPORT_SYMBOL
+ struct bufferevent *evhttp_request_detach_bufferevent(struct evhttp_request *);
+ 
++/** Observe validated request headers before reading the body. Return zero
++    to proceed, or an HTTP error status to reject and close. */
++EVENT2_EXPORT_SYMBOL
++void evhttp_set_request_policy(struct evhttp *,
++    int (*cb)(struct evhttp_request *, void *), void *arg);
++EVENT2_EXPORT_SYMBOL
++void *evhttp_get_request_policy_arg(struct evhttp *);
++EVENT2_EXPORT_SYMBOL
++void evhttp_request_set_body_limit(struct evhttp_request *, ev_uint64_t);
++
+ /** Observe incoming connections before parsing requests. Return nonzero to
+     close a connection immediately. The observer runs on the server base. */
+ EVENT2_EXPORT_SYMBOL

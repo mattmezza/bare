@@ -19,7 +19,7 @@ ifneq ($(filter 1,$(TLS) $(NETWORK)),)
 TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
 endif
 override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
-LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o db/sqlite.o db/jobs.o sqlite3.o codec/contract.o yyjson.o io/drivers.o auth/identity.o)
+LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o http/websocket.o http/files.o db/sqlite.o db/jobs.o sqlite3.o codec/contract.o yyjson.o io/drivers.o io/spool.o auth/identity.o)
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
@@ -58,8 +58,14 @@ $(BUILD)/sqlite3.o: $(BUILD)/deps/sqlite/.sha256
 	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
 
 EVENT_ARCHIVE = $(BUILD)/deps/$(EVENT_VARIANT)/build/lib/libevent.a
-$(EVENT_ARCHIVE): tools/libevent.py tools/dependencies.py third_party/versions.json third_party/libevent-connection-hook.patch | $(BUILD)
+$(EVENT_ARCHIVE): tools/libevent.py tools/dependencies.py third_party/versions.json $(wildcard third_party/libevent-*.patch) | $(BUILD)
 	$(PYTHON) tools/libevent.py $(BUILD)/deps/$(EVENT_VARIANT) "$(CC)" $(EVENT_TLS_ARGUMENT)
+
+WSLAY_ARCHIVE = $(BUILD)/deps/wslay/build/lib/libwslay.a
+$(WSLAY_ARCHIVE): tools/wslay.py tools/dependencies.py third_party/versions.json | $(BUILD)
+	$(PYTHON) tools/wslay.py $(BUILD)/deps/wslay "$(CC)"
+$(BUILD)/http/websocket.o: $(WSLAY_ARCHIVE) $(EVENT_ARCHIVE)
+$(BUILD)/http/websocket.o: private override CPPFLAGS += -I$(BUILD)/deps/wslay -I$(BUILD)/deps/wslay/source/lib/includes -I$(BUILD)/deps/wslay/build/lib/includes
 
 .PHONY: FORCE
 $(BUILD)/configuration: FORCE | $(BUILD)
@@ -74,10 +80,10 @@ $(CURL_ARCHIVE): tools/curl_build.py tools/dependencies.py third_party/versions.
 $(BUILD)/io/curl.o: $(CURL_ARCHIVE)
 endif
 
-$(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(CURL_ARCHIVE)
+$(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(WSLAY_ARCHIVE) $(CURL_ARCHIVE)
 	rm -f $@.tmp
 	$(AR) rcs $@.tmp $(LIB_OBJECTS)
-	{ printf 'open %s\naddlib %s\n' '$@.tmp' '$(EVENT_ARCHIVE)'; \
+	{ printf 'open %s\naddlib %s\naddlib %s\n' '$@.tmp' '$(EVENT_ARCHIVE)' '$(WSLAY_ARCHIVE)'; \
 	  if test "$(TLS)" = 1; then printf 'addlib %s\n' '$(dir $(EVENT_ARCHIVE))libevent_openssl.a'; fi; \
 	  if test "$(NETWORK)" = 1; then printf 'addlib %s\n' '$(CURL_ARCHIVE)'; fi; \
 	  printf 'save\nend\n'; } | $(AR) -M

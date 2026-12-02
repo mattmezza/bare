@@ -11,6 +11,10 @@
 #define BARE_LIMIT_ALLOC (4 * 1024 * 1024)
 
 struct bare_allocation;
+struct bare_websocket_options;
+struct bare_spool;
+struct bare_file_body;
+struct bare_cleanup;
 
 struct bare_response {
     int code;
@@ -23,6 +27,8 @@ struct bare_response {
     bare_stream_close close;
     void *stream_context;
     unsigned tick_ms;
+    struct bare_websocket_options *websocket;
+    struct bare_file_body *file;
 };
 
 struct bare_request {
@@ -35,11 +41,14 @@ struct bare_request {
     bare_str path, query, body, peer;
     unsigned allowed_methods;
     bool cross_origin_write, cross_origin_allowed;
+    struct bare_spool *spool;
+    size_t upload_size;
     bare_header headers[BARE_LIMIT_HEADERS];
     bare_str params[BARE_LIMIT_PARAMS];
     size_t header_count;
     size_t max_response;
     struct bare_allocation *allocations;
+    struct bare_cleanup *cleanups;
     size_t bytes_allocated;
     bare_response *response;
     uint64_t id, deadline;
@@ -50,9 +59,11 @@ uint64_t bare_now_ms(void);
 void bare_request_init(bare_request *, const bare_app *, bare_method, size_t);
 void bare_request_clear(bare_request *);
 char *bare_copy(bare_request *, bare_str);
+bool bare_on_cleanup(bare_request *, void (*cleanup)(void *), void *);
 bool bare_request_target(bare_request *, const char *);
 bool bare_add_request_header(bare_request *, const char *, const char *);
 bool bare_valid_header(const char *, const char *);
+bool bare_route_spools(const bare_app *, bare_method, const char *target);
 bare_response *bare_dispatch(bare_request *);
 int bare_status_http(bare_status);
 

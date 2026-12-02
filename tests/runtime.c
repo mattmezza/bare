@@ -1,10 +1,13 @@
 #include "bare.h"
 #include "bare_middleware.h"
 #include "bare_db.h"
+#include "bare_websocket.h"
+#include "bare_files.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -135,6 +138,140 @@ static void wait_flag(atomic_bool *flag)
     assert(atomic_load(flag));
 }
 
+static void ws_echo(bare_ws *ws, void *context, bare_ws_message_type type, bare_str message)
+{
+    (void)context;
+    assert(bare_ws_send(ws, type, message) == BARE_OK);
+}
+
+static void ws_closed(void *context, uint16_t code)
+{
+    atomic_store((atomic_uint *)context, code);
+}
+
+static bare_response *websocket(bare_request *request)
+{
+    const bare_websocket_options options = {.subprotocol = "bare.echo", .message_bytes = 64,
+        .context = bare_request_app_context(request), .message = ws_echo, .close = ws_closed};
+    return bare_websocket(request, &options);
+}
+
+static int request_ws(const char *address, const char *origin)
+{
+    char headers[384];
+    snprintf(headers, sizeof(headers), "Connection: Upgrade\r\nUpgrade: websocket\r\n"
+        "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Protocol: bare.echo\r\nOrigin: http://%s\r\n\r\n", origin);
+    return send_request(address, "GET", "/ws", headers);
+}
+
+static void read_frame(int fd, const unsigned char *expected, size_t size)
+{
+    unsigned char bytes[128];
+    assert(size < sizeof(bytes));
+    size_t offset = 0;
+    while (offset < size) {
+        ssize_t count = read(fd, bytes + offset, size - offset);
+        assert(count > 0);
+        offset += (size_t)count;
+    }
+    assert(!memcmp(bytes, expected, size));
+}
+
+static void websocket_transport(void)
+{
+    atomic_uint closed = 0;
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/ws", .access = BARE_PUBLIC, .handler = websocket},
+        {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+    };
+    const bare_app app = {.routes = routes, .route_count = 2, .context = &closed};
+    const bare_server_options options = {.max_websockets = 1, .workers = 1};
+    bare_server *server;
+    assert(bare_server_start(&app, &options, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    expect(request_ws(address, "bad.example.test"), " 403 ", true);
+    int socket = request_ws(address, address);
+    expect(socket, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", false);
+    expect(request_ws(address, address), " 503 ", true);
+    expect(send_request(address, "GET", "/ping", "\r\n"), "pong", true);
+    const unsigned char text[] = {0x81, 0x82, 1, 2, 3, 4, 'h' ^ 1, 'i' ^ 2};
+    assert(write(socket, text, sizeof(text)) == sizeof(text));
+    read_frame(socket, (unsigned char[]){0x81, 2, 'h', 'i'}, 4);
+    const unsigned char ping_frame[] = {0x89, 0x81, 1, 2, 3, 4, 'p' ^ 1};
+    assert(write(socket, ping_frame, sizeof(ping_frame)) == sizeof(ping_frame));
+    read_frame(socket, (unsigned char[]){0x8a, 1, 'p'}, 3);
+    const unsigned char close_frame[] = {0x88, 0x82, 1, 2, 3, 4, 3 ^ 1, 232 ^ 2};
+    assert(write(socket, close_frame, sizeof(close_frame)) == sizeof(close_frame));
+    read_frame(socket, (unsigned char[]){0x88, 2, 3, 232}, 4);
+    close(socket);
+    for (unsigned i = 0; i < 3000 && !atomic_load(&closed); ++i) pause_ms();
+    assert(atomic_load(&closed) == 1000);
+    assert(bare_server_stop(server, 2000) == BARE_OK);
+    assert(bare_server_destroy(server) == BARE_OK);
+}
+
+static bare_response *upload_file(bare_request *request)
+{
+    char bytes[193];
+    size_t total = 0;
+    size_t length = bare_upload_size(request);
+    while (total < length) {
+        size_t count;
+        bare_status status = bare_upload_read(request, total, bytes, sizeof(bytes), &count);
+        if (status != BARE_OK) return bare_error(request, status);
+        assert(count && count <= length - total);
+        for (size_t i = 0; i < count; ++i) assert(bytes[i] == (char)('a' + (i + total) % 26));
+        total += count;
+    }
+    return bare_reply(request, 200, "text/plain", BARE_STR("upload verified"));
+}
+
+static bare_response *download_file(bare_request *request)
+{
+    int fd = open(bare_request_app_context(request), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const bare_file_options options = {.attachment = "a file.txt", .etag = "\"fixture\""};
+    return bare_file_reply(request, fd, &options);
+}
+
+static void file_transport(void)
+{
+    char directory[] = "build/bare-files-XXXXXX";
+    assert(mkdtemp(directory));
+    char filename[128];
+    snprintf(filename, sizeof(filename), "%s/file", directory);
+    int file = open(filename, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(file >= 0 && write(file, "abcdefghijklmnopqrstuvwxyz", 26) == 26);
+    close(file);
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/file", .access = BARE_PUBLIC, .handler = download_file},
+        {.method = BARE_PUT, .path = "/file", .access = BARE_PUBLIC, .handler = upload_file, .spool_body = true},
+    };
+    const bare_app app = {.routes = routes, .route_count = 2, .context = filename};
+    const bare_server_options options = {.upload_directory = directory, .upload_bytes = 280000};
+    bare_server *server;
+    assert(bare_server_start(&app, &options, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    char headers[220];
+    snprintf(headers, sizeof(headers), "Origin: http://%s\r\nContent-Length: 280001\r\n\r\n", address);
+    expect(send_request(address, "PUT", "/file", headers), " 413 ", true);
+    snprintf(headers, sizeof(headers), "Origin: http://%s\r\nContent-Length: 96000\r\n\r\n", address);
+    int fd = send_request(address, "PUT", "/file", headers);
+    char bytes[4000];
+    for (unsigned block = 0; block < 24; ++block) {
+        for (size_t i = 0; i < sizeof(bytes); ++i) bytes[i] = (char)('a' + (block * sizeof(bytes) + i) % 26);
+        assert(write(fd, bytes, sizeof(bytes)) == (ssize_t)sizeof(bytes));
+    }
+    expect(fd, "upload verified", true);
+    expect(send_request(address, "GET", "/file", "\r\n"), "abcdefghijklmnopqrstuvwxyz", true);
+    expect(send_request(address, "HEAD", "/file", "\r\n"), "Content-Length: 26", true);
+    expect(send_request(address, "GET", "/file", "Range: bytes=24-25\r\n\r\n"), "Content-Range: bytes 24-25/26", true);
+    expect(send_request(address, "GET", "/file", "Range: bytes=99-\r\n\r\n"), " 416 ", true);
+    expect(send_request(address, "GET", "/file", "If-None-Match: \"fixture\"\r\n\r\n"), " 304 ", true);
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+    assert(!unlink(filename) && !rmdir(directory));
+}
+
 static void middleware(void)
 {
     bare_rate_limiter *limit;
@@ -204,6 +341,8 @@ int main(void)
 {
     middleware();
     shared_writers();
+    websocket_transport();
+    file_transport();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
     const bare_route routes[] = {
         {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},

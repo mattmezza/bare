@@ -1,4 +1,8 @@
 #include "internal.h"
+#include "websocket.h"
+#include "bare_debug.h"
+#include "io/spool.h"
+#include "files.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -28,12 +32,15 @@ typedef struct request_work {
     bare_server *server;
     struct request_work *next, *queued_next;
     struct evhttp_request *http, *orphan;
+    bare_ws *websocket;
+    bare_spool *download;
+    size_t file_offset, file_remaining;
     struct event *peer_closed;
     uint64_t accepted, received, started, finished, sending, next_tick;
     network_peer *peer;
     unsigned host_tasks;
     int response_code;
-    bool done, streaming, ending;
+    bool done, streaming, ending, waiting_spool;
 } request_work;
 
 struct network_peer {
@@ -43,6 +50,9 @@ struct network_peer {
     request_work *work;
     uint64_t accepted;
     bool complete_request;
+    bool paused;
+    bare_spool *upload;
+    size_t upload_size;
 };
 
 struct bare_server {
@@ -51,6 +61,8 @@ struct bare_server {
     char address[32], host[256], origin[272];
     struct event_base *base;
     struct evhttp *http;
+    bare_spool_pool *uploads;
+    bool accept_uploads;
 #ifdef BARE_ENABLE_TLS
     SSL_CTX *tls;
 #endif
@@ -64,6 +76,8 @@ struct bare_server {
     pthread_cond_t changed;
     bool stopping, finished, joined;
     bare_metrics metrics;
+    bare_trace *traces;
+    size_t trace_count, trace_next;
     network_peer *peers;
     request_work *head, *tail, *inflight;
     unsigned inflight_count;
@@ -76,6 +90,8 @@ static void wake_reactor(bare_server *server)
         result = write(server->wake[1], "", 1);
     } while (result < 0 && errno == EINTR);
 }
+
+static void wake_for_disk(void *context) { wake_reactor(context); }
 
 static void *worker_main(void *argument)
 {
@@ -168,11 +184,23 @@ static void close_watch(request_work *work)
     }
 }
 
+static void forget_peer(network_peer *peer)
+{
+    bare_server *server = peer->server;
+    network_peer **link = &server->peers;
+    while (*link != peer) link = &(*link)->next;
+    *link = peer->next;
+    pthread_mutex_lock(&server->mutex);
+    --server->metrics.connections;
+    pthread_mutex_unlock(&server->mutex);
+    bare_spool_discard(peer->upload);
+    free(peer);
+}
+
 static void connection_closed(struct evhttp_connection *connection, void *argument)
 {
     (void)connection;
     network_peer *peer = argument;
-    bare_server *server = peer->server;
     if (peer->work) {
         request_work *work = peer->work;
         close_watch(work);
@@ -181,13 +209,7 @@ static void connection_closed(struct evhttp_connection *connection, void *argume
         work->peer = NULL;
         atomic_store(&work->request.cancelled, true);
     }
-    network_peer **link = &server->peers;
-    while (*link != peer) link = &(*link)->next;
-    *link = peer->next;
-    pthread_mutex_lock(&server->mutex);
-    --server->metrics.connections;
-    pthread_mutex_unlock(&server->mutex);
-    free(peer);
+    forget_peer(peer);
 }
 
 static int accept_connection(struct evhttp_connection *connection, void *argument)
@@ -267,6 +289,62 @@ static bare_method request_method(enum evhttp_cmd_type type)
     }
 }
 
+static network_peer *server_peer(bare_server *server, struct evhttp_connection *connection)
+{
+    network_peer *peer = server->peers;
+    while (peer && peer->connection != connection) peer = peer->next;
+    return peer;
+}
+
+static void upload_chunk(struct evhttp_request *http, void *argument)
+{
+    bare_server *server = evhttp_get_request_policy_arg(argument);
+    struct evhttp_connection *connection = evhttp_request_get_connection(http);
+    network_peer *peer = server_peer(server, connection);
+    if (!peer || !peer->upload) return;
+    struct evbuffer *body = evhttp_request_get_input_buffer(http);
+    size_t length = evbuffer_get_length(body);
+    char bytes[BARE_SPOOL_CHUNK];
+    if (length > sizeof(bytes) || evbuffer_copyout(body, bytes, length) != (ev_ssize_t)length ||
+        bare_spool_submit(peer->upload, bytes, length) != BARE_OK) {
+        /* Wait for the callback to return before releasing the HTTP request. */
+        peer->upload_size = 0;
+    }
+    bufferevent_disable(evhttp_connection_get_bufferevent(connection), EV_READ);
+    peer->paused = true;
+}
+
+static int request_policy(struct evhttp_request *http, void *argument)
+{
+    bare_server *server = argument;
+    const char *target = evhttp_request_get_uri(http);
+    if (!bare_route_spools(server->app, request_method(evhttp_request_get_command(http)), target)) return 0;
+    struct evhttp_connection *connection = evhttp_request_get_connection(http);
+    network_peer *peer = server_peer(server, connection);
+    if (!peer || !server->accept_uploads) return 503;
+    const struct evkeyvalq *headers = evhttp_request_get_input_headers(http);
+    const char *host = evhttp_find_header(headers, "Host");
+    const char *origin = evhttp_find_header(headers, "Origin");
+    const char *cookie = evhttp_find_header(headers, "Cookie");
+    if (!host || strcmp(host, server->host)) return 400;
+    if ((cookie || server->options.exposure == BARE_LOOPBACK_ONLY || origin) &&
+        (!origin || strcmp(origin, server->origin))) return 403;
+    const char *length = evhttp_find_header(headers, "Content-Length");
+    if (!length || evhttp_find_header(headers, "Transfer-Encoding")) return 411;
+    if (!*length || strspn(length, "0123456789") != strlen(length)) return 400;
+    errno = 0;
+    unsigned long long bytes = strtoull(length, NULL, 10);
+    if (errno || bytes > server->options.upload_bytes) return 413;
+    if (!bytes) return 422;
+    peer->upload = bare_spool_create(server->uploads);
+    if (!peer->upload) return 503;
+    peer->upload_size = (size_t)bytes;
+    evhttp_request_set_body_limit(http, server->options.upload_bytes);
+    evhttp_request_set_chunked_cb(http, upload_chunk);
+    bufferevent_setwatermark(evhttp_connection_get_bufferevent(connection), EV_READ, 0, BARE_SPOOL_CHUNK);
+    return 0;
+}
+
 static int copy_request(request_work *work, struct evhttp_request *http)
 {
     bare_request *request = &work->request;
@@ -307,6 +385,7 @@ static int copy_request(request_work *work, struct evhttp_request *http)
         if (!copy) return 500;
         request->peer = (bare_str){copy, length};
     }
+    if (work->peer->upload) return work->peer->upload_size ? 0 : 507;
     struct evbuffer *input = evhttp_request_get_input_buffer(http);
     size_t len = evbuffer_get_length(input);
     if (len > server->options.max_body) {
@@ -320,12 +399,20 @@ static int copy_request(request_work *work, struct evhttp_request *http)
     return 0;
 }
 
+static void queue_work(bare_server *server, request_work *work)
+{
+    if (server->tail) server->tail->queued_next = work;
+    else server->head = work;
+    server->tail = work;
+    ++server->metrics.queued;
+    pthread_cond_signal(&server->changed);
+}
+
 static void receive_request(struct evhttp_request *http, void *argument)
 {
     bare_server *server = argument;
     struct evhttp_connection *connection = evhttp_request_get_connection(http);
-    network_peer *peer = server->peers;
-    while (peer && peer->connection != connection) peer = peer->next;
+    network_peer *peer = server_peer(server, connection);
     if (!peer) {
         simple_reply(http, 500);
         return;
@@ -350,6 +437,7 @@ static void receive_request(struct evhttp_request *http, void *argument)
     bare_request_init(&work->request, server->app, request_method(evhttp_request_get_command(http)),
                       server->options.max_response);
     work->server = server;
+    work->peer = peer;
     work->request.server = server;
     work->accepted = peer->accepted;
     work->received = bare_now_ms();
@@ -372,8 +460,11 @@ static void receive_request(struct evhttp_request *http, void *argument)
         return;
     }
     work->http = http;
-    work->peer = peer;
     peer->work = work;
+    work->request.spool = peer->upload;
+    work->request.upload_size = peer->upload_size;
+    work->waiting_spool = peer->upload != NULL;
+    peer->upload = NULL;
     evhttp_request_own(http);
     evhttp_request_set_on_complete_cb(http, reply_complete, work);
     if (event_base_get_features(server->base) & EV_FEATURE_EARLY_CLOSE) {
@@ -387,14 +478,30 @@ static void receive_request(struct evhttp_request *http, void *argument)
     server->inflight = work;
     ++server->inflight_count;
     work->request.id = ++server->metrics.admitted;
-    if (server->tail) {
-        server->tail->queued_next = work;
-    } else {
-        server->head = work;
+    if (!work->waiting_spool) queue_work(server, work);
+    pthread_mutex_unlock(&server->mutex);
+}
+
+static void upgrade_websocket(request_work *work)
+{
+    bare_server *server = work->server;
+    pthread_mutex_lock(&server->mutex);
+    bool full = server->metrics.websockets >= server->options.max_websockets;
+    if (full) ++server->metrics.rejected;
+    pthread_mutex_unlock(&server->mutex);
+    int error = full ? 503 : bare_ws_upgrade(&work->request, work->http, server->origin,
+                                             &work->websocket);
+    if (error) {
+        work->response_code = error;
+        simple_reply(work->http, error);
+        return;
     }
-    server->tail = work;
-    ++server->metrics.queued;
-    pthread_cond_signal(&server->changed);
+    work->response_code = 101;
+    close_watch(work);
+    work->http = NULL;
+    work->peer->connection = NULL;
+    pthread_mutex_lock(&server->mutex);
+    ++server->metrics.websockets;
     pthread_mutex_unlock(&server->mutex);
 }
 
@@ -411,6 +518,10 @@ static void send_response(request_work *work, uint64_t now, bool expired)
     bare_response *response = work->request.response;
     if (!response) {
         simple_reply(http, 500);
+        return;
+    }
+    if (response->websocket) {
+        upgrade_websocket(work);
         return;
     }
 
@@ -434,8 +545,13 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         evhttp_add_header(headers, "Cache-Control", "private, no-store");
     }
 
-    if (work->request.method == BARE_HEAD) {
-        if (!response->next) {
+    if (response->file) {
+        char length[32];
+        snprintf(length, sizeof(length), "%zu", response->file->length);
+        evhttp_add_header(headers, "Content-Length", length);
+    }
+    if (work->request.method == BARE_HEAD || (response->file && !response->file->length)) {
+        if (!response->next && !response->file && response->code != 204 && response->code != 304) {
             char length[32];
             snprintf(length, sizeof(length), "%zu", response->body.len);
             evhttp_add_header(headers, "Content-Length", length);
@@ -443,7 +559,7 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         evhttp_send_reply(http, response->code, NULL, NULL);
         return;
     }
-    if (response->next) {
+    if (response->next || response->file) {
         pthread_mutex_lock(&server->mutex);
         bool full = server->metrics.streams >= server->options.max_streams;
         if (!full) {
@@ -458,6 +574,19 @@ static void send_response(request_work *work, uint64_t now, bool expired)
             evhttp_clear_headers(headers);
             simple_reply(http, 503);
             return;
+        }
+        if (response->file) {
+            work->download = server->uploads ? bare_spool_create(server->uploads) : NULL;
+            if (!work->download) {
+                work->response_code = 503;
+                evhttp_clear_headers(headers);
+                simple_reply(http, 503);
+                return;
+            }
+            bare_spool_adopt_download(work->download, response->file->fd);
+            response->file->fd = -1;
+            work->file_offset = response->file->offset;
+            work->file_remaining = response->file->length;
         }
         work->next_tick = now;
         evhttp_send_reply_start(http, response->code, NULL);
@@ -476,6 +605,42 @@ static void send_response(request_work *work, uint64_t now, bool expired)
     }
     evhttp_send_reply(http, response->code, NULL, body);
     evbuffer_free(body);
+}
+
+static void file_tick(request_work *work)
+{
+    struct evhttp_connection *peer = evhttp_request_get_connection(work->http);
+    struct bufferevent *transport = evhttp_connection_get_bufferevent(peer);
+    if (evbuffer_get_length(bufferevent_get_output(transport)) > BARE_SPOOL_CHUNK) return;
+    char bytes[BARE_SPOOL_CHUNK];
+    size_t count;
+    bare_status status = bare_spool_copy_read(work->download, bytes, sizeof(bytes), &count);
+    if (status == BARE_BUSY) return;
+    if (status != BARE_OK || count > work->file_remaining) {
+        evhttp_connection_free(peer);
+        return;
+    }
+    if (count) {
+        struct evbuffer *chunk = evbuffer_new();
+        if (!chunk || evbuffer_add(chunk, bytes, count)) {
+            if (chunk) evbuffer_free(chunk);
+            evhttp_connection_free(peer);
+            return;
+        }
+        work->file_offset += count;
+        work->file_remaining -= count;
+        evhttp_send_reply_chunk(work->http, chunk);
+        evbuffer_free(chunk);
+    }
+    if (!work->file_remaining) {
+        work->ending = true;
+        evhttp_send_reply_end(work->http);
+        return;
+    }
+    size_t remaining = work->file_remaining;
+    if (remaining > sizeof(bytes)) remaining = sizeof(bytes);
+    if (bare_spool_queue_read(work->download, work->file_offset, remaining) != BARE_OK)
+        evhttp_connection_free(peer);
 }
 
 static void stream_tick(request_work *work, uint64_t now)
@@ -520,6 +685,12 @@ static void free_work(request_work *work, uint64_t now)
     }
     bool cancelled = bare_request_cancelled(request) &&
                      (atomic_load(&request->cancelled) || work->finished >= request->deadline);
+    bare_trace trace = {.id = request->id, .method = request->method, .status = work->response_code,
+        .receive_ms = work->received - work->accepted, .queue_ms = work->started - work->received,
+        .handler_ms = work->finished - work->started, .send_ms = work->sending ? now - work->sending : 0,
+        .cancelled = cancelled};
+    if (server->traces && request->route)
+        snprintf(trace.route, sizeof(trace.route), "%s", request->route->path);
     pthread_mutex_lock(&server->mutex);
     ++server->metrics.completed;
     if (cancelled) {
@@ -528,20 +699,65 @@ static void free_work(request_work *work, uint64_t now)
     if (work->streaming) {
         --server->metrics.streams;
     }
+    if (server->traces) {
+        server->traces[server->trace_next] = trace;
+        server->trace_next = (server->trace_next + 1) % server->options.trace_capacity;
+        if (server->trace_count < server->options.trace_capacity) ++server->trace_count;
+    }
     pthread_mutex_unlock(&server->mutex);
     if (server->options.log_requests) {
         fprintf(stderr, "{\"request_id\":%llu,\"method\":\"%s\",\"receive_ms\":%llu,\"queue_ms\":%llu,"
                         "\"handler_ms\":%llu,\"send_ms\":%llu,\"status\":%d,\"slow\":%s,\"cancelled\":%s}\n",
                 (unsigned long long)request->id, bare_method_name(request->method),
-                (unsigned long long)(work->received - work->accepted),
-                (unsigned long long)(work->started - work->received),
-                (unsigned long long)(work->finished - work->started),
-                (unsigned long long)(work->sending ? now - work->sending : 0),
+                (unsigned long long)trace.receive_ms, (unsigned long long)trace.queue_ms,
+                (unsigned long long)trace.handler_ms, (unsigned long long)trace.send_ms,
                 work->response_code, now - work->accepted >= 250 ? "true" : "false",
                 cancelled ? "true" : "false");
     }
     bare_request_clear(request);
+    bare_spool_discard(request->spool);
+    bare_spool_discard(work->download);
     free(work);
+}
+
+static void resume_upload(network_peer *peer)
+{
+    if (!peer->upload || !peer->paused) return;
+    bare_status status = bare_spool_ready(peer->upload);
+    if (status == BARE_BUSY) return;
+    if (status != BARE_OK || !peer->upload_size) {
+        evhttp_connection_free(peer->connection);
+        return;
+    }
+    peer->paused = false;
+    struct bufferevent *transport = evhttp_connection_get_bufferevent(peer->connection);
+    bufferevent_enable(transport, EV_READ);
+    if (evbuffer_get_length(bufferevent_get_input(transport)))
+        bufferevent_trigger(transport, EV_READ, BEV_TRIG_DEFER_CALLBACKS);
+}
+
+static void finish_spool(request_work *work, uint64_t now, bool stopping)
+{
+    bare_status status = bare_spool_ready(work->request.spool);
+    if (status == BARE_BUSY && work->http && !stopping && now < work->request.deadline) return;
+    bare_server *server = work->server;
+    work->waiting_spool = false;
+    pthread_mutex_lock(&server->mutex);
+    bool full = server->metrics.queued >= server->options.queue_depth;
+    if (work->http && !stopping && !server->stopping && now < work->request.deadline && !full && status == BARE_OK) {
+        queue_work(server, work);
+        pthread_mutex_unlock(&server->mutex);
+        return;
+    }
+    if (full) ++server->metrics.rejected;
+    work->started = work->finished = now;
+    work->done = true;
+    pthread_mutex_unlock(&server->mutex);
+    if (work->http && !stopping) {
+        work->response_code = now >= work->request.deadline ? 504 : status == BARE_IO ? 507 : 503;
+        work->sending = now;
+        simple_reply(work->http, work->response_code);
+    }
 }
 
 static void reactor_tick(evutil_socket_t fd, short events, void *argument)
@@ -566,18 +782,29 @@ static void reactor_tick(evutil_socket_t fd, short events, void *argument)
         if (!peer->work && (stopping || (!peer->complete_request &&
             now - peer->accepted >= server->options.receive_ms))) {
             evhttp_connection_free(peer->connection);
-        }
+        } else if (!peer->work && !peer->complete_request) resume_upload(peer);
         peer = next;
     }
     request_work **cursor = &server->inflight;
     while (*cursor) {
         request_work *work = *cursor;
+        if (work->waiting_spool) finish_spool(work, now, stopping);
         pthread_mutex_lock(&server->mutex);
         bool done = work->done;
         bool host_pending = work->host_tasks != 0;
         pthread_mutex_unlock(&server->mutex);
         bool expired = !work->sending && now >= work->request.deadline;
-        if (stopping || (work->http && work->sending &&
+        if (work->websocket) {
+            if (!bare_ws_tick(work->websocket, now, server->options.websocket_idle_ms, stopping)) {
+                bare_ws_destroy(work->websocket);
+                work->websocket = NULL;
+                forget_peer(work->peer);
+                work->peer = NULL;
+                pthread_mutex_lock(&server->mutex);
+                --server->metrics.websockets;
+                pthread_mutex_unlock(&server->mutex);
+            }
+        } else if (stopping || (work->http && work->sending &&
                         now - work->sending >= (work->streaming ? server->options.stream_ms
                                                                 : server->options.send_ms))) {
             atomic_store(&work->request.cancelled, true);
@@ -587,13 +814,14 @@ static void reactor_tick(evutil_socket_t fd, short events, void *argument)
         } else if (work->http && !work->sending && (done || expired)) {
             send_response(work, now, expired && (!done || work->finished >= work->request.deadline));
         } else if (work->http && work->streaming && !work->ending && now >= work->next_tick) {
-            stream_tick(work, now);
+            if (work->download) file_tick(work);
+            else stream_tick(work, now);
         }
         if (work->orphan) {
             evhttp_request_free(work->orphan);
             work->orphan = NULL;
         }
-        if (done && !host_pending && !work->http) {
+        if (done && !host_pending && !work->http && !work->websocket) {
             *cursor = work->next;
             --server->inflight_count;
             free_work(work, now);
@@ -601,7 +829,7 @@ static void reactor_tick(evutil_socket_t fd, short events, void *argument)
             cursor = &work->next;
         }
     }
-    if (stopping && !server->inflight) {
+    if (stopping && !server->inflight && bare_spool_pool_idle(server->uploads)) {
         event_base_loopbreak(server->base);
     }
 }
@@ -633,6 +861,7 @@ static void release_server(bare_server *server)
     if (server->wake_event) event_free(server->wake_event);
     if (server->timer) event_free(server->timer);
     if (server->http) evhttp_free(server->http);
+    bare_spool_pool_close(server->uploads);
 #ifdef BARE_ENABLE_TLS
     SSL_CTX_free(server->tls);
 #endif
@@ -640,6 +869,7 @@ static void release_server(bare_server *server)
     if (server->wake[0] >= 0) close(server->wake[0]);
     if (server->wake[1] >= 0) close(server->wake[1]);
     free(server->workers);
+    free(server->traces);
     pthread_cond_destroy(&server->changed);
     pthread_mutex_destroy(&server->mutex);
     free(server);
@@ -657,16 +887,22 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     if (!o->max_inflight) o->max_inflight = 64;
     if (!o->max_connections) o->max_connections = 128;
     if (!o->max_streams) o->max_streams = 16;
+    if (!o->max_websockets) o->max_websockets = 32;
     if (!o->timeout_ms) o->timeout_ms = 5000;
     if (!o->receive_ms) o->receive_ms = 10000;
     if (!o->handler_ms) o->handler_ms = 5000;
     if (!o->send_ms) o->send_ms = 5000;
     if (!o->stream_ms) o->stream_ms = 60000;
+    if (!o->websocket_idle_ms) o->websocket_idle_ms = 120000;
     if (!o->max_body) o->max_body = 64 * 1024;
     if (!o->max_headers) o->max_headers = 16 * 1024;
     if (!o->max_response) o->max_response = 1024 * 1024;
+    if (!o->upload_bytes) o->upload_bytes = 8 * 1024 * 1024;
+    if (!o->upload_slots) o->upload_slots = 4;
 
     if (o->workers > 128 || o->queue_depth > 4096 || o->max_inflight > 4096 || o->max_connections > 4096 ||
+        o->max_websockets > 4096 || o->trace_capacity > 512 ||
+        o->upload_slots > 32 || o->upload_bytes > 64 * 1024 * 1024 ||
         o->max_body > 1024 * 1024 || o->max_headers > 65536 || o->max_response > 1024 * 1024 ||
         o->max_response < 256 || (o->exposure != BARE_LOOPBACK_ONLY && o->exposure != BARE_STANDALONE) ||
         (o->host && (strlen(o->host) >= sizeof(server->host) || !bare_valid_header("Host", o->host))) ||
@@ -719,6 +955,12 @@ static bare_status enable_tls(bare_server *server)
 }
 #endif
 
+static struct bufferevent *plain_connection(struct event_base *base, void *argument)
+{
+    (void)argument;
+    return bufferevent_socket_new(base, -1, BEV_OPT_CLOSE_ON_FREE);
+}
+
 static bare_status setup_http(bare_server *server, const struct sockaddr_in *address)
 {
     server->base = event_base_new();
@@ -726,6 +968,7 @@ static bare_status setup_http(bare_server *server, const struct sockaddr_in *add
     server->http = evhttp_new(server->base);
     if (!server->http) return BARE_INTERNAL;
     bool tls = server->options.tls_certificate != NULL;
+    evhttp_set_bevcb(server->http, plain_connection, server);
 #ifdef BARE_ENABLE_TLS
     if (tls) {
         bare_status status = enable_tls(server);
@@ -763,6 +1006,7 @@ static bare_status setup_http(bare_server *server, const struct sockaddr_in *add
                                EVHTTP_REQ_PATCH | EVHTTP_REQ_DELETE | EVHTTP_REQ_HEAD | EVHTTP_REQ_OPTIONS);
     evhttp_set_gencb(server->http, receive_request, server);
     evhttp_set_new_connection_cb(server->http, accept_connection, server);
+    evhttp_set_request_policy(server->http, request_policy, server);
     if (pipe2(server->wake, O_NONBLOCK | O_CLOEXEC)) return BARE_IO;
     server->wake_event = event_new(server->base, server->wake[0], EV_READ | EV_PERSIST,
                                    reactor_tick, server);
@@ -805,7 +1049,17 @@ bare_status bare_server_start(const bare_app *app, const bare_server_options *op
 
     struct sockaddr_in address;
     status = configure(server, options, &address);
+    if (status == BARE_OK && server->options.trace_capacity) {
+        server->traces = calloc(server->options.trace_capacity, sizeof(*server->traces));
+        if (!server->traces) status = BARE_INTERNAL;
+    }
     if (status == BARE_OK) status = setup_http(server, &address);
+    if (status == BARE_OK && (server->options.file_io || server->options.upload_directory)) {
+        server->accept_uploads = server->options.upload_directory != NULL;
+        status = bare_spool_pool_open(server->options.upload_directory, server->options.upload_slots,
+                                      wake_for_disk, server, &server->uploads);
+        server->options.upload_directory = NULL;
+    }
     if (status != BARE_OK) {
         release_server(server);
         return status;
@@ -849,6 +1103,25 @@ bool bare_http_tls_enabled(void)
 }
 
 const char *bare_server_address(const bare_server *server) { return server->address; }
+
+size_t bare_server_traces(bare_server *server, bare_trace *out, size_t capacity)
+{
+    if (!server || !out || !capacity) return 0;
+    pthread_mutex_lock(&server->mutex);
+    size_t count = capacity < server->trace_count ? capacity : server->trace_count;
+    size_t index = server->trace_next;
+    for (size_t i = 0; i < count; ++i) {
+        index = index ? index - 1 : server->options.trace_capacity - 1;
+        out[i] = server->traces[index];
+    }
+    pthread_mutex_unlock(&server->mutex);
+    return count;
+}
+
+size_t bare_request_traces(const bare_request *request, bare_trace *out, size_t capacity)
+{
+    return request ? bare_server_traces(request->server, out, capacity) : 0;
+}
 
 bare_metrics bare_server_metrics(bare_server *server)
 {

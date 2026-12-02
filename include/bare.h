@@ -65,6 +65,7 @@ typedef struct {
     const char *source;
     const bare_layer *layers;
     size_t layer_count;
+    bool spool_body; /* POST, PUT or PATCH with an explicitly sized raw body. */
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n
@@ -99,22 +100,29 @@ typedef struct {
     unsigned max_inflight;
     unsigned max_connections;
     unsigned max_streams;
+    unsigned max_websockets;
     unsigned timeout_ms;        /* Receive/send inactivity. */
     unsigned receive_ms;        /* Absolute connection-to-request time. */
     unsigned handler_ms;        /* Queue + handler cooperative deadline. */
     unsigned send_ms;           /* Absolute response duration for ordinary responses. */
     unsigned stream_ms;         /* Absolute stream duration. */
+    unsigned websocket_idle_ms; /* Time without inbound bytes. */
     size_t max_body;
     size_t max_headers;
     size_t max_response;
     bare_host_dispatcher dispatch_to_host;
     void *host_context;
     bool log_requests;          /* Structured records to stderr, without paths or bodies. */
+    unsigned trace_capacity;    /* Redacted request history. Disabled at zero. Maximum 512. */
+    const char *upload_directory; /* Existing private local directory. NULL disables upload routes. */
+    size_t upload_bytes;          /* Per-file ceiling. Defaults to 8 MiB, maximum 64 MiB. */
+    unsigned upload_slots;       /* Concurrent spooled bodies. Defaults to 4, maximum 32. */
+    bool file_io;                /* Enable disk-backed downloads without uploads. */
 } bare_server_options;
 
 typedef struct {
     uint64_t admitted, rejected, completed, cancelled;
-    uint64_t queued, active, streams, connections, connection_rejects;
+    uint64_t queued, active, streams, websockets, connections, connection_rejects;
 } bare_metrics;
 
 /* Lifecycle functions are serialized by the host. App, callbacks and contexts

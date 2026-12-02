@@ -43,5 +43,13 @@
     "files": {
       "COPYING": "curl-8.23.0/COPYING"
     }
+  },
+  "wslay": {
+    "version": "1.1.1",
+    "url": "https://codeload.github.com/tatsuhiro-t/wslay/tar.gz/refs/tags/release-1.1.1",
+    "sha256": "7b9f4b9df09adaa6e07ec309b68ab376c0db2cfd916613023b52a47adfda224a",
+    "files": {
+      "COPYING": "wslay-release-1.1.1/COPYING"
+    }
   }
 }
