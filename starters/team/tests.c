@@ -55,6 +55,12 @@ static void expect_body(bare_test_response response, const char *text)
     bare_test_response_destroy(&response);
 }
 
+static bare_status record_token(const bare_row *row, void *context)
+{
+    assert(bare_row_get(row, 1).i64 > 0);
+    return app_copy_column(row, 0, context, 65);
+}
+
 static void validation_cases(const bare_app *app, const bare_header *headers)
 {
     bare_validation errors;
@@ -224,15 +230,32 @@ int main(void)
     snprintf(backup, sizeof(backup), "%s/backup.db", directory);
     int64_t now = 1000;
     app_state state = {.clock = {fake_clock, &now}, .default_locale = "de", .secure_cookie = true};
-    assert(bare_db_open(&(bare_db_options){.path = path}, &state.db) == BARE_OK);
+    assert(bare_db_open(&(bare_db_options){.path = path, .cache_kib = 512}, &state.db) == BARE_OK);
     assert(bare_db_migrate(state.db, app_migrations, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
     assert(app_bootstrap(&state, BARE_STR("acme"), BARE_STR("Acme"), &owner) == BARE_OK);
     assert(app_bootstrap(&state, BARE_STR("other"), BARE_STR("Other"), &other) == BARE_OK);
     assert(bare_db_write(state.db, NULL, old_rows, NULL) == BARE_OK);
+    char legacy_token[65], legacy_id[65], listed[65] = {0};
+    assert(app_token(&state, BARE_STR("acme"), 1, legacy_token) == BARE_OK);
+    assert(app_digest(app_string(legacy_token), legacy_id));
     assert(bare_db_backup(state.db, backup) == BARE_OK);
     assert(bare_db_backup(state.db, backup) == BARE_CONFLICT);
     assert(bare_db_migrate(state.db, app_migrations, app_migration_count, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
     assert(number(state.db, "SELECT priority FROM issues WHERE slug='legacy'") == 1);
+    assert(app_tokens_list(&state, BARE_STR("acme"), 1, record_token, listed) == BARE_OK);
+    assert(!strcmp(listed, legacy_id));
+    assert(strcmp(listed, legacy_token));
+    assert(app_token_revoke(&state, BARE_STR("other"), 1, app_string(listed)) == BARE_NOT_FOUND);
+    assert(app_token_revoke(&state, BARE_STR("acme"), 2, app_string(listed)) == BARE_NOT_FOUND);
+    assert(app_token_revoke(&state, BARE_STR("acme"), 1, BARE_STR("invalid")) == BARE_BAD_INPUT);
+    bare_app app = app_routes(&state);
+    char legacy_bearer[80];
+    snprintf(legacy_bearer, sizeof(legacy_bearer), "Bearer %s", legacy_token);
+    const bare_header legacy[] = {{"Authorization", legacy_bearer}};
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues", legacy, 1, NULL, 200), "legacy");
+    assert(app_token_revoke(&state, BARE_STR("acme"), 1, app_string(legacy_id)) == BARE_OK);
+    assert(app_token_revoke(&state, BARE_STR("acme"), 1, app_string(legacy_id)) == BARE_NOT_FOUND);
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues", legacy, 1, NULL, 401), NULL);
 
     bare_migration *broken = calloc(app_migration_count + 1, sizeof(*broken));
     assert(broken);
@@ -275,7 +298,6 @@ int main(void)
     assert(app_digest(app_string(duplicate), linking.digest));
     assert(app_link_account(&state, NULL, &linking, &second_account, owner_session) == BARE_CONFLICT);
     assert(app_sign_in(&state, NULL, &second_account, (bare_str){0}, owner_session, workspace) == BARE_OK);
-    bare_app app = app_routes(&state);
 #ifndef BARE_API_ONLY
     browser_cases(&state, &app, member_session, owner_session);
 #endif
@@ -329,7 +351,8 @@ int main(void)
     assert(app_change_member(&state, NULL, &owning, BARE_STR("acme"), 3, true) == BARE_OK);
     assert(number(state.db, "SELECT user_id FROM memberships WHERE workspace='acme' AND role='owner'") == 3);
     assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_OK);
-    expect_body(request(&app, BARE_GET, private_path, authorized, 2, NULL, 404), NULL);
+    expect_body(request(&app, BARE_GET, private_path, authorized, 2, NULL, 401), NULL);
+    assert(number(state.db, "SELECT count(*) FROM api_tokens WHERE workspace='acme' AND user_id=1") == 0);
     assert(app_digest(app_string(member_session), belonging.digest));
     assert(app_logout(&state, NULL, &belonging) == BARE_OK);
 #ifndef BARE_API_ONLY

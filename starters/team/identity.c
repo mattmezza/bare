@@ -410,6 +410,62 @@ bare_status app_token(app_state *app, bare_str workspace, int64_t user, char tok
     return status;
 }
 
+static bool token_id(bare_str id)
+{
+    if (!id.data || id.len != 64) return false;
+    for (size_t i = 0; i < id.len; ++i) {
+        char ch = id.data[i];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f'))) return false;
+    }
+    return true;
+}
+
+typedef struct {
+    bare_str workspace, id;
+    int64_t user, now;
+    bare_row_callback observe;
+    void *context;
+} token_operation;
+
+static bare_status list_tokens(bare_tx *tx, void *argument)
+{
+    token_operation *operation = argument;
+    bare_value values[] = {bare_text(operation->workspace), bare_i64(operation->user),
+                           bare_i64(operation->now)};
+    return bare_tx_query(tx, "SELECT digest,expires_at FROM api_tokens"
+                             " WHERE workspace=?1 AND user_id=?2 AND expires_at>?3"
+                             " ORDER BY expires_at,digest",
+                         values, 3, operation->observe, operation->context);
+}
+
+bare_status app_tokens_list(app_state *app, bare_str workspace, int64_t user,
+                            bare_row_callback observe, void *context)
+{
+    if (!app_slug(workspace) || user <= 0 || !observe) return BARE_BAD_INPUT;
+    token_operation operation = {.workspace = workspace, .user = user, .now = app_now(app),
+                                 .observe = observe, .context = context};
+    return bare_db_read(app->db, NULL, list_tokens, &operation);
+}
+
+static bare_status revoke_token(bare_tx *tx, void *argument)
+{
+    token_operation *operation = argument;
+    bare_value values[] = {bare_text(operation->workspace), bare_i64(operation->user),
+                           bare_text(operation->id)};
+    int64_t deleted = 0;
+    bare_status status = bare_tx_exec(tx, "DELETE FROM api_tokens WHERE workspace=?1 AND user_id=?2 AND digest=?3",
+                                     values, 3, &deleted);
+    if (status == BARE_OK && !deleted) return BARE_NOT_FOUND;
+    return status;
+}
+
+bare_status app_token_revoke(app_state *app, bare_str workspace, int64_t user, bare_str id)
+{
+    if (!app_slug(workspace) || user <= 0 || !token_id(id)) return BARE_BAD_INPUT;
+    token_operation operation = {.workspace = workspace, .user = user, .id = id};
+    return bare_db_write(app->db, NULL, revoke_token, &operation);
+}
+
 typedef struct { const actor *actor; bare_str workspace; int64_t member; bool transfer; } member_change;
 
 static bare_status member_tx(bare_tx *tx, void *context)
@@ -425,9 +481,13 @@ static bare_status member_tx(bare_tx *tx, void *context)
         return BARE_FORBIDDEN;
     const bare_value values[] = {bare_text(input->workspace), bare_i64(input->member),
                                  bare_i64(input->actor->user_id)};
-    if (!input->transfer)
+    if (!input->transfer) {
+        status = bare_tx_exec(tx, "DELETE FROM api_tokens WHERE workspace=?1 AND user_id=?2",
+                            values, 2, NULL);
+        if (status != BARE_OK) return status;
         return bare_tx_exec(tx, "DELETE FROM memberships WHERE workspace=?1 AND user_id=?2",
                             values, 2, NULL);
+    }
     status = bare_tx_exec(tx, "UPDATE memberships SET role='admin' WHERE workspace=?1 AND user_id=?3",
                           values, 3, NULL);
     if (status != BARE_OK) return status;

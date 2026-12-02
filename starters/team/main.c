@@ -3,6 +3,8 @@
 #include "bare_drivers.h"
 #include "bare_websocket.h"
 
+#include <errno.h>
+#include <inttypes.h>
 #include <openssl/crypto.h>
 #include <pthread.h>
 #include <signal.h>
@@ -27,6 +29,25 @@ static bool database_cache_kib(unsigned *cache_kib)
     if (kib > 65536) return false;
     *cache_kib = (unsigned)kib;
     return true;
+}
+
+static bool user_id(const char *text, int64_t *user)
+{
+    if (strspn(text, "0123456789") != strlen(text)) return false;
+    errno = 0;
+    intmax_t id = strtoimax(text, NULL, 10);
+    if (errno || id <= 0 || id > INT64_MAX) return false;
+    *user = (int64_t)id;
+    return true;
+}
+
+static bare_status print_token(const bare_row *row, void *context)
+{
+    (void)context;
+    char id[65];
+    bare_status status = app_copy_column(row, 0, id, sizeof(id));
+    if (status != BARE_OK) return status;
+    return printf("%s\t%" PRId64 "\n", id, bare_row_get(row, 1).i64) < 0 ? BARE_IO : BARE_OK;
 }
 
 static const char *status_name(bare_status status)
@@ -201,11 +222,22 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
         return status;
     }
     if (argc == 4 && !strcmp(argv[1], "token")) {
-        if (strspn(argv[3], "0123456789") != strlen(argv[3])) return BARE_INVALID;
+        int64_t user;
+        if (!user_id(argv[3], &user)) return BARE_INVALID;
         char token[65];
-        bare_status status = app_token(state, app_string(argv[2]), strtoll(argv[3], NULL, 10), token);
+        bare_status status = app_token(state, app_string(argv[2]), user, token);
         if (status == BARE_OK) puts(token);
+        OPENSSL_cleanse(token, sizeof(token));
         return status;
+    }
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "tokens")) {
+        int64_t user;
+        if (!user_id(argv[4], &user)) return BARE_INVALID;
+        if (argc == 5 && !strcmp(argv[2], "list"))
+            return app_tokens_list(state, app_string(argv[3]), user, print_token, NULL);
+        if (argc == 6 && !strcmp(argv[2], "revoke"))
+            return app_token_revoke(state, app_string(argv[3]), user, app_string(argv[5]));
+        return BARE_INVALID;
     }
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
 #ifndef BARE_API_ONLY
@@ -283,6 +315,7 @@ int main(int argc, char **argv)
             fputs("Commands: serve, check, version --json, openapi, explain route METHOD PATH --json,\n"
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs,\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
+                  "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
                   "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);
     }

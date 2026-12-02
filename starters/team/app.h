@@ -75,6 +75,9 @@ bare_status app_bootstrap(app_state *, bare_str slug, bare_str name, const verif
 bare_status app_invite(app_state *, bare_request *, const actor *, bare_str workspace,
                        bare_str email, bare_str role, char token[65]);
 bare_status app_token(app_state *, bare_str workspace, int64_t user, char token[65]);
+/* Operator commands. The list callback receives a digest ID and expiry. */
+bare_status app_tokens_list(app_state *, bare_str workspace, int64_t user, bare_row_callback, void *);
+bare_status app_token_revoke(app_state *, bare_str workspace, int64_t user, bare_str id);
 bare_status app_membership(bare_tx *, const actor *, bare_str workspace, workspace_role *);
 bare_status app_change_member(app_state *, bare_request *, const actor *, bare_str workspace,
                               int64_t user, bool transfer);
