@@ -30,7 +30,7 @@ Keep the options and arrays alive until stop completes. The app's `authorize` ca
 
 - **Security headers.** Add frame, referrer and browser permissions policies. Set a CSP that matches the application's actual scripts and styles. Enable HSTS only for an HTTPS origin.
 - **CORS.** Install an exact allowed origin at app scope. Include specific methods and request headers. Cookies and form writes still require same-origin protection. Cross-origin mutations require a route with bearer authorization.
-- **Rate limits.** Open a bounded limiter and attach its layer. The default key is the immediate peer. If you use a reverse proxy, apply per-client limits at the edge or derive a stable key from a verified actor after authorization. A full bucket returns 429 with `Retry-After`.
+- **Rate limits.** Open a bounded limiter and attach its layer. The default key is the immediate peer. Set `.authorized` to run an app layer after the guard and derive its key from a verified actor. Use edge limits for traffic before authorization. An exhausted window returns 429 with `Retry-After`. [Per-actor limits](rate-limits.md)
 
 Responses with session or identity data default to private storage policy. Protect JSON and HTML with the same tenant and resource predicates.
 

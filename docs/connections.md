@@ -22,6 +22,8 @@ Disk reads and writes use a separate server thread. Connection, deadline and buf
 
 ## Manage files in the team starter
 
+Uploads can start in quarantine. The optional worker can create private PNG previews after review. [Attachment review and previews](attachments.md)
+
 Create a private directory and set `BARE_FILE_DIR` when starting the app. The app stores files on that volume and metadata in SQLite. Set `BARE_UPLOAD_DIR` to use a separate temporary volume. Uploads accept one nonempty file up to 8 MiB. Keep both volumes private and back up the file directory together with SQLite while writes are stopped. An interruption between file publication and the metadata commit can leave unreferenced bytes. If storage cleanup reports an error, compare storage keys against `workspace_files` with writes stopped before removing any orphan.
 
 ```sh

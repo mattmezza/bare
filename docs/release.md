@@ -4,6 +4,15 @@
 
 The team starter ships editable English and German invitation and issue-change email templates. Preview the text, HTML or complete message offline. The worker uses the same renderer with the locale recorded at enqueue time. Private captures and SMTP share the MIME writer. [Email guide](email.md)
 
+- Issue edits use strong revisions. Issue REST PATCH and DELETE require an `If-Match` tag from GET. Clients can safely retry issue POST, PATCH and DELETE with `Idempotency-Key`. Browser edits check their loaded revision and show the latest value on a conflict. [Write correctness](write-correctness.md)
+- Optional limits apply after authorization by account, API credential or workspace. Use in-process counters or shared SQLite windows and inspect `Retry-After` on a 429. [Rate limits](rate-limits.md)
+- Sampled HTTP requests and linked SQLite job attempts export to a dedicated OpenTelemetry Collector thread with bounded buffering. [Trace export](trace-export.md)
+- Workspace rollout operators can set time-limited overrides and inspect the effective cohort from the CLI or audit console. [Rollout controls](rollouts.md)
+- Optional attachment review holds originals until approval. Workers can produce small private PNG previews from supported PNG and JPEG files. [Attachments](attachments.md)
+- Invitation workers can continue serving queued mail while signing keys rotate. The operator command counts pending work by key version. [Secret rotation](secret-rotation.md)
+
+Back up the database, apply the pending migrations with `./app migrate apply`, and update REST clients to supply `If-Match` before deploying. See the [conditional edit walkthrough](write-correctness.md) and the [authenticated workload results](performance.md#conditional-write-workload).
+
 ## 0.7.1
 
 The team starter can queue invitation email through capture mail or authenticated SMTP. The network driver accepts implicit TLS and mandatory STARTTLS. A private S3 bucket can store new workspace files. The app persists each file's backend, enforces workspace access before storage I/O and uses durable cleanup jobs for remote object deletion and interrupted uploads. [Configure drivers](deployment.md#use-smtp-and-s3-in-a-generated-app)

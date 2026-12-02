@@ -61,7 +61,7 @@ def memory_under_load(pid, load, interval):
     return results, elapsed, cpu, memory
 
 
-def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
+def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, idempotent_writes):
     with tempfile.TemporaryDirectory(prefix="bare-benchmark-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -113,6 +113,7 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
                 barrier = threading.Barrier(clients)
                 def load(client):
                     latencies, failures = [], {}
+                    round_trips = 0
                     barrier.wait(timeout=10)
                     for index in range(client, requests, clients):
                         # A stride relatively prime to ordinary power-of-ten seeds
@@ -120,6 +121,7 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
                         issue = f"issue-{(index * 3571) % seed_issues:06}"
                         start = time.perf_counter_ns()
                         try:
+                            round_trips += 1
                             if index % 10 < 7:
                                 status, _, body = call("GET", f"{ISSUES}/{issue}", html)
                                 if status == 200 and b'id="issue-editor"' not in body:
@@ -130,14 +132,18 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
                                 status, headers, _ = call("GET", f"{API}/{issue}", api)
                                 if status == 200:
                                     etag = next(value for key, value in headers if key.lower() == "etag")
-                                    status, _, _ = call("PATCH", f"{API}/{issue}", {**api, "If-Match": etag},
+                                    edit_headers = {**api, "If-Match": etag}
+                                    if idempotent_writes:
+                                        edit_headers["Idempotency-Key"] = f"edit-{index}"
+                                    round_trips += 1
+                                    status, _, _ = call("PATCH", f"{API}/{issue}", edit_headers,
                                                         json.dumps({"title": f"Changed {index}"}))
                         except (OSError, http.client.HTTPException) as error:
                             status = type(error).__name__
                         latencies.append(time.perf_counter_ns() - start)
                         if status != 200:
                             failures[str(status)] = failures.get(str(status), 0) + 1
-                    return latencies, failures
+                    return latencies, failures, round_trips
 
                 def measured_load():
                     before, _ = process_stats(server.pid)
@@ -151,17 +157,20 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
                 after_seed = memory_snapshot(server.pid)
                 results, elapsed, cpu, memory = memory_under_load(server.pid, measured_load, interval)
                 memory.update(after_start=at_start, after_seed=after_seed)
-                milliseconds = [value for values, _ in results for value in values]
+                milliseconds = [value for values, _, _ in results for value in values]
+                round_trips = sum(count for _, _, count in results)
                 failures = {}
-                for _, errors in results:
+                for _, errors, _ in results:
                     for key, count in errors.items():
                         failures[key] = failures.get(key, 0) + count
-                return {"requests": requests, "clients": clients, "server_cpus": affinity,
+                return {"operations": requests, "requests": round_trips, "clients": clients, "server_cpus": affinity,
                         "workers": 4, "queue_depth": 32, "connection_limit": 128,
                         "database": f"SQLite WAL synchronous=FULL, seeded with {seed_issues} issues",
                         "cache_kib_override": cache_kib,
-                        "mix": "70% HTML fragments, 20% JSON lists, 10% JSON writes plus job enqueue",
-                        "duration_seconds": round(elapsed, 3), "requests_per_second": round(requests / elapsed, 1),
+                        "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+                        "idempotent_writes": idempotent_writes,
+                        "duration_seconds": round(elapsed, 3), "requests_per_second": round(round_trips / elapsed, 1),
+                        "operations_per_second": round(requests / elapsed, 1),
                         "p50_ms": percentile(milliseconds, 0.50), "p95_ms": percentile(milliseconds, 0.95),
                         "p99_ms": percentile(milliseconds, 0.99),
                         "server_cpu_seconds": cpu, "memory": memory, "failures": failures,
@@ -174,7 +183,8 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
-    parser.add_argument("--requests", type=int, default=5000)
+    parser.add_argument("--requests", type=int, default=5000, help="Number of logical operations")
+    parser.add_argument("--idempotent-writes", action="store_true", help="Record successful writes in the replay ledger")
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--cpus", type=int, default=2)
     parser.add_argument("--seed-issues", type=int, default=100)
@@ -188,8 +198,10 @@ def main():
         parser.error("--cache-kib must be between 0 and 65536")
     if args.max_rss_kib is not None and args.max_rss_kib < 1:
         parser.error("--max-rss-kib must be positive")
+    if args.idempotent_writes and args.requests // 10 > 4096:
+        parser.error("The fixture uses one replay key per write and the ledger holds 4096 live keys.")
     results = benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus,
-                        args.seed_issues, args.sample_ms / 1000, args.cache_kib)
+                        args.seed_issues, args.sample_ms / 1000, args.cache_kib, args.idempotent_writes)
     print(json.dumps(results, indent=2))
     peak_rss = results["memory"]["sampled_peak"]["rss_kib"]
     if args.max_rss_kib is not None and peak_rss > args.max_rss_kib:

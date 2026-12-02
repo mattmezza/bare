@@ -20,6 +20,8 @@ The console shows a recent per-instance ring, newest first. Receive covers the H
 
 Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. Operators can retry a terminal failure after resolving its cause. A retry grants one more delivery using the same job ID and a new attempt number, up to 30 lifetime attempts. For a host application, set `.trace_capacity` and use `bare_server_traces` to copy a snapshot. [Diagnostic API](../include/bare_debug.h)
 
+Enable sampled trace export on the web process and worker to follow a request into its background job attempts. The request list and structured logs show the sampled trace ID. [OpenTelemetry setup](trace-export.md)
+
 ## Health and metrics
 
 Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check. Set `BARE_METRICS_KEY` to a separate 64-character key and send it as a bearer credential to `/metrics`. Restrict the metrics and operator routes to the intended deployment audience with the reverse proxy. SQLite job details are also available through `./build/app jobs`.
@@ -37,6 +39,8 @@ Run `./app doctor --probe` to check SMTP authentication over TLS and a temporary
 ## Review the audit trail
 
 The operator console's **Audit** page lists committed account, workspace and operator actions. Filter by exact workspace slug or action such as `member.removed`, `owner.transferred`, `token.revoked` or `quota.changed`. Local operators can also use `./app audit acme token.revoked` or `./app audit - identity.linked`.
+
+Follow a rollout audit entry to see how that flag evaluates across workspaces, including expired overrides. [Rollout controls](rollouts.md)
 
 Each entry contains a UTC timestamp, the actor type and local user ID when applicable, the workspace, a stable action, and a public target identifier. The starter records invitations, accepted memberships, account links, removals and transfers, API token actions, quota and rollout changes, operator grants and revocations, and job retries. It stores no raw tokens, identity claims, email addresses, or record bodies in the audit table. Older data starts with an empty audit trail on upgrade.
 

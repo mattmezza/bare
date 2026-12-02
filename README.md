@@ -112,7 +112,7 @@ bare explain route GET '/api/workspaces/{workspace_id}/issues/{issue_id}' --json
 ./build/app openapi
 ```
 
-Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Route source](starters/team/routes.c) · [Middleware and HTTP](docs/http.md)
+Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Route source](starters/team/routes.c) · [Middleware and HTTP](docs/http.md) · [Per-actor rate limits](docs/rate-limits.md)
 
 ## Validate input with contracts
 
@@ -172,13 +172,15 @@ The team starter demonstrates how to build an invite-only application, with edit
 | API identity | `app token WORKSPACE USER_ID` issues a workspace bearer credential with a 24-hour lifetime. Use `app tokens list WORKSPACE USER_ID` to find an active token ID and `app tokens revoke WORKSPACE USER_ID TOKEN_ID` to revoke it. The API re-reads current membership. |
 | Workspaces | Bootstrap the first owner with `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Issue a one-time invitation with `app invite WORKSPACE EMAIL member` or from the workspace settings screen. Settings include member removal and ownership transfer. |
 | Resource policies | The issue service checks actor, action, workspace and row state. Lists apply visibility before pagination. Updates check current membership and permissions in the same transaction. |
-| Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. The optional S3 driver can store new files in a private bucket. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. |
+| Issue writes | GET returns the current ETag. Send it as `If-Match` on PATCH and DELETE. Use `Idempotency-Key` on POST, PATCH or DELETE to retry safely. The browser form tracks the revision it loaded. |
+| Actor limits | Set `BARE_ACTOR_REQUESTS` to enable a bounded limit after authentication. Select account, credential or workspace scope and opt into a shared SQLite limit when multiple app processes use the same database. |
+| Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. Private S3 storage, attachment review and small PNG previews are opt-in. |
 | WebSockets and SSE | Upgrade a guarded GET route with `bare_websocket()`. Use bounded reactor callbacks for text and binary messages. Use SSE for one-way events that can wait without holding a request worker. |
-| Operator console | Start with `BARE_ADMIN=1`, grant an existing user via `app admin grant USER_ID`, and visit `/admin`. Inspect recent request timings, saturation, job attempts, recurring schedules and the audit trail. Retry terminal job failures from the authenticated UI. |
+| Operator console | Start with `BARE_ADMIN=1`, grant an existing user via `app admin grant USER_ID`, and visit `/admin`. Inspect recent request timings, saturation, job attempts, recurring schedules, the audit trail and rollout cohorts. Retry terminal job failures from the authenticated UI. |
 
 ![bare operator console showing request timing, saturation and jobs](docs/assets/operator-console.png)
 
-[Identity and deployment](docs/deployment.md) · [File and WebSocket examples](docs/connections.md) · [Operator console and diagnostics](docs/operations.md)
+[Identity and deployment](docs/deployment.md) · [Conditional edits and retries](docs/write-correctness.md) · [Attachment review and previews](docs/attachments.md) · [File and WebSocket examples](docs/connections.md) · [Operator console and diagnostics](docs/operations.md)
 
 ## Store data and run jobs
 
@@ -200,7 +202,7 @@ The team starter ships editable English and German mail templates in `mail_templ
 
 The team starter ships workspace-scoped full-text issue search, storage and issue quotas, stable percentage rollouts, and private exports. Use `app quotas` and `app flags` to configure the controls, then `app export request WORKSPACE OWNER_ID` and `app worker` to produce an NDJSON snapshot. Set `BARE_SCHEDULE_RETENTION=1` on the worker to expire old archives and credentials each night, or run `app retention enqueue` for an immediate pass. The network profile can also send signed webhooks from the durable SQLite outbox after the business commit.
 
-[SQLite, search and background jobs](docs/storage.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
+[SQLite, search and background jobs](docs/storage.md) · [Rollouts and expiring overrides](docs/rollouts.md) · [Invitation signing-key rotation](docs/secret-rotation.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
 
 ## Embed bare in a native host
 
@@ -217,9 +219,9 @@ The example prints its loopback listener. Export a token separately if you want 
 
 For a public service, run `app` as a separate least-privilege process and terminate HTTPS at Caddy. Caddy can serve HTTP/2 and HTTP/3 while the bare listener uses HTTP/1.1. Set the exact trusted `BARE_HOST` and external `BARE_ORIGIN`, and keep the backend on a private interface or network. A native host and its embedded web server share an address space. Use an authenticated local IPC boundary when a public web process needs desktop operations.
 
-For a Linux single-executable release, use `bare build --profile static` with Docker. It writes `build/static/app`. The release bundles include a `scratch` Dockerfile that runs as UID/GID 65532. Provide a writable data volume, runtime configuration and secrets. Supply a CA bundle where the outbound TLS profile needs it. The optional TLS build also accepts a provisioned PEM certificate and key for direct HTTPS.
+For a Linux single-executable release, use `bare build --profile static` with Docker. It writes `build/static/app`. Add `--network` for SMTP, S3 and OTLP over HTTP. Add `--images` for PNG and JPEG processing. The release bundles include a `scratch` Dockerfile that runs as UID/GID 65532. Provide a writable data volume, runtime configuration and secrets. Supply a CA bundle where the outbound TLS profile needs it. The optional TLS build also accepts a provisioned PEM certificate and key for direct HTTPS.
 
-Run `bare doctor` or `./app doctor` before starting a deployment to check configuration, writable volumes and pending migrations. Add `--probe` for the configured SMTP relay and S3 bucket. Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path.
+Run `bare doctor` or `./app doctor` before starting a deployment to check configuration, writable volumes and pending migrations. Add `--probe` for the configured SMTP relay and S3 bucket. Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace, and an OpenTelemetry Collector can receive sampled HTTP and job spans. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path. [Trace export](docs/trace-export.md)
 
 [Deployment guide](docs/deployment.md) · [Operator tools](docs/operations.md) · [Dependency versions and security updates](third_party/NOTICE.md)
 
@@ -232,10 +234,13 @@ Run `bare doctor` or `./app doctor` before starting a deployment to check config
 | `bare doctor [--probe]` | Generated app or deployment | Readiness and optional credentialed driver checks |
 | `bare test` | Generated app | Application, identity, authorization, SQLite upgrade and job fixtures |
 | `bare test --profile api` | Generated app | App tests without the renderer and browser assets |
+| `bare test --images` | Generated app | App tests with the optional PNG and JPEG library support |
 | `bare check` | Generated app | Route contracts, generated output and OpenAPI |
 | `node tools/browser/team.mjs` | Framework | Chromium navigation, sign-in fixture, htmx and admin flows |
 | `node tools/browser/dev.mjs` | Framework | Template, CSS and C reload, including build failure and recovery |
 | `python3 tools/data_smoke.py PATH/TO/app` | Framework | Export ownership, worker recovery and retention |
+| `python3 tools/attachment_smoke.py PATH/TO/app` | Framework | Review, tenant isolation and image previews on an image-enabled build |
+| `python3 tools/trace_smoke.py PATH/TO/app` | Framework | OTLP export, redaction and linked worker spans on a network-enabled build |
 | `python3 tools/services_smoke.py APP PROBE OAUTH2_PROXY CADDY` | Framework | Real Dex sign-in and linking, Mailpit inbox delivery and private RustFS round trip |
 | `tools/static.sh starters/team` | Framework | Native musl binary |
 | `tools/scratch-smoke.sh` | Framework | Non-root scratch image with an authenticated SQLite write |
@@ -257,6 +262,7 @@ GitHub Actions runs compiler, sanitizer, browser, live staging services and stat
 | [src/auth](src/auth) | Broker identity adapter and reusable sessions |
 | [src/db](src/db) | SQLite, migrations, backup and durable jobs |
 | [src/io](src/io) | Cache, upload spool, storage, mail and selectable network drivers |
+| [src/telemetry](src/telemetry) | W3C trace context, bounded export and the optional OTLP adapter |
 | [starters/team](starters/team) | Editable team app, settings, admin, migrations and app tests |
 | [examples/embedded](examples/embedded) | Native host and UI-thread dispatch example |
 | [tests](tests) | Runtime, driver and fuzz fixtures |

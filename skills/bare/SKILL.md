@@ -20,11 +20,11 @@ Run `bare check` for route and generated-contract checks. Use `bare explain rout
 
 Start with the closest recipe.
 
-- [Routes, JSON, htmx forms and scoped CRUD](references/feature.md)
+- [Routes, JSON, htmx forms, write correctness and rollout controls](references/feature.md)
 - [Schema, backfills, rollback and backups](references/schema.md)
-- [Broker login, invitation policy and denial tests](references/identity.md)
-- [Durable jobs and local mail capture](references/jobs.md)
-- [File transfers, WebSockets and request traces](references/connections.md)
+- [Broker login, per-actor limits and workspace denial tests](references/identity.md)
+- [Durable jobs, email previews and invitation key rotation](references/jobs.md)
+- [Attachments, WebSockets and OpenTelemetry traces](references/connections.md)
 - [Embedding in a native or CUI host](references/embedding.md)
 - [Static build and deployment](references/deploy.md)
 

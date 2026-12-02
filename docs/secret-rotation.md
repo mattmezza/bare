@@ -6,7 +6,7 @@ description: Rotate invitation signing material with overlapping versions and in
 
 Invitation delivery may happen after the request that queued it. The job stores a nonce, invitation digest, and key version. A worker combines the nonce with that version's material to reproduce the original code. Database rows and job status contain no key material.
 
-The existing `BARE_INVITE_MAIL_KEY` setting remains the primary 64-hex secret. Its initial version defaults to `legacy`, including for jobs queued before versioning. Pick a distinct nonsecret version for each new key. Change the environment through your service manager's secret store.
+The existing `BARE_INVITE_MAIL_KEY` setting remains the primary 64-hex secret. Its initial version defaults to `legacy`, including for jobs queued before versioning. While that version stays active, new jobs use the earlier job format so existing workers can process them during the upgrade. Pick a distinct nonsecret version for each new key. Change the environment through your service manager's secret store.
 
 1. Keep the old key active and stage the new version using `BARE_INVITE_MAIL_PREVIOUS_VERSION` and `BARE_INVITE_MAIL_PREVIOUS_KEY` on every invitation producer and worker. Restart so all processes can open both versions.
 2. Switch `BARE_INVITE_MAIL_KEY_VERSION` and `BARE_INVITE_MAIL_KEY` to the new pair. Move the original version and key to the previous slot. Restart producers and workers with the overlapping configuration.
