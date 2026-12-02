@@ -29,9 +29,11 @@ nav:
   - Get started: quickstart.md
   - Build an app:
       - HTTP and middleware: http.md
+      - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md
       - Embedding: embedding.md
   - Run an app:
       - Deployment and recovery: deployment.md
+      - Operator console and diagnostics: operations.md
       - Publish the documentation: publishing.md
   - Release notes: release.md

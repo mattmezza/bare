@@ -1,6 +1,7 @@
 #include "app.h"
 #include "embedded.h"
 #include "bare_drivers.h"
+#include "bare_websocket.h"
 
 #include <openssl/crypto.h>
 #include <pthread.h>
@@ -44,11 +45,11 @@ static bare_status version(void)
 {
     const char *curl = bare_curl_version();
     printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
-           "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
+           "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"tls\":%s,\"smtp\":%s,\"s3\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",
            BARE_VERSION, bare_http_version(), bare_db_version(), bare_json_version(),
-           OpenSSL_version(OPENSSL_VERSION),
+           OpenSSL_version(OPENSSL_VERSION), bare_websocket_version(),
 #ifdef BARE_API_ONLY
            "false", "null", "null",
 #else
@@ -121,7 +122,8 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
     bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
         .tls_certificate = certificate, .tls_private_key = private_key,
         .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
-        .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0};
+        .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
+        .trace_capacity = state->admin_enabled ? 128 : 0};
     bare_server *server;
     status = bare_server_start(app, &options, &server);
     if (status != BARE_OK) return status;
@@ -177,6 +179,14 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
         return status;
     }
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
+#ifndef BARE_API_ONLY
+    if (argc == 4 && !strcmp(argv[1], "admin")) {
+        bool grant = !strcmp(argv[2], "grant");
+        if ((!grant && strcmp(argv[2], "revoke")) ||
+            strspn(argv[3], "0123456789") != strlen(argv[3])) return BARE_INVALID;
+        return app_admin_operator(state, strtoll(argv[3], NULL, 10), grant);
+    }
+#endif
     if ((argc == 2 || (argc == 3 && !strcmp(argv[2], "--once"))) && !strcmp(argv[1], "worker")) {
         const char *directory = environment("BARE_MAIL_DIR", "mail");
         do {
@@ -198,6 +208,9 @@ int main(int argc, char **argv)
         .broker_key = environment("BARE_BROKER_KEY", NULL), .issuer = environment("BARE_OIDC_ISSUER", NULL),
         .metrics_key = environment("BARE_METRICS_KEY", NULL),
         .default_locale = environment("BARE_LOCALE", "en"),
+#ifndef BARE_API_ONLY
+        .admin_enabled = !strcmp(environment("BARE_ADMIN", "0"), "1"),
+#endif
 #ifdef BARE_DEV
         .dev_directory = environment("BARE_DEV_ROOT", NULL),
         .dev_secret = environment("BARE_RELOAD_SECRET", NULL),
@@ -233,7 +246,8 @@ int main(int argc, char **argv)
         if (status == BARE_INVALID)
             fputs("Commands: serve, check, version --json, openapi, explain route METHOD PATH --json,\n"
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs,\n"
-                  "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n",
+                  "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
+                  "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);
     }
     return status == BARE_OK ? 0 : 1;

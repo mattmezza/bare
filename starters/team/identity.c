@@ -282,6 +282,9 @@ bare_status app_authorize(bare_request *request, bare_access access)
         credential = (bare_str){credential.data + 7, credential.len - 7};
     }
     app_state *app = bare_request_app_context(request);
+    const bare_route *route = bare_request_route(request);
+    if (!app->admin_enabled && route && !strncmp(route->path, "/admin", 6) &&
+        (!route->path[6] || route->path[6] == '/')) return BARE_NOT_FOUND;
     if (api && app_equals(bare_request_path(request), "/metrics")) {
         return app->metrics_key && strlen(app->metrics_key) == 64 && CRYPTO_memcmp(credential.data, app->metrics_key, credential.len) == 0
             ? BARE_OK : BARE_UNAUTHENTICATED;

@@ -1,0 +1,18 @@
+<section id="job-activity">
+  <div class="mb-7 flex flex-wrap items-end justify-between gap-3">
+    <div><h1 class="text-4xl font-bold tracking-tight">Jobs</h1>
+      <p class="mt-2 text-[#45695b]">The most recent jobs and their delivery state.</p></div>
+    <button type="button" hx-get="/admin/jobs" hx-target="#job-activity" hx-swap="outerHTML"
+      class="rounded-md border border-[#d4e4d9] bg-white px-3 py-2 text-sm font-semibold hover:bg-[#eef6f0]">Refresh</button>
+  </div>
+  <div class="overflow-x-auto rounded-xl border border-[#dbe7de] bg-white">
+    <table class="w-full text-left text-sm">
+      <thead class="bg-[#f4f8f5] text-[#45695b]"><tr>
+        <th scope="col" class="px-5 py-3">ID</th><th scope="col" class="px-4 py-3">Job</th>
+        <th scope="col" class="px-4 py-3">State</th><th scope="col" class="px-4 py-3">Attempts</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[#e9f0eb]">{{{jobs}}}</tbody>
+    </table>
+    <p class="px-5 py-3 text-sm text-[#45695b] empty:hidden">{{empty}}</p>
+  </div>
+</section>

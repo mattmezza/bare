@@ -1,0 +1,24 @@
+<div class="mb-7">
+  <h1 class="text-4xl font-bold tracking-tight">Operations</h1>
+  <p class="mt-2 text-[#45695b]">Application activity and background work.</p>
+</div>
+<dl class="mb-7 grid grid-cols-2 gap-3 xl:grid-cols-4">
+  <div class="rounded-xl border border-[#dbe7de] bg-white p-5">
+    <dt class="text-sm font-medium text-[#45695b]">Workspaces</dt><dd class="mt-2 text-3xl font-semibold tabular-nums">{{workspaces}}</dd>
+  </div>
+  <div class="rounded-xl border border-[#dbe7de] bg-white p-5">
+    <dt class="text-sm font-medium text-[#45695b]">Users</dt><dd class="mt-2 text-3xl font-semibold tabular-nums">{{users}}</dd>
+  </div>
+  <div class="rounded-xl border border-[#dbe7de] bg-white p-5">
+    <dt class="text-sm font-medium text-[#45695b]">Active jobs</dt><dd class="mt-2 text-3xl font-semibold tabular-nums">{{pending}}</dd>
+  </div>
+  <div class="rounded-xl border border-[#dbe7de] bg-white p-5">
+    <dt class="text-sm font-medium text-[#45695b]">Failed jobs</dt><dd class="mt-2 text-3xl font-semibold tabular-nums">{{failed}}</dd>
+  </div>
+</dl>
+<dl class="mb-7 flex flex-wrap gap-x-8 gap-y-3 rounded-xl bg-[#e5f1e9] px-5 py-4 text-sm">
+  <div class="flex items-center gap-2"><dt>Completed requests</dt><dd class="font-mono font-bold">{{completed}}</dd></div>
+  <div class="flex items-center gap-2"><dt>Open connections</dt><dd class="font-mono font-bold">{{sockets}}</dd></div>
+  <div class="flex items-center gap-2"><dt>Request queue</dt><dd class="font-mono font-bold">{{queue}}</dd></div>
+</dl>
+{{{activity}}}

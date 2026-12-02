@@ -1,0 +1,20 @@
+<section id="request-activity" aria-labelledby="request-title" class="rounded-xl border border-[#dbe7de] bg-white">
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[#dbe7de] px-5 py-4">
+    <div><h2 id="request-title" class="text-lg font-bold">Recent requests</h2>
+      <p class="text-sm text-[#45695b]">Completed requests on this instance. Times are in milliseconds.</p></div>
+    <button type="button" hx-get="/admin/activity" hx-target="#request-activity" hx-swap="outerHTML"
+      class="rounded-md border border-[#d4e4d9] px-3 py-2 text-sm font-semibold hover:bg-[#eef6f0]">Refresh</button>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full min-w-[46rem] text-left text-sm">
+      <thead class="bg-[#f4f8f5] text-[#45695b]"><tr>
+        <th scope="col" class="px-5 py-3">Request</th><th scope="col" class="px-2 py-3">Route</th>
+        <th scope="col" class="px-2 py-3">Status</th><th scope="col" class="px-2 py-3">Receive</th>
+        <th scope="col" class="px-2 py-3">Queue</th><th scope="col" class="px-2 py-3">Handler</th>
+        <th scope="col" class="px-2 py-3">Send</th><th scope="col" class="px-2 py-3">Result</th>
+      </tr></thead>
+      <tbody class="divide-y divide-[#e9f0eb]">{{{traces}}}</tbody>
+    </table>
+  </div>
+  <p class="px-5 py-3 text-sm text-[#45695b] empty:hidden">{{empty}}</p>
+</section>

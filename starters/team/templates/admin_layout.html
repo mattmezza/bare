@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="{{locale}}">
+<head>
+{{>head}}
+{{{reload}}}
+<title>{{title}} · bare</title>
+</head>
+<body class="min-h-screen bg-[#f5f7f6] text-[#152a24]">
+<div class="min-h-screen md:grid md:grid-cols-[15rem_1fr]">
+  <aside class="bg-[#102d26] p-6 text-[#e4f4eb] md:sticky md:top-0 md:h-screen">
+    <a href="/admin" class="inline-flex items-center gap-3 font-mono text-xl font-bold tracking-wide">
+      <span aria-hidden="true" class="grid size-9 place-items-center rounded-xl bg-[#b6f0c7] text-[#102d26]">b</span> bare
+    </a>
+    <nav aria-label="Operations" class="mt-6 flex flex-wrap gap-2 md:mt-10 md:grid">
+      <a class="rounded-lg px-3 py-2 hover:bg-white/10 focus-visible:outline-2" href="/admin">Overview</a>
+      <a class="rounded-lg px-3 py-2 hover:bg-white/10 focus-visible:outline-2" href="/admin/activity">Requests</a>
+      <a class="rounded-lg px-3 py-2 hover:bg-white/10 focus-visible:outline-2" href="/admin/jobs">Jobs</a>
+      <a class="rounded-lg px-3 py-2 text-emerald-100/75 hover:bg-white/10 focus-visible:outline-2" href="/">Workspaces ↗</a>
+    </nav>
+  </aside>
+  <div class="min-w-0">
+    <header class="flex items-center justify-between border-b border-[#dbe7de] bg-white px-6 py-4 lg:px-10">
+      <span class="text-sm font-semibold tracking-wide text-[#45695b]">Operator console</span>
+      {{{session_controls}}}
+    </header>
+    <main class="mx-auto max-w-7xl p-6 lg:p-10">{{{content}}}</main>
+  </div>
+</div>
+</body>
+</html>

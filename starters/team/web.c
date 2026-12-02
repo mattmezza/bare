@@ -21,20 +21,20 @@ static const bare_templates *templates(bare_request *request)
 #endif
 }
 
-static bare_status view(bare_request *request, const char *name, const bare_html_field *fields,
-                        size_t count, bare_str *output)
+bare_status web_view(bare_request *request, const char *name, const bare_html_field *fields,
+                     size_t count, bare_str *output)
 {
     return bare_html_render(request, templates(request), name, fields, count, output);
 }
 
-static bare_response *page(bare_request *request, int code, bare_str title, bare_str content)
+bare_response *web_frame(bare_request *request, int code, bare_str title, bare_str content, const char *frame)
 {
     app_state *app = bare_request_app_context(request);
     const actor *identity = bare_request_actor(request);
     bare_str controls = {0};
     if (identity) {
         const bare_html_field fields[] = {FIELD("csrf", app_string(identity->csrf))};
-        if (view(request, "session_controls", fields, COUNT(fields), &controls) != BARE_OK)
+        if (web_view(request, "session_controls", fields, COUNT(fields), &controls) != BARE_OK)
             return bare_error(request, BARE_INTERNAL);
     }
     bare_str reload = {0};
@@ -43,7 +43,7 @@ static bare_response *page(bare_request *request, int code, bare_str title, bare
 #endif
     const bare_html_field layout[] = {FIELD("title", title), MARKUP("content", content),
         FIELD("locale", app_string(app->default_locale)), MARKUP("session_controls", controls), MARKUP("reload", reload)};
-    bare_response *response = bare_html(request, code, templates(request), "layout", layout, COUNT(layout));
+    bare_response *response = bare_html(request, code, templates(request), frame, layout, COUNT(layout));
     if (bare_htmx_vary(response) != BARE_OK) return bare_error(request, BARE_INTERNAL);
     bare_response_header(response, "Content-Security-Policy",
         "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -54,11 +54,16 @@ static bare_response *page(bare_request *request, int code, bare_str title, bare
     return response;
 }
 
+static bare_response *page(bare_request *request, int code, bare_str title, bare_str content)
+{
+    return web_frame(request, code, title, content, "layout");
+}
+
 static bare_response *full(bare_request *request, int code, bare_str title, const char *name,
                            const bare_html_field *fields, size_t count)
 {
     bare_str content;
-    if (view(request, name, fields, count, &content) != BARE_OK)
+    if (web_view(request, name, fields, count, &content) != BARE_OK)
         return bare_error(request, BARE_INTERNAL);
     return page(request, code, title, content);
 }
@@ -147,7 +152,7 @@ static bare_status add_markup(markup *rendered, const char *name, const bare_htm
                               size_t count)
 {
     bare_str content;
-    bare_status status = view(rendered->request, name, fields, count, &content);
+    bare_status status = web_view(rendered->request, name, fields, count, &content);
     if (status != BARE_OK) return status;
     if (content.len > rendered->capacity - rendered->length) return BARE_TOO_LARGE;
     memcpy(rendered->data + rendered->length, content.data, content.len);
@@ -219,7 +224,7 @@ bare_response *web_list(bare_request *request)
             FIELD("after", issues[count - 1].value.issue_id), FIELD("limit", app_string(limit_text)),
             FIELD("status_query", app_string(filter)),
             FIELD("sort_query", app_string(app_equals(input.sort, "-slug") ? "&sort=-slug" : ""))};
-        status = view(request, "next_page", fields, COUNT(fields), &next);
+        status = web_view(request, "next_page", fields, COUNT(fields), &next);
         if (status != BARE_OK) return web_error(request, status);
     }
     bare_str title = app_string(app_translate(app->default_locale, "issues"));
@@ -251,7 +256,7 @@ static bare_response *render_issue(bare_request *request, issue_record *issue, i
         const bare_html_field fields[] = {FIELD("workspace", issue->value.workspace_id),
             FIELD("issue", issue->value.issue_id), FIELD("csrf", app_string(identity->csrf)),
             FIELD("title", issue->value.title)};
-        status = view(request, "edit_fields", fields, COUNT(fields), &editor);
+        status = web_view(request, "edit_fields", fields, COUNT(fields), &editor);
         if (status != BARE_OK) return web_error(request, status);
     }
     const bare_html_field fields[] = {FIELD("title", issue->value.title), FIELD("status", issue->value.status),
@@ -329,11 +334,11 @@ static bare_status member_row(const bare_row *row, void *context)
         const bare_html_field fields[] = {FIELD("workspace", list->query.workspace),
             FIELD("user", app_string(user)), FIELD("csrf", app_string(list->query.actor->csrf))};
         if (list->query.role == ROLE_OWNER) {
-            status = view(list->markup->request, "transfer", fields, COUNT(fields), &transfer);
+            status = web_view(list->markup->request, "transfer", fields, COUNT(fields), &transfer);
             if (status != BARE_OK) return status;
         }
         const bare_html_field combined[] = {fields[0], fields[1], fields[2], MARKUP("transfer", transfer)};
-        status = view(list->markup->request, "member_actions", combined, COUNT(combined), &actions);
+        status = web_view(list->markup->request, "member_actions", combined, COUNT(combined), &actions);
         if (status != BARE_OK) return status;
     }
     const bare_html_field fields[] = {FIELD("email", app_string(email)), FIELD("role", app_string(role)),
@@ -367,7 +372,7 @@ bare_response *web_workspace(bare_request *request)
     if (list.query.role >= ROLE_ADMIN) {
         const bare_html_field fields[] = {FIELD("workspace", input.workspace_id),
             FIELD("csrf", app_string(identity->csrf))};
-        status = view(request, "invite_form", fields, COUNT(fields), &form);
+        status = web_view(request, "invite_form", fields, COUNT(fields), &form);
         if (status != BARE_OK) return web_error(request, status);
     }
     const bare_html_field fields[] = {FIELD("workspace", input.workspace_id),

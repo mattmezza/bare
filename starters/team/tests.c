@@ -81,13 +81,23 @@ static const verified_identity invitee = {
 };
 
 #ifndef BARE_API_ONLY
-static void browser_cases(const bare_app *app, const char *member_session, const char *owner_session)
+static void browser_cases(app_state *state, const bare_app *app, const char *member_session, const char *owner_session)
 {
     char member_cookie[90], owner_cookie[90];
     snprintf(member_cookie, sizeof(member_cookie), "bare_session=%s", member_session);
     snprintf(owner_cookie, sizeof(owner_cookie), "bare_session=%s", owner_session);
     const bare_header member_headers[] = {{"Cookie", member_cookie}};
     const bare_header owner_headers[] = {{"Cookie", owner_cookie}};
+    expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 404), NULL);
+    state->admin_enabled = true;
+    expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 404), NULL);
+    assert(app_admin_operator(state, 1, true) == BARE_OK);
+    expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 200), "Operator console");
+    expect_body(request(app, BARE_GET, "/admin/jobs", owner_headers, 1, NULL, 200), "<h1 class=");
+    expect_body(request(app, BARE_GET, "/admin/activity", member_headers, 1, NULL, 404), NULL);
+    assert(app_admin_operator(state, 1, false) == BARE_OK);
+    expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 404), NULL);
+    state->admin_enabled = false;
     bare_test_response response = request(app, BARE_GET, "/workspaces/acme/issues", member_headers, 1, NULL, 200);
     assert(!strstr(response.body.data, "Confidential") && !strstr(response.body.data, "Foreign"));
     expect_body(response, "<!doctype html>");
@@ -142,13 +152,17 @@ int main(void)
     assert(bare_db_migrate(state.db, app_migrations, app_migration_count, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
     assert(number(state.db, "SELECT priority FROM issues WHERE slug='legacy'") == 1);
 
-    bare_migration broken[] = {app_migrations[0], app_migrations[1],
-        {.id = "9999_bad", .sql = "CREATE TABLE accidental(id INTEGER); COMMIT;"}};
-    assert(bare_db_migrate(state.db, broken, 3, BARE_MIGRATE_APPLY, NULL, NULL) != BARE_OK);
+    bare_migration *broken = calloc(app_migration_count + 1, sizeof(*broken));
+    assert(broken);
+    memcpy(broken, app_migrations, app_migration_count * sizeof(*broken));
+    broken[app_migration_count] = (bare_migration){.id = "9999_bad",
+        .sql = "CREATE TABLE accidental(id INTEGER); COMMIT;"};
+    assert(bare_db_migrate(state.db, broken, app_migration_count + 1, BARE_MIGRATE_APPLY, NULL, NULL) != BARE_OK);
     assert(number(state.db, "SELECT count(*) FROM sqlite_schema WHERE name='accidental'") == 0);
-    assert(number(state.db, "SELECT count(*) FROM bare_migrations") == 2);
+    assert(number(state.db, "SELECT count(*) FROM bare_migrations") == (int64_t)app_migration_count);
     broken[0].sql = "SELECT 42;";
-    assert(bare_db_migrate(state.db, broken, 3, BARE_MIGRATE_STATUS, NULL, NULL) == BARE_CONFLICT);
+    assert(bare_db_migrate(state.db, broken, app_migration_count + 1, BARE_MIGRATE_STATUS, NULL, NULL) == BARE_CONFLICT);
+    free(broken);
     bare_db *restored;
     assert(bare_db_open(&(bare_db_options){.path = backup}, &restored) == BARE_OK);
     assert(number(restored, "SELECT count(*) FROM issues") == 4);
@@ -181,7 +195,7 @@ int main(void)
     assert(app_sign_in(&state, NULL, &second_account, (bare_str){0}, owner_session, workspace) == BARE_OK);
     bare_app app = app_routes(&state);
 #ifndef BARE_API_ONLY
-    browser_cases(&app, member_session, owner_session);
+    browser_cases(&state, &app, member_session, owner_session);
 #endif
 
     char raw[65], owner_bearer[80], member_bearer[80];

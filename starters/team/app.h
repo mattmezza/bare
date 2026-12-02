@@ -6,6 +6,9 @@
 #include "bare_jobs.h"
 #include "bare_identity.h"
 #include "contracts.gen.h"
+#ifndef BARE_API_ONLY
+#include "bare_html.h"
+#endif
 
 typedef struct {
     bare_db *db;
@@ -13,6 +16,7 @@ typedef struct {
     const char *broker_key, *issuer, *metrics_key;
     const char *default_locale;
     bool secure_cookie;
+    bool admin_enabled;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */
 #ifdef BARE_DEV
     const char *dev_directory, *dev_secret;
@@ -88,6 +92,12 @@ bare_response *issues_api_update(bare_request *);
 bare_response *issues_api_delete(bare_request *);
 
 #ifndef BARE_API_ONLY
+bare_status web_view(bare_request *, const char *, const bare_html_field *, size_t, bare_str *);
+bare_response *web_frame(bare_request *, int, bare_str title, bare_str content, const char *layout);
+bare_response *web_admin(bare_request *);
+bare_response *web_admin_activity(bare_request *);
+bare_response *web_admin_jobs(bare_request *);
+bare_status app_admin_operator(app_state *, int64_t user, bool grant);
 bare_response *web_error(bare_request *, bare_status);
 bare_response *web_home(bare_request *);
 bare_response *web_sign_in(bare_request *);

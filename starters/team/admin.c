@@ -1,0 +1,230 @@
+#include "app.h"
+#include "bare_debug.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define FIELD(key, text) {.name = (key), .value = (text)}
+#define MARKUP(key, text) {.name = (key), .value = (text), .trusted_html = true}
+#define COUNT(array) (sizeof(array) / sizeof(*(array)))
+
+typedef struct {
+    bare_request *request;
+    char *data;
+    size_t length, capacity;
+} rows;
+
+static bare_status append_row(rows *output, const char *view, const bare_html_field *fields, size_t count)
+{
+    bare_str row;
+    bare_status status = web_view(output->request, view, fields, count, &row);
+    if (status != BARE_OK) return status;
+    if (row.len > output->capacity - output->length) return BARE_TOO_LARGE;
+    memcpy(output->data + output->length, row.data, row.len);
+    output->length += row.len;
+    return BARE_OK;
+}
+
+static bare_str number(char out[24], uint64_t value)
+{
+    int len = snprintf(out, 24, "%llu", (unsigned long long)value);
+    return (bare_str){out, len > 0 ? (size_t)len : 0};
+}
+
+static bare_status found(const bare_row *row, void *context)
+{
+    (void)row;
+    *(bool *)context = true;
+    return BARE_OK;
+}
+
+static bare_status operator_allowed(bare_tx *tx, int64_t user)
+{
+    bool yes = false;
+    const bare_value value[] = {bare_i64(user)};
+    bare_status status = bare_tx_query(tx, "SELECT 1 FROM bare_operators WHERE user_id=?1",
+                                      value, 1, found, &yes);
+    if (status != BARE_OK) return status;
+    return yes ? BARE_OK : BARE_NOT_FOUND;
+}
+
+typedef struct { int64_t user; bool grant; } operator_change;
+
+static bare_status change_operator(bare_tx *tx, void *context)
+{
+    const operator_change *change = context;
+    const bare_value values[] = {bare_i64(change->user)};
+    if (!change->grant)
+        return bare_tx_exec(tx, "DELETE FROM bare_operators WHERE user_id=?1", values, 1, NULL);
+    bool exists = false;
+    bare_status status = bare_tx_query(tx, "SELECT 1 FROM users WHERE id=?1", values, 1, found, &exists);
+    if (status != BARE_OK || !exists) return status == BARE_OK ? BARE_NOT_FOUND : status;
+    return bare_tx_exec(tx, "INSERT INTO bare_operators(user_id) VALUES(?1) ON CONFLICT DO NOTHING",
+                        values, 1, NULL);
+}
+
+bare_status app_admin_operator(app_state *app, int64_t user, bool grant)
+{
+    if (user <= 0) return BARE_INVALID;
+    operator_change change = {user, grant};
+    return bare_db_write(app->db, NULL, change_operator, &change);
+}
+
+typedef struct {
+    int64_t operator_id;
+    uint64_t workspaces, users, pending, failed;
+    rows jobs;
+} dashboard;
+
+static bare_status summary(const bare_row *row, void *context)
+{
+    dashboard *view = context;
+    view->workspaces = (uint64_t)bare_row_get(row, 0).i64;
+    view->users = (uint64_t)bare_row_get(row, 1).i64;
+    view->pending = (uint64_t)bare_row_get(row, 2).i64;
+    view->failed = (uint64_t)bare_row_get(row, 3).i64;
+    return BARE_OK;
+}
+
+static bare_status load_summary(bare_tx *tx, void *context)
+{
+    dashboard *view = context;
+    bare_status status = operator_allowed(tx, view->operator_id);
+    if (status != BARE_OK) return status;
+    return bare_tx_query(tx,
+        "SELECT (SELECT count(*) FROM workspaces), (SELECT count(*) FROM users),"
+        " (SELECT count(*) FROM bare_jobs WHERE state IN ('pending','running')),"
+        " (SELECT count(*) FROM bare_jobs WHERE state='failed')", NULL, 0, summary, view);
+}
+
+static bare_status job_row(const bare_row *row, void *context)
+{
+    rows *jobs = context;
+    char id[24], attempts[24];
+    const bare_html_field fields[] = {
+        FIELD("id", number(id, (uint64_t)bare_row_get(row, 0).i64)), FIELD("kind", bare_row_get(row, 1).bytes),
+        FIELD("state", bare_row_get(row, 2).bytes), FIELD("attempts", number(attempts, (uint64_t)bare_row_get(row, 3).i64)),
+    };
+    return append_row(jobs, "admin_job", fields, COUNT(fields));
+}
+
+static bare_status load_jobs(bare_tx *tx, void *context)
+{
+    dashboard *view = context;
+    bare_status status = operator_allowed(tx, view->operator_id);
+    if (status != BARE_OK) return status;
+    return bare_tx_query(tx, "SELECT id,kind,state,attempts FROM bare_jobs ORDER BY id DESC LIMIT 50",
+                         NULL, 0, job_row, &view->jobs);
+}
+
+static bare_status activity_rows(bare_request *request, rows *activity)
+{
+    bare_trace records[25];
+    size_t count = bare_request_traces(request, records, COUNT(records));
+    for (size_t i = 0; i < count; ++i) {
+        const bare_trace *trace = &records[i];
+        char id[24], status[24], recv[24], queue[24], handle[24], send[24];
+        const bare_html_field fields[] = {
+            FIELD("id", number(id, trace->id)), FIELD("method", app_string(bare_method_name(trace->method))),
+            FIELD("route", app_string(trace->route[0] ? trace->route : "(unmatched)")),
+            FIELD("status", trace->status ? number(status, (uint64_t)trace->status) : BARE_STR("—")),
+            FIELD("receive", number(recv, trace->receive_ms)), FIELD("queue", number(queue, trace->queue_ms)),
+            FIELD("handle", number(handle, trace->handler_ms)), FIELD("send", number(send, trace->send_ms)),
+            FIELD("result", trace->cancelled ? BARE_STR("Cancelled") : BARE_STR("Complete")),
+        };
+        bare_status result = append_row(activity, "admin_trace", fields, COUNT(fields));
+        if (result != BARE_OK) return result;
+    }
+    return BARE_OK;
+}
+
+static bare_status begin_view(bare_request *request, dashboard *view)
+{
+    app_state *app = bare_request_app_context(request);
+    const actor *identity = bare_request_actor(request);
+    if (!app->admin_enabled || !identity || identity->api) return BARE_NOT_FOUND;
+    *view = (dashboard){.operator_id = identity->user_id};
+    return BARE_OK;
+}
+
+static rows make_rows(bare_request *request)
+{
+    const size_t capacity = 48 * 1024;
+    return (rows){.request = request, .data = bare_request_alloc(request, capacity), .capacity = capacity};
+}
+
+static bare_response *admin_page(bare_request *request, const char *view,
+                                 const bare_html_field *fields, size_t count)
+{
+    bare_str result;
+    bare_status status = web_view(request, view, fields, count, &result);
+    if (status != BARE_OK) return web_error(request, status);
+    if (!bare_htmx_fragment(request))
+        return web_frame(request, 200, BARE_STR("Operations"), result, "admin_layout");
+    bare_response *response = bare_reply(request, 200, "text/html; charset=utf-8", result);
+    return bare_htmx_vary(response) == BARE_OK ? response : bare_error(request, BARE_INTERNAL);
+}
+
+static bare_status render_activity(bare_request *request, bare_str *content)
+{
+    rows activity = make_rows(request);
+    if (!activity.data) return BARE_INTERNAL;
+    bare_status status = activity_rows(request, &activity);
+    if (status != BARE_OK) return status;
+    bare_str views = {activity.data, activity.length};
+    const bare_html_field fields[] = {MARKUP("traces", views),
+        FIELD("empty", activity.length ? BARE_STR("") : BARE_STR("No completed requests yet."))};
+    return web_view(request, "admin_activity", fields, COUNT(fields), content);
+}
+
+bare_response *web_admin(bare_request *request)
+{
+    dashboard view;
+    bare_status status = begin_view(request, &view);
+    app_state *app = bare_request_app_context(request);
+    if (status == BARE_OK) status = bare_db_read(app->db, request, load_summary, &view);
+    bare_str activity;
+    if (status == BARE_OK) status = render_activity(request, &activity);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_metrics metrics = bare_request_metrics(request);
+    char spaces[24], users[24], pending[24], failed[24], completed[24], sockets[24], queued[24];
+    const bare_html_field fields[] = {
+        FIELD("workspaces", number(spaces, view.workspaces)), FIELD("users", number(users, view.users)),
+        FIELD("pending", number(pending, view.pending)), FIELD("failed", number(failed, view.failed)),
+        FIELD("completed", number(completed, metrics.completed)), FIELD("sockets", number(sockets, metrics.connections)),
+        FIELD("queue", number(queued, metrics.queued)), MARKUP("activity", activity),
+    };
+    return admin_page(request, "admin_overview", fields, COUNT(fields));
+}
+
+bare_response *web_admin_activity(bare_request *request)
+{
+    dashboard view;
+    bare_status status = begin_view(request, &view);
+    app_state *app = bare_request_app_context(request);
+    if (status == BARE_OK) status = bare_db_read(app->db, request, load_summary, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_str activity;
+    status = render_activity(request, &activity);
+    if (status != BARE_OK) return web_error(request, status);
+    if (!bare_htmx_fragment(request))
+        return web_frame(request, 200, BARE_STR("Request activity"), activity, "admin_layout");
+    bare_response *response = bare_reply(request, 200, "text/html; charset=utf-8", activity);
+    return bare_htmx_vary(response) == BARE_OK ? response : bare_error(request, BARE_INTERNAL);
+}
+
+bare_response *web_admin_jobs(bare_request *request)
+{
+    dashboard view;
+    bare_status status = begin_view(request, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    view.jobs = make_rows(request);
+    if (!view.jobs.data) return web_error(request, BARE_INTERNAL);
+    app_state *app = bare_request_app_context(request);
+    status = bare_db_read(app->db, request, load_jobs, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_str jobs = {view.jobs.data, view.jobs.length};
+    const bare_html_field fields[] = {MARKUP("jobs", jobs),
+        FIELD("empty", view.jobs.length ? BARE_STR("") : BARE_STR("No jobs in the queue."))};
+    return admin_page(request, "admin_jobs", fields, COUNT(fields));
+}

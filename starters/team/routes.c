@@ -45,11 +45,12 @@ static bare_response *metrics(bare_request *request)
         "bare_requests_admitted_total %llu\nbare_requests_rejected_total %llu\n"
         "bare_requests_completed_total %llu\nbare_requests_cancelled_total %llu\n"
         "bare_connections_rejected_total %llu\nbare_requests_queued %llu\nbare_requests_active %llu\n"
-        "bare_streams_active %llu\nbare_connections_active %llu\n",
+        "bare_streams_active %llu\nbare_websockets_active %llu\nbare_connections_active %llu\n",
         (unsigned long long)m.admitted, (unsigned long long)m.rejected,
         (unsigned long long)m.completed, (unsigned long long)m.cancelled,
         (unsigned long long)m.connection_rejects, (unsigned long long)m.queued,
-        (unsigned long long)m.active, (unsigned long long)m.streams, (unsigned long long)m.connections);
+        (unsigned long long)m.active, (unsigned long long)m.streams, (unsigned long long)m.websockets,
+        (unsigned long long)m.connections);
     if (len <= 0 || (size_t)len >= sizeof(bytes)) return bare_error(request, BARE_INTERNAL);
     return bare_reply(request, 200, "text/plain; version=0.0.4", (bare_str){bytes, (size_t)len});
 }
@@ -92,6 +93,9 @@ static const bare_route routes[] = {
 #ifndef BARE_API_ONLY
     WEB(BARE_GET, "/", BARE_SESSION, NULL, web_home),
     WEB(BARE_GET, "/sign-in", BARE_PUBLIC, NULL, web_sign_in),
+    WEB(BARE_GET, "/admin", BARE_SESSION, NULL, web_admin),
+    WEB(BARE_GET, "/admin/activity", BARE_SESSION, NULL, web_admin_activity),
+    WEB(BARE_GET, "/admin/jobs", BARE_SESSION, NULL, web_admin_jobs),
     WEB(BARE_GET, "/auth/confirm", BARE_PUBLIC, NULL, web_confirm),
     WEB(BARE_POST, "/auth/login", BARE_PUBLIC, &sign_in_input_spec, web_login),
     WEB(BARE_POST, "/sign-out", BARE_SESSION, &csrf_input_spec, web_logout),

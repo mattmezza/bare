@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 const app = resolve(process.argv[2] ?? 'build/browser/app');
 const directory = await mkdtemp(join(tmpdir(), 'bare-browser-'));
 const environment = { ...process.env, BARE_DB: join(directory, 'app.db'),
-  BARE_LISTEN: '127.0.0.1:0', BARE_INSECURE_LOOPBACK: '1', BARE_LOG_REQUESTS: '0' };
+  BARE_LISTEN: '127.0.0.1:0', BARE_INSECURE_LOOPBACK: '1', BARE_LOG_REQUESTS: '0', BARE_ADMIN: '1' };
 const run = (...args) => {
   const result = spawnSync(app, args, { env: environment, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
@@ -81,12 +81,31 @@ try {
   await page.reload();
   await page.getByRole('heading', { name: 'Updated <title>' }).waitFor();
 
+  assert.equal((await page.request.get(`${base}/admin`)).status(), 404);
+  run('admin', 'grant', '3');
+  await page.goto(`${base}/admin`);
+  await page.getByText('Operator console').waitFor();
+  await page.getByRole('link', { name: 'Requests' }).click();
+  await page.getByRole('heading', { name: 'Recent requests' }).waitFor();
+  const traces = page.locator('tbody');
+  assert.ok((await traces.textContent()).includes('/workspaces/{workspace_id}/issues/{issue_id}'));
+  assert.ok(!(await traces.textContent()).includes('/issues/mine'));
+  await page.getByRole('link', { name: 'Jobs' }).click();
+  await page.getByRole('heading', { name: 'Jobs' }).waitFor();
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/admin/jobs'));
+  await page.getByRole('button', { name: 'Refresh' }).click();
+  assert.equal((await refreshed).status(), 200);
+  await page.locator('#job-activity').waitFor();
+  run('admin', 'revoke', '3');
+  assert.equal((await page.request.get(`${base}/admin`)).status(), 404);
+  await page.goto(`${base}/workspaces/acme/issues/mine`);
+
   await context.clearCookies();
   await page.getByLabel('Title').fill('Expired edit');
   await page.getByRole('button', { name: 'Save issue' }).click();
   await page.waitForURL('**/sign-in');
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
-  console.log('Chromium: invitation, tenant scope, full navigation, htmx edit and validation, history and session expiry pass');
+  console.log('Chromium: invitation, tenant scope, navigation, htmx edits, history, operator console and session expiry pass');
 } finally {
   if (browser) await browser.close();
   if (server && server.exitCode === null) {

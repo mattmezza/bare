@@ -21,7 +21,7 @@ GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c
 ifeq ($(PROFILE),api)
 override CPPFLAGS += -DBARE_API_ONLY
 else
-SOURCES += web.c
+SOURCES += web.c admin.c
 GENERATED += $(BUILD)/assets.gen.c
 endif
 ifeq ($(DEV),1)
