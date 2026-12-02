@@ -25,6 +25,7 @@ IMAGE_LIBS ?= $(shell $(PKG_CONFIG) --libs $(if $(filter -static,$(LDFLAGS)),--s
 endif
 override LDLIBS += $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o telemetry/trace.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o codec/rollout.o yyjson.o io/drivers.o io/image.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o auth/secrets.o)
+LIB_OBJECTS += $(BUILD)/telemetry/log.o $(BUILD)/telemetry/prometheus.o
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
@@ -53,7 +54,7 @@ $(BUILD)/deps/sqlite/.sha256: tools/dependencies.py third_party/versions.json | 
 $(BUILD)/deps/yyjson/.sha256: tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/dependencies.py yyjson $(BUILD)/deps/yyjson
 
-$(BUILD)/codec/contract.o $(BUILD)/auth/identity.o $(BUILD)/db/outbox.o $(BUILD)/telemetry/otlp.o: $(BUILD)/deps/yyjson/.sha256
+$(BUILD)/codec/contract.o $(BUILD)/auth/identity.o $(BUILD)/db/outbox.o $(BUILD)/telemetry/otlp.o $(BUILD)/telemetry/log.o: $(BUILD)/deps/yyjson/.sha256
 $(BUILD)/yyjson.o: $(BUILD)/deps/yyjson/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -c $(BUILD)/deps/yyjson/yyjson.c -o $@
 

@@ -100,6 +100,13 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_INSECURE_LOOPBACK", false, &insecure)) return "BARE_INSECURE_LOOPBACK must be 0 or 1";
     out->secure_cookie = !insecure;
     if (!flag("BARE_LOG_REQUESTS", true, &out->log_requests)) return "BARE_LOG_REQUESTS must be 0 or 1";
+    const char *level = environment("BARE_LOG_LEVEL", "info");
+    out->log_enabled = strcmp(level, "off") != 0;
+    if (!strcmp(level, "debug")) out->log_level = BARE_LOG_DEBUG;
+    else if (!strcmp(level, "warn")) out->log_level = BARE_LOG_WARN;
+    else if (!strcmp(level, "error")) out->log_level = BARE_LOG_ERROR;
+    else if (!strcmp(level, "info")) out->log_level = BARE_LOG_INFO;
+    else if (out->log_enabled) return "BARE_LOG_LEVEL must be debug, info, warn, error or off";
     if (!flag("BARE_STANDALONE", false, &out->standalone)) return "BARE_STANDALONE must be 0 or 1";
     if (!flag("BARE_ADMIN", false, &out->admin)) return "BARE_ADMIN must be 0 or 1";
     if (!flag("BARE_ACCOUNT_LINK", false, &out->link)) return "BARE_ACCOUNT_LINK must be 0 or 1";
@@ -117,6 +124,9 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_ACTOR_SHARED", false, &out->actor_shared)) return "BARE_ACTOR_SHARED must be 0 or 1";
     if (!decimal(environment("BARE_OTEL_SAMPLE", "1000"), 10000, &out->otlp.sample_basis_points))
         return "BARE_OTEL_SAMPLE must be 0–10000 basis points";
+    if (strlen(out->otlp.service_name) > 96 ||
+        strspn(out->otlp.service_name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") !=
+        strlen(out->otlp.service_name)) return "BARE_OTEL_SERVICE_NAME must be an ASCII identifier of up to 96 characters";
     if (!flag("BARE_TRUST_TRACEPARENT", false, &out->trusted_traceparent)) return "BARE_TRUST_TRACEPARENT must be 0 or 1";
     if ((out->trusted_traceparent || out->otlp.ca_file || out->otlp.bearer_token) && !out->otlp.endpoint)
         return "Set BARE_OTEL_TRACES_ENDPOINT before configuring trace trust or credentials";

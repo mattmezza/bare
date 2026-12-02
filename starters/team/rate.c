@@ -39,10 +39,14 @@ bare_status app_rate_open(app_state *app, unsigned requests, unsigned seconds, a
     *out = NULL;
     if ((unsigned)scope >= sizeof(scopes) / sizeof(*scopes) || seconds > 3600) return BARE_INVALID;
     app->actor_limit = (bare_layer){0};
+    app->actor_limiter = NULL;
     if (!requests) return BARE_OK;
     bare_status status = bare_rate_open(&(bare_rate_options){.requests = requests, .window_ms = seconds * 1000,
         .capacity = 2048, .key = rate_key, .context = (void *)&scopes[scope],
         .shared = shared ? app->db : NULL, .bucket = buckets[scope]}, out);
-    if (status == BARE_OK) app->actor_limit = (bare_layer){.before = limit_actor, .context = *out};
+    if (status == BARE_OK) {
+        app->actor_limiter = *out;
+        app->actor_limit = (bare_layer){.before = limit_actor, .context = *out};
+    }
     return status;
 }

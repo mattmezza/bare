@@ -13,6 +13,8 @@ typedef struct {
     bare_curl_endpoint smtp, webhook;
     bare_s3_options s3;
     bare_otlp_options otlp;
+    bare_log_level log_level;
+    bool log_enabled;
     bool trusted_traceparent;
     bool attachment_review, attachment_thumbnails;
     unsigned cache_kib;

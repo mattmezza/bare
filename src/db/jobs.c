@@ -153,6 +153,35 @@ bare_status bare_job_retry(bare_tx *tx, int64_t id, int64_t now)
     return status == BARE_OK && !changed ? BARE_CONFLICT : status;
 }
 
+typedef struct { bare_job_metrics value; bool found; } job_metrics_snapshot;
+
+static bare_status job_metrics_row(const bare_row *row, void *context)
+{
+    job_metrics_snapshot *snapshot = context;
+    snapshot->value.retried = (uint64_t)bare_row_get(row, 0).i64;
+    snapshot->value.failed = (uint64_t)bare_row_get(row, 1).i64;
+    snapshot->found = true;
+    return BARE_OK;
+}
+
+static bare_status job_metrics_tx(bare_tx *tx, void *context)
+{
+    return bare_tx_query(tx, "SELECT retried,failed FROM bare_job_metrics WHERE id=1", NULL, 0,
+                         job_metrics_row, context);
+}
+
+bare_status bare_jobs_metrics(bare_db *db, const bare_request *request, bare_job_metrics *out)
+{
+    if (!out) return BARE_INVALID;
+    *out = (bare_job_metrics){0};
+    job_metrics_snapshot snapshot = {0};
+    bare_status status = bare_db_read(db, request, job_metrics_tx, &snapshot);
+    if (status != BARE_OK) return status;
+    if (!snapshot.found) return BARE_NOT_FOUND;
+    *out = snapshot.value;
+    return BARE_OK;
+}
+
 int64_t bare_clock_system(void *context)
 {
     (void)context;

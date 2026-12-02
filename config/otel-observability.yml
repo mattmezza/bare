@@ -1,0 +1,54 @@
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:BARE_OTEL_RECEIVER:-127.0.0.1:4318}
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: ${env:BARE_OTEL_SERVICE_NAME:-bare-team}
+          scrape_interval: 5s
+          authorization:
+            type: Bearer
+            credentials_file: ${env:BARE_METRICS_TOKEN_FILE:-build/observability/metrics.key}
+          static_configs:
+            - targets: ["${env:BARE_METRICS_TARGET:-127.0.0.1:8080}"]
+  file_log:
+    include: ["${env:BARE_LOG_FILES:-build/observability/*.log}"]
+    fingerprint_size: 128
+    start_at: beginning
+    operators:
+      - type: json_parser
+        on_error: drop_quiet
+        timestamp:
+          parse_from: attributes.timestamp
+          layout_type: gotime
+          layout: '2006-01-02T15:04:05.000000000Z07:00'
+        severity:
+          parse_from: attributes.severity
+      - type: trace_parser
+        if: 'attributes.trace_id != nil'
+        trace_id:
+          parse_from: attributes.trace_id
+        span_id:
+          parse_from: attributes.span_id
+      - type: move
+        from: attributes.service_name
+        to: resource["service.name"]
+      - type: copy
+        from: attributes.event
+        to: body
+exporters:
+  debug:
+    verbosity: detailed
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [debug]
+    metrics:
+      receivers: [prometheus]
+      exporters: [debug]
+    logs:
+      receivers: [file_log]
+      exporters: [debug]

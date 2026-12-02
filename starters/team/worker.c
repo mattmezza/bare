@@ -5,7 +5,6 @@
 #include "mail_templates.h"
 #include "storage_jobs.h"
 
-#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -30,6 +29,7 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
         bare_trace_context parent = {0};
         if (app->tracer) bare_job_trace(app->db, &job, &parent);
         bool traced = bare_span_begin(app->tracer, "job.process", BARE_SPAN_CONSUMER, parent, &span);
+        const char *kind = job.kind;
         if (!strcmp(job.kind, BARE_WEBHOOK_JOB)) {
             status = bare_webhook_send(&app->webhooks, &job, app->webhook_key, app_now(app));
         } else if (!strcmp(job.kind, APP_EXPORT_JOB) || !strcmp(job.kind, APP_RETENTION_JOB)) {
@@ -42,14 +42,26 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
             status = app_storage_cleanup(app, &job);
         } else if (!strcmp(job.kind, "issue_changed")) {
             status = capture_issue_change(directory, &job);
-        } else status = BARE_INVALID;
-        if (traced) bare_span_end(app->tracer, &span, status != BARE_OK);
-        if (status == BARE_OK) status = bare_job_ack(app->db, app_now(app), &job);
-        else {
-            fprintf(stderr, "job id=%" PRId64 " attempt=%u status=%d\n", job.id, job.attempt, status);
-            bare_status failed = bare_job_fail(app->db, app_now(app), &job);
-            if (failed == BARE_OK) status = BARE_OK;
+        } else {
+            kind = "unknown";
+            status = BARE_INVALID;
         }
+        bare_status work = status;
+        bare_status settled = work == BARE_OK ? bare_job_ack(app->db, app_now(app), &job) :
+                                                bare_job_fail(app->db, app_now(app), &job);
+        if (app->logger) {
+            const bare_log_field fields[] = {bare_log_int("job_id", job.id), bare_log_uint("attempt", job.attempt),
+                bare_log_text("kind", app_string(kind)), bare_log_int("work_status", work),
+                bare_log_int("settlement_status", settled)};
+            bare_log_level level = settled != BARE_OK ? BARE_LOG_ERROR : work != BARE_OK ? BARE_LOG_WARN : BARE_LOG_INFO;
+            bare_trace_context log_trace = {0};
+            if (traced) log_trace = span.record.context;
+            bare_log_write(app->logger, &(bare_log_event){.name = "job.attempt.completed", .level = level,
+                .fields = fields, .field_count = sizeof(fields) / sizeof(*fields),
+                .trace = log_trace});
+        }
+        if (traced) bare_span_end(app->tracer, &span, work != BARE_OK || settled != BARE_OK);
+        status = work != BARE_OK && settled != BARE_OK ? work : settled;
     }
     return status;
 }

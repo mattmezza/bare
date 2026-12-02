@@ -11,6 +11,7 @@ typedef struct bare_request bare_request;
 typedef struct bare_response bare_response;
 typedef struct bare_server bare_server;
 typedef struct bare_tracer bare_tracer;
+typedef struct bare_logger bare_logger;
 typedef struct bare_contract bare_contract;
 
 typedef struct {
@@ -119,7 +120,7 @@ typedef struct {
     size_t max_response;
     bare_host_dispatcher dispatch_to_host;
     void *host_context;
-    bool log_requests;          /* Structured records to stderr, without paths or bodies. */
+    bool log_requests;          /* Log redacted HTTP completions. Defaults to JSON stderr when no logger is given. */
     bare_tracer *tracer;         /* Optional. Host keeps it alive through stop. */
     bool trust_traceparent;     /* Only behind a trusted proxy that manages parent context. */
     unsigned trace_capacity;    /* Redacted request history. Disabled at zero. Maximum 512. */
@@ -127,6 +128,8 @@ typedef struct {
     size_t upload_bytes;          /* Spool body ceiling. Defaults to 8 MiB, maximum 64 MiB. */
     unsigned upload_slots;       /* Concurrent spooled bodies. Defaults to 4, maximum 32. */
     bool file_io;                /* Enable disk-backed downloads without uploads. */
+    bare_logger *logger;         /* Optional. Keep it alive through successful stop. */
+    bool measure_requests;       /* Collect bounded Prometheus request latency histograms. */
 } bare_server_options;
 
 typedef struct {

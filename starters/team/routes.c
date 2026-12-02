@@ -1,5 +1,6 @@
 #include "app.h"
 #include "attachments.h"
+#include "bare_metrics.h"
 #define BARE_DECLARE_FEATURE_HANDLERS
 #include "features/routes.inc"
 #undef BARE_DECLARE_FEATURE_HANDLERS
@@ -8,7 +9,6 @@
 #endif
 
 #include <stdlib.h>
-#include <stdio.h>
 #include <string.h>
 
 #define COUNT(a) (sizeof(a) / sizeof(*(a)))
@@ -43,24 +43,9 @@ static bare_response *ready(bare_request *request)
 
 static bare_response *metrics(bare_request *request)
 {
-    bare_metrics m = bare_request_metrics(request);
     const app_state *app = bare_request_app_context(request);
-    bare_trace_metrics traces = bare_tracer_metrics(app->tracer);
-    char bytes[920];
-    int len = snprintf(bytes, sizeof(bytes),
-        "bare_requests_admitted_total %llu\nbare_requests_rejected_total %llu\n"
-        "bare_requests_completed_total %llu\nbare_requests_cancelled_total %llu\n"
-        "bare_connections_rejected_total %llu\nbare_requests_queued %llu\nbare_requests_active %llu\n"
-        "bare_streams_active %llu\nbare_websockets_active %llu\nbare_connections_active %llu\n"
-        "bare_trace_spans_exported_total %llu\nbare_trace_spans_dropped_total %llu\nbare_trace_spans_failed_total %llu\n",
-        (unsigned long long)m.admitted, (unsigned long long)m.rejected,
-        (unsigned long long)m.completed, (unsigned long long)m.cancelled,
-        (unsigned long long)m.connection_rejects, (unsigned long long)m.queued,
-        (unsigned long long)m.active, (unsigned long long)m.streams, (unsigned long long)m.websockets,
-        (unsigned long long)m.connections, (unsigned long long)traces.exported,
-        (unsigned long long)traces.dropped, (unsigned long long)traces.failed);
-    if (len <= 0 || (size_t)len >= sizeof(bytes)) return bare_error(request, BARE_INTERNAL);
-    return bare_reply(request, 200, "text/plain; version=0.0.4", (bare_str){bytes, (size_t)len});
+    return bare_prometheus(request, &(bare_prometheus_options){.database = app->db, .jobs = true,
+        .rate_limit = app->actor_limiter, .tracer = app->tracer});
 }
 
 static bare_response *openapi(bare_request *request)

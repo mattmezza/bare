@@ -6,6 +6,7 @@
 #include "bare_debug.h"
 #include "bare_session.h"
 #include "bare_trace.h"
+#include "bare_metrics.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -180,6 +181,88 @@ static void trace_backpressure(void)
     assert(bare_tracer_flush(tracer, 3000) == BARE_OK);
     assert(bare_tracer_metrics(tracer).exported == 2);
     bare_tracer_close(tracer);
+}
+
+typedef struct { atomic_bool entered, release; atomic_uint written; pthread_t producer; } blocking_log_sink;
+
+static bare_status capture_log(void *context, const bare_log_record *record)
+{
+    blocking_log_sink *sink = context;
+    assert(!pthread_equal(pthread_self(), sink->producer));
+    atomic_store(&sink->entered, true);
+    wait_flag(&sink->release);
+    assert(!strcmp(record->service_name, "logger-test") && !strcmp(record->event.name, "test.record"));
+    assert(record->unix_ns > 0 && record->event.request_id == 42 && record->event.field_count == 1);
+    const bare_log_field *field = record->event.fields;
+    assert(field->type == BARE_LOG_STRING && !strcmp(field->name, "detail"));
+    assert(field->value.text.len == 5 && !memcmp(field->value.text.data, "value", 5));
+    atomic_fetch_add(&sink->written, 1);
+    return BARE_OK;
+}
+
+static void logger_backpressure(void)
+{
+    blocking_log_sink sink = {.producer = pthread_self()};
+    bare_logger *logger;
+    assert(bare_logger_open(&(bare_logger_options){.service_name = "logger-test", .capacity = 1,
+        .sink = capture_log, .context = &sink}, &logger) == BARE_OK);
+    char bytes[] = "value";
+    bare_log_field field = bare_log_text("detail", (bare_str){bytes, 5});
+    bare_log_event event = {.name = "test.record", .level = BARE_LOG_INFO,
+        .fields = &field, .field_count = 1, .request_id = 42};
+    assert(bare_log_write(logger, &event) == BARE_OK);
+    wait_flag(&sink.entered);
+    uint64_t drops = bare_logger_metrics(logger).dropped;
+    field.name = "trace_id";
+    assert(bare_log_write(logger, &event) == BARE_INVALID);
+    field.name = "detail";
+    assert(bare_log_write(logger, &event) == BARE_OK);
+    assert(bare_log_write(logger, &event) == BARE_BUSY);
+    memset(bytes, 'x', sizeof(bytes));
+    assert(bare_logger_close(logger, 1) == BARE_DEADLINE);
+    assert(bare_logger_metrics(logger).dropped == drops + 1);
+    atomic_store(&sink.release, true);
+    assert(bare_logger_close(logger, 3000) == BARE_OK);
+    assert(atomic_load(&sink.written) == 2);
+}
+
+static bare_response *observe(bare_request *request) { return bare_prometheus(request, NULL); }
+
+static void metrics_queue_wait(void)
+{
+    fixture state = {0};
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/hold", .access = BARE_PUBLIC, .handler = hold},
+        {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+        {.method = BARE_GET, .path = "/metrics", .access = BARE_PUBLIC, .handler = observe},
+    };
+    bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes), .context = &state};
+    bare_server *server;
+    assert(bare_server_start(&app, &(bare_server_options){.workers = 1, .measure_requests = true}, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    int active = send_request(address, "GET", "/hold", "\r\n");
+    wait_flag(&state.entered);
+    int queued = send_request(address, "GET", "/ping", "\r\n");
+    for (unsigned i = 0; i < 1000 && !bare_server_metrics(server).queued; ++i) pause_ms();
+    assert(bare_server_metrics(server).queued == 1);
+    for (unsigned i = 0; i < 50; ++i) pause_ms();
+    atomic_store(&state.unblock, true);
+    expect(active, "pong", true);
+    expect(queued, "pong", true);
+    for (unsigned i = 0; i < 1000 && bare_server_metrics(server).completed < 2; ++i) pause_ms();
+    FILE *reply = fdopen(send_request(address, "GET", "/metrics", "\r\n"), "r");
+    assert(reply);
+    double sum = 0;
+    unsigned count = 0;
+    char line[256];
+    while (fgets(line, sizeof(line), reply)) {
+        if (sscanf(line, "bare_http_duration_seconds_sum{stage=\"queue\"} %lf", &sum) == 1) continue;
+        if (sscanf(line, "bare_http_duration_seconds_count{stage=\"queue\"} %u", &count) == 1) break;
+    }
+    fclose(reply);
+    assert(count == 2 && sum >= 0.045);
+    assert(bare_server_stop(server, 2000) == BARE_OK);
+    assert(bare_server_destroy(server) == BARE_OK);
 }
 
 static void ws_echo(bare_ws *ws, void *context, bare_ws_message_type type, bare_str message)
@@ -379,6 +462,7 @@ static void shared_writers(void)
     bare_tx *writer, *other;
     assert(bare_tx_begin_write(first, NULL, &writer) == BARE_OK);
     assert(bare_tx_begin_write(second, NULL, &other) == BARE_BUSY);
+    assert(bare_db_contention_stats(second).pool == 1 && bare_db_contention_stats(second).sqlite == 0);
     assert(bare_tx_begin_read(second, NULL, &other) == BARE_OK);
     bare_tx_rollback(other);
     assert(bare_tx_commit(writer) == BARE_OK);
@@ -422,6 +506,8 @@ static void session_store(void)
 int main(void)
 {
     trace_backpressure();
+    logger_backpressure();
+    metrics_queue_wait();
     middleware();
     shared_writers();
     session_store();

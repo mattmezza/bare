@@ -1,7 +1,9 @@
 #include "internal.h"
 #include "websocket.h"
 #include "bare_debug.h"
+#include "bare_log.h"
 #include "io/spool.h"
+#include "telemetry/metrics.h"
 #include "files.h"
 
 #include <arpa/inet.h>
@@ -16,6 +18,7 @@
 #endif
 #include <event2/keyvalq_struct.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +39,7 @@ typedef struct request_work {
     bare_spool *download;
     size_t file_offset, file_remaining;
     struct event *peer_closed;
-    uint64_t accepted, received, started, finished, sending, next_tick;
+    uint64_t accepted, received, queued_at, started, finished, sending, next_tick;
     network_peer *peer;
     unsigned host_tasks;
     int response_code;
@@ -76,6 +79,8 @@ struct bare_server {
     pthread_cond_t changed;
     bool stopping, finished, joined;
     bare_metrics metrics;
+    bare_http_latency *latency;
+    bare_logger *own_logger;
     bare_trace *traces;
     size_t trace_count, trace_next;
     network_peer *peers;
@@ -418,6 +423,7 @@ static int copy_request(request_work *work, struct evhttp_request *http)
 
 static void queue_work(bare_server *server, request_work *work)
 {
+    work->queued_at = bare_now_ms();
     if (server->tail) server->tail->queued_next = work;
     else server->head = work;
     server->tail = work;
@@ -693,6 +699,35 @@ static void stream_tick(request_work *work, uint64_t now)
     evbuffer_free(chunk);
 }
 
+bare_logger *bare_request_logger(const bare_request *request)
+{
+    return request && request->server ? request->server->options.logger : NULL;
+}
+
+bare_status bare_request_log(const bare_request *request, const bare_log_event *event)
+{
+    if (!request || !event) return BARE_INVALID;
+    bare_log_event record = *event;
+    record.request_id = request->id;
+    record.trace = bare_request_trace(request);
+    return bare_log_write(bare_request_logger(request), &record);
+}
+
+static void log_request(bare_logger *logger, const bare_trace *trace, bare_trace_context context, uint64_t duration)
+{
+    const char *method = bare_method_name(trace->method);
+    bool slow = duration >= 250;
+    const bare_log_field fields[] = {bare_log_text("method", (bare_str){method, strlen(method)}),
+        bare_log_text("route", (bare_str){trace->route, strlen(trace->route)}),
+        bare_log_int("status", trace->status), bare_log_bool("cancelled", trace->cancelled),
+        bare_log_bool("slow", slow), bare_log_uint("duration_ms", duration),
+        bare_log_uint("receive_ms", trace->receive_ms), bare_log_uint("queue_ms", trace->queue_ms),
+        bare_log_uint("handler_ms", trace->handler_ms), bare_log_uint("send_ms", trace->send_ms)};
+    bare_log_level level = trace->status >= 500 ? BARE_LOG_ERROR : slow || trace->cancelled ? BARE_LOG_WARN : BARE_LOG_INFO;
+    bare_log_write(logger, &(bare_log_event){.name = "http.request.completed", .level = level,
+        .fields = fields, .field_count = sizeof(fields) / sizeof(*fields), .trace = context, .request_id = trace->id});
+}
+
 static void free_work(request_work *work, uint64_t now)
 {
     bare_server *server = work->server;
@@ -702,12 +737,15 @@ static void free_work(request_work *work, uint64_t now)
     }
     bool cancelled = bare_request_cancelled(request) &&
                      (atomic_load(&request->cancelled) || work->finished >= request->deadline);
+    uint64_t queued_at = work->queued_at ? work->queued_at : work->received;
+    uint64_t duration = now - work->accepted;
     bare_trace trace = {.id = request->id, .method = request->method, .status = work->response_code,
-        .receive_ms = work->received - work->accepted, .queue_ms = work->started - work->received,
+        .receive_ms = queued_at - work->accepted, .queue_ms = work->started - queued_at,
         .handler_ms = work->finished - work->started, .send_ms = work->sending ? now - work->sending : 0,
         .cancelled = cancelled};
-    if ((server->traces || request->span) && request->route)
+    if ((server->traces || request->span || server->options.log_requests) && request->route)
         snprintf(trace.route, sizeof(trace.route), "%s", request->route->path);
+    bare_trace_context log_context = bare_request_trace(request);
     if (request->span) {
         bare_span *span = request->span;
         span->record.method = trace.method;
@@ -738,22 +776,21 @@ static void free_work(request_work *work, uint64_t now)
     if (work->streaming) {
         --server->metrics.streams;
     }
+    if (server->latency && !request->metrics_scrape && trace.status >= 100 && trace.status < 600) {
+        ++server->latency->responses[trace.status / 100 - 1];
+        if (!cancelled && !work->streaming && work->queued_at && trace.status >= 200) {
+            const uint64_t durations[] = {duration, trace.receive_ms, trace.queue_ms, trace.handler_ms, trace.send_ms};
+            bare_latency_observe(server->latency, durations);
+        }
+    }
     if (server->traces) {
         server->traces[server->trace_next] = trace;
         server->trace_next = (server->trace_next + 1) % server->options.trace_capacity;
         if (server->trace_count < server->options.trace_capacity) ++server->trace_count;
     }
     pthread_mutex_unlock(&server->mutex);
-    if (server->options.log_requests) {
-        fprintf(stderr, "{\"request_id\":%llu,\"method\":\"%s\",\"receive_ms\":%llu,\"queue_ms\":%llu,"
-                        "\"handler_ms\":%llu,\"send_ms\":%llu,\"status\":%d,\"slow\":%s,\"cancelled\":%s%s%s%s}\n",
-                (unsigned long long)request->id, bare_method_name(request->method),
-                (unsigned long long)trace.receive_ms, (unsigned long long)trace.queue_ms,
-                (unsigned long long)trace.handler_ms, (unsigned long long)trace.send_ms,
-                work->response_code, now - work->accepted >= 250 ? "true" : "false",
-                cancelled ? "true" : "false", trace.trace_id[0] ? ",\"trace_id\":\"" : "",
-                trace.trace_id, trace.trace_id[0] ? "\"" : "");
-    }
+    if (server->options.log_requests && !request->metrics_scrape)
+        log_request(server->options.logger, &trace, log_context, duration);
     bare_request_clear(request);
     bare_spool_discard(request->spool);
     bare_spool_discard(work->download);
@@ -910,6 +947,8 @@ static void release_server(bare_server *server)
     if (server->wake[1] >= 0) close(server->wake[1]);
     free(server->workers);
     free(server->traces);
+    free(server->latency);
+    if (server->own_logger) bare_logger_close(server->own_logger, UINT_MAX);
     pthread_cond_destroy(&server->changed);
     pthread_mutex_destroy(&server->mutex);
     free(server);
@@ -1093,12 +1132,20 @@ bare_status bare_server_start(const bare_app *app, const bare_server_options *op
         server->traces = calloc(server->options.trace_capacity, sizeof(*server->traces));
         if (!server->traces) status = BARE_INTERNAL;
     }
+    if (status == BARE_OK && server->options.measure_requests) {
+        server->latency = calloc(1, sizeof(*server->latency));
+        if (!server->latency) status = BARE_INTERNAL;
+    }
     if (status == BARE_OK) status = setup_http(server, &address);
     if (status == BARE_OK && (server->options.file_io || server->options.upload_directory)) {
         server->accept_uploads = server->options.upload_directory != NULL;
         status = bare_spool_pool_open(server->options.upload_directory, server->options.upload_slots,
                                       wake_for_disk, server, &server->uploads);
         server->options.upload_directory = NULL;
+    }
+    if (status == BARE_OK && server->options.log_requests && !server->options.logger) {
+        status = bare_logger_open(NULL, &server->own_logger);
+        server->options.logger = server->own_logger;
     }
     if (status != BARE_OK) {
         release_server(server);
@@ -1176,10 +1223,28 @@ bare_metrics bare_request_metrics(const bare_request *request)
     return request && request->server ? bare_server_metrics(request->server) : (bare_metrics){0};
 }
 
+bool bare_http_latency_snapshot(const bare_request *request, bare_http_latency *out)
+{
+    bare_server *server = request->server;
+    if (!server || !server->latency) return false;
+    pthread_mutex_lock(&server->mutex);
+    *out = *server->latency;
+    pthread_mutex_unlock(&server->mutex);
+    return true;
+}
+
+static bare_status stop_owned_logger(bare_server *server, unsigned wait_ms)
+{
+    bare_status status = bare_logger_close(server->own_logger, wait_ms);
+    if (status == BARE_OK) server->own_logger = NULL;
+    return status;
+}
+
 bare_status bare_server_stop(bare_server *server, unsigned wait_ms)
 {
     if (!server) return BARE_INVALID;
-    if (server->joined) return BARE_OK;
+    if (server->joined) return stop_owned_logger(server, wait_ms);
+    uint64_t started = bare_now_ms();
     struct timespec deadline;
     clock_gettime(CLOCK_MONOTONIC, &deadline);
     deadline.tv_sec += wait_ms / 1000;
@@ -1205,13 +1270,14 @@ bare_status bare_server_stop(bare_server *server, unsigned wait_ms)
         pthread_join(server->workers[i], NULL);
     }
     server->joined = true;
-    return BARE_OK;
+    uint64_t elapsed = bare_now_ms() - started;
+    return stop_owned_logger(server, elapsed < wait_ms ? wait_ms - (unsigned)elapsed : 0);
 }
 
 bare_status bare_server_destroy(bare_server *server)
 {
     if (!server) return BARE_INVALID;
-    if (!server->joined) return BARE_BUSY;
+    if (!server->joined || server->own_logger) return BARE_BUSY;
     release_server(server);
     return BARE_OK;
 }

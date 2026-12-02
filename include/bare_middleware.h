@@ -42,6 +42,8 @@ bare_status bare_rate_open(const bare_rate_options *, bare_rate_limiter **out);
  * NULL for a native caller. The key is only borrowed for the call. */
 bare_status bare_rate_take(bare_rate_limiter *, const bare_request *, bare_str key, unsigned *retry_ms);
 bare_layer bare_rate_limit(bare_rate_limiter *);
+/* Decisions with a positive Retry-After interval, since this limiter opened. */
+uint64_t bare_rate_rejections(const bare_rate_limiter *);
 void bare_rate_close(bare_rate_limiter *); /* Only after the layer stops. */
 
 #endif

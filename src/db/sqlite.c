@@ -81,6 +81,7 @@ struct bare_db {
     unsigned count, busy_ms;
     bool writer;
     writer_gate *gate;
+    atomic_uint_fast64_t busy_pool, busy_sqlite;
 };
 
 struct bare_tx {
@@ -180,6 +181,8 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
         options->busy_ms > 60000 || options->cache_kib > 65536) return BARE_INVALID;
     bare_db *db = calloc(1, sizeof(*db));
     if (!db) return BARE_INTERNAL;
+    atomic_init(&db->busy_pool, 0);
+    atomic_init(&db->busy_sqlite, 0);
     db->count = options->connections ? options->connections : 4;
     bool memory = !strcmp(options->path, ":memory:");
     if (memory) db->count = 1;
@@ -229,6 +232,19 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
     }
     *out = db;
     return BARE_OK;
+}
+
+bare_db_contention bare_db_contention_stats(const bare_db *db)
+{
+    if (!db) return (bare_db_contention){0};
+    return (bare_db_contention){.pool = atomic_load_explicit(&db->busy_pool, memory_order_relaxed),
+        .sqlite = atomic_load_explicit(&db->busy_sqlite, memory_order_relaxed)};
+}
+
+static bare_status record_busy(bare_db *db, bare_status status)
+{
+    if (status == BARE_BUSY) atomic_fetch_add_explicit(&db->busy_sqlite, 1, memory_order_relaxed);
+    return status;
 }
 
 bare_status bare_db_close(bare_db *db)
@@ -294,6 +310,7 @@ static bare_status acquire(bare_db *db, const bare_request *request, bool write,
         pthread_mutex_unlock(&db->mutex);
         if (!conn) {
             if (bare_now_ms() >= until) {
+                atomic_fetch_add_explicit(&db->busy_pool, 1, memory_order_relaxed);
                 free(transaction);
                 return BARE_BUSY;
             }
@@ -315,7 +332,7 @@ static bare_status begin(bare_db *db, const bare_request *request, bool write, b
     bare_tx *transaction = *out;
     int rc = transaction_control(transaction, write ? "BEGIN IMMEDIATE" : "BEGIN");
     if (rc == SQLITE_OK) return BARE_OK;
-    status = cancelled(transaction) ? BARE_CANCELLED : result(rc);
+    status = cancelled(transaction) ? BARE_CANCELLED : record_busy(db, result(rc));
     release(transaction);
     *out = NULL;
     return status;
@@ -347,7 +364,7 @@ bare_status bare_tx_commit(bare_tx *transaction)
         return BARE_CANCELLED;
     }
     transaction->busy_until = bare_now_ms() + transaction->db->busy_ms;
-    bare_status status = result(transaction_control(transaction, "COMMIT"));
+    bare_status status = record_busy(transaction->db, result(transaction_control(transaction, "COMMIT")));
     if (status == BARE_OK) release(transaction);
     else bare_tx_rollback(transaction);
     return status;
@@ -406,7 +423,7 @@ static bare_status run(bare_tx *transaction, const char *sql, const bare_value *
     if (cancelled(transaction)) return BARE_CANCELLED;
     sqlite3_stmt *statement = NULL;
     bare_status status = prepare(transaction->connection, sql, &statement);
-    if (status != BARE_OK) return status;
+    if (status != BARE_OK) return record_busy(transaction->db, status);
     if (count != (size_t)sqlite3_bind_parameter_count(statement) ||
         (!transaction->write && !sqlite3_stmt_readonly(statement)) ||
         (!callback && sqlite3_column_count(statement))) return BARE_INVALID;
@@ -429,7 +446,7 @@ static bare_status run(bare_tx *transaction, const char *sql, const bare_value *
     sqlite3_clear_bindings(statement);
     transaction->running = false;
     if (cancelled(transaction)) return BARE_CANCELLED;
-    return status == BARE_OK ? result(rc) : status;
+    return status == BARE_OK ? record_busy(transaction->db, result(rc)) : status;
 }
 
 bare_status bare_tx_query(bare_tx *transaction, const char *sql, const bare_value *values,

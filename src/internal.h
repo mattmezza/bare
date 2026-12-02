@@ -54,6 +54,7 @@ struct bare_request {
     bare_response *response;
     uint64_t id, deadline;
     atomic_bool cancelled;
+    bool metrics_scrape;
     bare_span *span;
 };
 

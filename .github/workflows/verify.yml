@@ -49,7 +49,7 @@ jobs:
           ./build/api/app version --json | jq -e '.html | not'
           ! nm ./build/api/app | grep -q ' bare_html'
           bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
-          cp features/issue_label/create.sql.draft migrations/0017_issue_label.sql
+          cp features/issue_label/create.sql.draft migrations/0018_issue_label.sql
           printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
           bare test
           bare test --profile api
@@ -102,6 +102,7 @@ jobs:
           make -C starters/team -j4 BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build" NETWORK=1 TLS=1 test
           python3 tools/tls_smoke.py build/team/app build/network-probe
           python3 tools/trace_smoke.py build/team/app
+          python3 tools/observability_smoke.py build/team/app
       - name: OIDC broker and Caddy fixtures
         run: |
           mkdir -p build/edge

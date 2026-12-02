@@ -151,7 +151,8 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
         .workers = SERVER_WORKERS,
         .tls_certificate = settings->certificate, .tls_private_key = settings->private_key,
         .exposure = settings->standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
-        .log_requests = settings->log_requests, .tracer = state->tracer,
+        .log_requests = settings->log_enabled && settings->log_requests, .tracer = state->tracer,
+        .logger = state->logger, .measure_requests = settings->metrics_key != NULL,
         .trust_traceparent = settings->trusted_traceparent, .trace_capacity = state->admin_enabled ? 128 : 0,
         .upload_directory = (state->files || state->s3.put) ? settings->upload_directory : NULL,
         .upload_bytes = APP_UPLOAD_LIMIT + 8192};
@@ -177,6 +178,7 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
     if (status != BARE_OK) return status;
 release_limit:
     bare_rate_close(limit);
+    state->actor_limiter = NULL;
     return status;
 }
 
@@ -359,7 +361,12 @@ int main(int argc, char **argv)
                 status = bare_otlp_open(&settings.otlp, &state.tracer);
                 if (status != BARE_OK) fputs("Check the OTLP endpoint, service name and credentials.\n", stderr);
             }
+            if (status == BARE_OK && settings.log_enabled && (serving || working))
+                status = bare_logger_open(&(bare_logger_options){.service_name = settings.otlp.service_name,
+                    .minimum = settings.log_level}, &state.logger);
             if (status == BARE_OK) status = operate(&state, &settings, argc, argv, &signals);
+            /* The process is exiting. A blocked stderr sink may finish on its own thread. */
+            bare_logger_close(state.logger, 1000);
             if (state.tracer) {
                 if (bare_tracer_flush(state.tracer, 2500) == BARE_DEADLINE)
                     fputs("Trace export flush expired. Discarding queued spans.\n", stderr);

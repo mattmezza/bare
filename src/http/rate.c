@@ -19,6 +19,7 @@ struct bare_rate_limiter {
     bare_rate_options options;
     rate_entry *entries;
     char bucket[65];
+    atomic_uint_fast64_t rejected;
 };
 
 bare_status bare_rate_open(const bare_rate_options *options, bare_rate_limiter **out)
@@ -44,8 +45,14 @@ bare_status bare_rate_open(const bare_rate_options *options, bare_rate_limiter *
         return BARE_INTERNAL;
     }
     limit->options = *options;
+    atomic_init(&limit->rejected, 0);
     *out = limit;
     return BARE_OK;
+}
+
+uint64_t bare_rate_rejections(const bare_rate_limiter *limit)
+{
+    return limit ? atomic_load_explicit(&limit->rejected, memory_order_relaxed) : 0;
 }
 
 void bare_rate_close(bare_rate_limiter *limit)
@@ -140,6 +147,7 @@ bare_status bare_rate_take(bare_rate_limiter *limit, const bare_request *request
     if (!limit || !key.data || !key.len || key.len > sizeof(limit->entries[0].key)) return BARE_INVALID;
     if (!limit->options.shared) {
         *retry = rate_retry_ms(limit, key, bare_now_ms());
+        if (*retry) atomic_fetch_add_explicit(&limit->rejected, 1, memory_order_relaxed);
         return BARE_OK;
     }
     struct timespec now;
@@ -147,7 +155,10 @@ bare_status bare_rate_take(bare_rate_limiter *limit, const bare_request *request
         (uint64_t)now.tv_sec >= (INT64_MAX - UINT32_MAX) / 1000) return BARE_IO;
     shared_rate rate = {.limit = limit, .key = key, .now = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000};
     bare_status status = bare_db_write(limit->options.shared, request, take_shared, &rate);
-    if (status == BARE_OK) *retry = rate.retry;
+    if (status == BARE_OK) {
+        *retry = rate.retry;
+        if (*retry) atomic_fetch_add_explicit(&limit->rejected, 1, memory_order_relaxed);
+    }
     return status;
 }
 

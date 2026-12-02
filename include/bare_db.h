@@ -36,6 +36,10 @@ static inline bare_value bare_text(bare_str value)
  * file share write admission. Close after all transactions finish. */
 bare_status bare_db_open(const bare_db_options *, bare_db **);
 bare_status bare_db_close(bare_db *);
+/* Cumulative busy results for this handle. Pool includes write admission;
+ * sqlite includes BUSY and LOCKED from begin, statements and commit. */
+typedef struct { uint64_t pool, sqlite; } bare_db_contention;
+bare_db_contention bare_db_contention_stats(const bare_db *);
 bare_status bare_tx_begin_read(bare_db *, const bare_request *, bare_tx **);
 bare_status bare_tx_begin_write(bare_db *, const bare_request *, bare_tx **);
 /* Commit and rollback consume the handle, including when commit fails. */

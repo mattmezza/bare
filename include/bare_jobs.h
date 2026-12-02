@@ -34,6 +34,12 @@ bare_status bare_job_fail(bare_db *, int64_t now, const bare_job *);
  * if unavailable or the lifetime cap of 30 attempts is exhausted. */
 bare_status bare_job_retry(bare_tx *, int64_t id, int64_t now);
 
+/* Database-wide committed redeliveries and terminal failure transitions
+ * since installing the job metrics migration. Retries include lease recovery
+ * and operator retries when claimed. Read on a worker or host thread. */
+typedef struct { uint64_t retried, failed; } bare_job_metrics;
+bare_status bare_jobs_metrics(bare_db *, const bare_request *, bare_job_metrics *);
+
 typedef struct {
     bare_str name;            /* Stable ASCII identifier, up to 64 bytes. */
     unsigned every_seconds;   /* From 1 second to 366 days. */
