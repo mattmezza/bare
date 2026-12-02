@@ -38,6 +38,10 @@ static void pause_ms(void)
 
 static bare_response *ping(bare_request *request)
 {
+    void *allocation = bare_request_alloc(request, sizeof(max_align_t));
+    assert(allocation && (uintptr_t)allocation % _Alignof(max_align_t) == 0);
+    for (size_t i = 0; i < sizeof(max_align_t); ++i)
+        assert(((const unsigned char *)allocation)[i] == 0);
     return bare_reply(request, 200, "text/plain", BARE_STR("pong"));
 }
 

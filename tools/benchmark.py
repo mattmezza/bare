@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import subprocess
 import tempfile
@@ -27,20 +28,51 @@ def process_stats(pid):
     cpu = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
     status = Path(f"/proc/{pid}/status").read_text()
     peak = int(re.search(r"^VmHWM:\s+(\d+)", status, re.MULTILINE)[1])
-    rss = int(re.search(r"^VmRSS:\s+(\d+)", status, re.MULTILINE)[1])
-    return cpu, rss, peak
+    return cpu, peak
 
 
-def benchmark(app, requests, clients, cpus):
+def memory_snapshot(pid):
+    rollup = Path(f"/proc/{pid}/smaps_rollup").read_text()
+    sizes = {key: int(value) for key, value in re.findall(r"^(\w+):\s+(\d+) kB$", rollup, re.MULTILINE)}
+    return {"rss_kib": sizes["Rss"], "pss_kib": sizes["Pss"],
+            "private_kib": sizes["Private_Clean"] + sizes["Private_Dirty"]}
+
+
+def memory_under_load(pid, load, interval):
+    samples = [memory_snapshot(pid)]
+    done = threading.Event()
+    with ThreadPoolExecutor(max_workers=1) as sampler:
+        def sample():
+            while not done.wait(interval):
+                samples.append(memory_snapshot(pid))
+
+        measured = sampler.submit(sample)
+        try:
+            results, elapsed, cpu, high_water = load()
+        finally:
+            done.set()
+        measured.result()
+    final = memory_snapshot(pid)
+    samples.append(final)
+    memory = {"samples": len(samples), "sample_interval_ms": round(interval * 1000),
+              "sampled_peak": {key: max(sample[key] for sample in samples) for key in final},
+              "after_load": final, "kernel_rss_high_water_kib": high_water}
+    return results, elapsed, cpu, memory
+
+
+def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
     with tempfile.TemporaryDirectory(prefix="bare-benchmark-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
         broker_key = "local-benchmark-secret-" * 3
-        environment = dict(os.environ, BARE_DB=str(Path(directory) / "app.db"), BARE_LOG_REQUESTS="0",
+        host_environment = {key: value for key, value in os.environ.items() if not key.startswith("BARE_")}
+        environment = dict(host_environment, BARE_DB=str(Path(directory) / "app.db"), BARE_LOG_REQUESTS="0",
                            BARE_INSECURE_LOOPBACK="1", BARE_LISTEN=f"127.0.0.1:{port}",
                            BARE_BROKER_KEY=broker_key, BARE_OIDC_ISSUER="https://benchmark.invalid")
+        if cache_kib is not None:
+            environment["BARE_DB_CACHE_KIB"] = str(cache_kib)
 
         def run(*args):
             return subprocess.check_output([app, *args], env=environment, text=True).strip()
@@ -52,7 +84,10 @@ def benchmark(app, requests, clients, cpus):
         command = ["taskset", "-c", ",".join(str(cpu) for cpu in affinity), app, "serve"]
         with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True) as server:
             try:
-                assert server.stdout.readline().startswith("listening ")
+                if not select.select([server.stdout], [], [], 10)[0] or not server.stdout.readline().startswith("listening "):
+                    raise RuntimeError("benchmark app failed to report readiness")
+                at_start = memory_snapshot(server.pid)
+
                 def call(method, path, headers, body=None):
                     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                     try:
@@ -70,8 +105,8 @@ def benchmark(app, requests, clients, cpus):
                 cookie = next(value.split(";", 1)[0] for key, value in headers if key.lower() == "set-cookie")
                 html = {"Cookie": cookie, "HX-Request": "true", "HX-Request-Type": "partial"}
                 api = {"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Origin": origin}
-                for index in range(100):
-                    payload = json.dumps({"issue_id": f"issue-{index:03}", "title": f"Initial {index}"})
+                for index in range(seed_issues):
+                    payload = json.dumps({"issue_id": f"issue-{index:06}", "title": f"Initial issue {index:06}"})
                     code, _, _ = call("POST", API, api, payload)
                     assert code == 200
                 barrier = threading.Barrier(clients)
@@ -79,7 +114,9 @@ def benchmark(app, requests, clients, cpus):
                     latencies, failures = [], {}
                     barrier.wait(timeout=10)
                     for index in range(client, requests, clients):
-                        issue = f"issue-{index % 100:03}"
+                        # A stride relatively prime to ordinary power-of-ten seeds
+                        # spreads point reads and writes across the seeded rows.
+                        issue = f"issue-{(index * 3571) % seed_issues:06}"
                         start = time.perf_counter_ns()
                         try:
                             if index % 10 < 7:
@@ -98,12 +135,18 @@ def benchmark(app, requests, clients, cpus):
                             failures[str(status)] = failures.get(str(status), 0) + 1
                     return latencies, failures
 
-                before, _, _ = process_stats(server.pid)
-                start = time.perf_counter()
-                with ThreadPoolExecutor(max_workers=clients) as pool:
-                    results = list(pool.map(load, range(clients)))
-                elapsed = time.perf_counter() - start
-                after, rss, peak = process_stats(server.pid)
+                def measured_load():
+                    before, _ = process_stats(server.pid)
+                    start = time.perf_counter()
+                    with ThreadPoolExecutor(max_workers=clients) as pool:
+                        results = list(pool.map(load, range(clients)))
+                    elapsed = time.perf_counter() - start
+                    after, peak = process_stats(server.pid)
+                    return results, elapsed, round(after - before, 3), peak
+
+                after_seed = memory_snapshot(server.pid)
+                results, elapsed, cpu, memory = memory_under_load(server.pid, measured_load, interval)
+                memory.update(after_start=at_start, after_seed=after_seed)
                 milliseconds = [value for values, _ in results for value in values]
                 failures = {}
                 for _, errors in results:
@@ -111,13 +154,13 @@ def benchmark(app, requests, clients, cpus):
                         failures[key] = failures.get(key, 0) + count
                 return {"requests": requests, "clients": clients, "server_cpus": affinity,
                         "workers": 4, "queue_depth": 32, "connection_limit": 128,
-                        "database": "SQLite WAL synchronous=FULL, seeded with 100 issues",
+                        "database": f"SQLite WAL synchronous=FULL, seeded with {seed_issues} issues",
+                        "cache_kib_override": cache_kib,
                         "mix": "70% HTML fragments, 20% JSON lists, 10% JSON writes plus job enqueue",
                         "duration_seconds": round(elapsed, 3), "requests_per_second": round(requests / elapsed, 1),
                         "p50_ms": percentile(milliseconds, 0.50), "p95_ms": percentile(milliseconds, 0.95),
                         "p99_ms": percentile(milliseconds, 0.99),
-                        "server_cpu_seconds": round(after - before, 3), "rss_kib": rss,
-                        "peak_rss_kib": peak, "failures": failures,
+                        "server_cpu_seconds": cpu, "memory": memory, "failures": failures,
                         "passive_checkpoint_after_load": json.loads(run("checkpoint"))}
             finally:
                 server.terminate()
@@ -130,8 +173,16 @@ def main():
     parser.add_argument("--requests", type=int, default=5000)
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--cpus", type=int, default=2)
+    parser.add_argument("--seed-issues", type=int, default=100)
+    parser.add_argument("--sample-ms", type=int, default=50)
+    parser.add_argument("--cache-kib", type=int, help="Override the starter's suggested SQLite cache size per connection")
     args = parser.parse_args()
-    print(json.dumps(benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus), indent=2))
+    if not 1 <= args.clients <= args.requests or min(args.cpus, args.seed_issues, args.sample_ms) < 1:
+        parser.error("require positive counts and at least one request per client")
+    if args.cache_kib is not None and not 0 <= args.cache_kib <= 65536:
+        parser.error("--cache-kib must be between 0 and 65536")
+    print(json.dumps(benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus,
+                               args.seed_issues, args.sample_ms / 1000, args.cache_kib), indent=2))
 
 
 if __name__ == "__main__":

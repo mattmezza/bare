@@ -9,9 +9,23 @@
 #include <strings.h>
 #include <time.h>
 
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define BARE_SEPARATE_REQUEST_ALLOCATIONS
+#endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(BARE_SEPARATE_REQUEST_ALLOCATIONS)
+#define BARE_SEPARATE_REQUEST_ALLOCATIONS
+#endif
+
 struct bare_allocation {
     struct bare_allocation *next;
+#ifdef BARE_SEPARATE_REQUEST_ALLOCATIONS
+    /* Keep an allocator redzone before the public allocation under ASan. */
     void *data;
+#else
+    _Alignas(max_align_t) unsigned char data[];
+#endif
 };
 
 struct bare_cleanup {
@@ -46,7 +60,9 @@ void bare_request_clear(bare_request *request)
     struct bare_allocation *allocation = request->allocations;
     while (allocation) {
         struct bare_allocation *next = allocation->next;
+#ifdef BARE_SEPARATE_REQUEST_ALLOCATIONS
         free(allocation->data);
+#endif
         free(allocation);
         allocation = next;
     }
@@ -66,15 +82,18 @@ void *bare_request_alloc(bare_request *request, size_t size)
     if (!size || size > BARE_LIMIT_ALLOC - request->bytes_allocated) {
         return NULL;
     }
+#ifdef BARE_SEPARATE_REQUEST_ALLOCATIONS
     struct bare_allocation *allocation = malloc(sizeof(*allocation));
-    if (!allocation) {
-        return NULL;
-    }
+    if (!allocation) return NULL;
     allocation->data = calloc(1, size);
     if (!allocation->data) {
         free(allocation);
         return NULL;
     }
+#else
+    struct bare_allocation *allocation = calloc(1, sizeof(*allocation) + size);
+    if (!allocation) return NULL;
+#endif
     allocation->next = request->allocations;
     request->allocations = allocation;
     request->bytes_allocated += size;

@@ -19,6 +19,16 @@ static const char *environment(const char *name, const char *fallback)
     return value && *value ? value : fallback;
 }
 
+static bool database_cache_kib(unsigned *cache_kib)
+{
+    const char *value = environment("BARE_DB_CACHE_KIB", "512");
+    if (strspn(value, "0123456789") != strlen(value)) return false;
+    unsigned long kib = strtoul(value, NULL, 10);
+    if (kib > 65536) return false;
+    *cache_kib = (unsigned)kib;
+    return true;
+}
+
 static const char *status_name(bare_status status)
 {
     static const char *const names[] = {"ok", "invalid input", "authentication required", "forbidden",
@@ -98,7 +108,7 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
     return BARE_OK;
 }
 
-enum { UPLOAD_LIMIT = 8 * 1024 * 1024 };
+enum { UPLOAD_LIMIT = 8 * 1024 * 1024, SERVER_WORKERS = 4 };
 
 static bare_status serve(app_state *state, const bare_app *app, sigset_t *signals)
 {
@@ -128,6 +138,7 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
         if (status != BARE_OK) return status;
     }
     bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
+        .workers = SERVER_WORKERS,
         .tls_certificate = certificate, .tls_private_key = private_key,
         .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
         .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
@@ -253,7 +264,13 @@ int main(int argc, char **argv)
     sigaddset(&signals, SIGINT);
     pthread_sigmask(SIG_BLOCK, &signals, NULL);
     umask(0077);
-    bare_db_options db = {.path = environment("BARE_DB", "bare.db"), .connections = 8};
+    bool serving = argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"));
+    bare_db_options db = {.path = environment("BARE_DB", "bare.db"),
+                          .connections = serving ? SERVER_WORKERS : 1};
+    if (!database_cache_kib(&db.cache_kib)) {
+        fputs("BARE_DB_CACHE_KIB must be an integer from 0 to 65536.\n", stderr);
+        return 2;
+    }
     bare_status status = bare_db_open(&db, &state.db);
     if (status == BARE_OK) {
         status = operate(&state, &app, argc, argv, &signals);

@@ -175,7 +175,7 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
     if (!out) return BARE_INVALID;
     *out = NULL;
     if (!options || !options->path || !*options->path || options->connections > 128 ||
-        options->busy_ms > 60000) return BARE_INVALID;
+        options->busy_ms > 60000 || options->cache_kib > 65536) return BARE_INVALID;
     bare_db *db = calloc(1, sizeof(*db));
     if (!db) return BARE_INTERNAL;
     db->count = options->connections ? options->connections : 4;
@@ -188,6 +188,9 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
         free(db);
         return BARE_INTERNAL;
     }
+    char page_cache[40];
+    if (options->cache_kib)
+        snprintf(page_cache, sizeof(page_cache), "PRAGMA cache_size=-%u", options->cache_kib);
     for (unsigned i = 0; i < db->count; ++i) {
         connection *conn = &db->connections[i];
         int rc = sqlite3_open_v2(options->path, &conn->sql,
@@ -197,6 +200,8 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
             "PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL;"
             "PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=1000;",
             NULL, NULL, NULL);
+        if (rc == SQLITE_OK && options->cache_kib)
+            rc = sqlite3_exec(conn->sql, page_cache, NULL, NULL, NULL);
         if (rc != SQLITE_OK) {
             bare_db_close(db);
             return result(rc);

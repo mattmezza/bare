@@ -9,8 +9,9 @@ typedef struct bare_row bare_row;
 
 typedef struct {
     const char *path;
-    unsigned connections;
-    unsigned busy_ms;
+    unsigned connections; /* Defaults to four. In-memory databases use one. */
+    unsigned busy_ms;     /* Defaults to 150 ms. */
+    unsigned cache_kib;   /* Suggested page cache per connection. Zero uses SQLite's default. */
 } bare_db_options;
 
 typedef enum { BARE_NULL, BARE_I64, BARE_TEXT, BARE_BLOB } bare_value_type;
