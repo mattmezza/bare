@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import secrets
+import shlex
 import shutil
 import signal
 import socket
@@ -252,6 +253,8 @@ def main():
     doctor = subs.add_parser("doctor")
     doctor.add_argument("--profile", default="native", choices=("native", "api", "static"))
     doctor.add_argument("--probe", action="store_true", help="check the configured SMTP relay and S3 bucket")
+    demo = subs.add_parser("demo", help="seed a fresh demo database for a generated app")
+    demo.add_argument("--output", type=Path, help="database path, defaults to build/demo.db")
     skill = subs.add_parser("skill")
     skill.add_argument("action", choices=("install",))
     schema = subs.add_parser("schema")
@@ -285,6 +288,15 @@ def main():
     out = folder / "build" if folder != ROOT / "starters/team" else ROOT / "build/team"
     if profile == "api":
         out = out / "api"
+    if args.verb == "demo":
+        database = args.output.resolve() if args.output else out / "demo.db"
+        if database.exists() or database.is_symlink():
+            raise SystemExit(f"{database} already exists. Pass --output for a new file.")
+        make(folder, out, "all", str(out / "app-test"), extra=("DEV=0", "TESTING=0"))
+        invoke(str(out / "app-test"), "--seed", str(database), cwd=folder)
+        print(f"Seeded {database}. Acme owner is user 1, Acme member is user 3, and Other owner is user 2.")
+        print(f"Use this database with export BARE_DB={shlex.quote(str(database))}")
+        return
     if args.verb == "doctor":
         if profile == "static":
             out = folder / "build/static"

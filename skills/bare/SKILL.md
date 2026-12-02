@@ -16,7 +16,7 @@ bare test
 bare dev
 ```
 
-Run `bare check` for route and generated-contract checks. Use `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` to locate a route and its input. The executable is `build/app`.
+Run `bare check` for route and generated-contract checks. Use `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` to locate a route and its input. The executable is `build/app`. Run `bare doctor` to check deployment settings and `bare demo` to seed a private local fixture.
 
 Start with the closest recipe.
 

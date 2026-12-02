@@ -23,3 +23,9 @@ python3 features/issue_label/test.py build/app
 Choose the next migration number for a populated project. The test applies migrations to a separate SQLite fixture and checks scoped lists, individual reads, writes and role denials. Use `bare test --profile api` and `python3 features/issue_label/test.py build/api/app` to verify the API-only build. [CRUD walkthrough](../../../docs/crud.md)
 
 Protected responses use `Cache-Control: private, no-store` automatically. Leave that header to the runtime. For socket tests of loopback writes, send `Origin` equal to the server's bound HTTP origin.
+
+## Test policies using a fresh fixture
+
+Use `app_test_open()`, `app_test_as()` and `app_test_send()` to exercise actual app handlers from C. Select the same-workspace member, the outsider and the owner. Check denied responses and inspect the queue or captured mail after an allowed change. Verify with `bare test` and `bare test --profile api`. Run `bare demo` to seed equivalent data in `build/demo.db` for manual API calls.
+
+[Compiling fixture cases](../../../starters/team/tests.c) · [Test kit contract](../../../starters/team/testkit.h)

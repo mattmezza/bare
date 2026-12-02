@@ -96,7 +96,7 @@ $(BARE_LIB): FORCE
 $(BUILD)/app: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
 	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out $(BUILD)/objects.list,$^) $(LDLIBS) -o $@
 
-$(BUILD)/app-test: $(BUILD)/tests.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
+$(BUILD)/app-test: $(BUILD)/tests.o $(BUILD)/testkit.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
 	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out $(BUILD)/objects.list,$^) $(LDLIBS) -o $@
 
 check: $(BUILD)/app
@@ -110,4 +110,4 @@ test: check $(BUILD)/app-test
 clean:
 	rm -rf -- $(BUILD)
 
--include $(OBJECTS:.o=.d) $(BUILD)/main.d $(BUILD)/tests.d
+-include $(OBJECTS:.o=.d) $(BUILD)/main.d $(BUILD)/tests.d $(BUILD)/testkit.d

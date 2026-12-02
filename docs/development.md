@@ -36,3 +36,23 @@ node tools/browser/dev.mjs
 ```
 
 The browser login fixture is available only in an explicitly compiled loopback test binary. The smoke test exercises the same SQLite session and workspace authorization as the deployed app. For a real provider, use the [broker configuration](deployment.md#caddy-and-broker).
+
+## Write a feature test
+
+The generated team app includes `testkit.h` and a private fixture runner used by `bare test`. Create a fixture with `app_test_open()`, select an owner, same-workspace member, outsider or anonymous actor with `app_test_as()`, and send a request through the registered application using `app_test_send()`. The fixture obtains ordinary session or API credentials and dispatches through the same routes, binders and policies as a running app. It uses a temporary SQLite database under `TMPDIR`.
+
+```c
+app_test test;
+bare_test_response reply;
+assert(app_test_open(&test, 100000) == BARE_OK);
+assert(app_test_as(&test, TEST_MEMBER, TEST_API) == BARE_OK);
+assert(app_test_send(&test, BARE_GET, "/api/workspaces/acme/issues/private-draft",
+                     (bare_str){0}, &reply) == BARE_OK);
+assert(reply.code == 404);
+bare_test_response_destroy(&reply);
+app_test_close(&test);
+```
+
+Use `app_test_advance()` for expiry and delayed jobs. Use `app_test_pending()`, `app_test_run_job()` and `app_test_mail()` to exercise effects after a permitted write. The shipped fixture tests check both a denied write that queues nothing and an allowed edit that renders localized capture mail. The HTML case submits an actual CSRF-protected invitation. A generated CRUD feature also includes its own editable loopback test that checks cross-workspace access and same-workspace unauthorized writes.
+
+[Compiling fixture cases](../starters/team/tests.c) · [Test kit contract](../starters/team/testkit.h) · [Generated CRUD example](crud.md)

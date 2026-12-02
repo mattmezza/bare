@@ -1,11 +1,13 @@
 #include "app.h"
 #include "workspace_controls.h"
 #include "embedded.h"
+#include "testkit.h"
 
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int64_t fake_clock(void *context) { return *(int64_t *)context; }
@@ -276,11 +278,79 @@ static void browser_cases(app_state *state, const bare_app *app, const char *mem
 }
 #endif
 
-int main(void)
+static void app_testkit_cases(void)
 {
-    char directory[] = "/tmp/bare-app-test-XXXXXX";
+    app_test test;
+    assert(app_test_open(&test, 100000) == BARE_OK);
+    const char *path = "/api/workspaces/acme/issues/private-draft";
+    bare_test_response response;
+    bare_job job;
+    assert(app_test_as(&test, TEST_MEMBER, TEST_API) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 404);
+    expect_body(response, NULL);
+    assert(app_test_as(&test, TEST_OUTSIDER, TEST_API) == BARE_OK);
+    assert(app_test_send(&test, BARE_PATCH, path, BARE_STR("{\"title\":\"Denied\"}"), &response) == BARE_OK &&
+           response.code == 404);
+    expect_body(response, NULL);
+    assert(app_test_pending(&test, BARE_STR("issue_changed"), &job) == BARE_NOT_FOUND);
+    assert(app_test_as(&test, TEST_OWNER, TEST_API) == BARE_OK);
+    assert(app_test_send(&test, BARE_PATCH, path, BARE_STR("{\"title\":\"Ready\"}"), &response) == BARE_OK &&
+           response.code == 200);
+    expect_body(response, "Ready");
+    assert(app_test_pending(&test, BARE_STR("issue_changed"), &job) == BARE_OK && !strcmp(job.locale, "de"));
+    assert(app_test_run_job(&test) == BARE_OK);
+    char message[1024];
+    assert(app_test_mail(&test, job.id, message, sizeof(message)) == BARE_OK);
+    assert(strstr(message, "Vorgang geändert") && strstr(message, "acme/private-draft"));
+    assert(app_test_advance(&test, 86401) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 401);
+    expect_body(response, NULL);
+#ifndef BARE_API_ONLY
+    assert(app_test_as(&test, TEST_OWNER, TEST_BROWSER) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, "/workspaces/acme/settings", (bare_str){0}, &response) == BARE_OK &&
+           response.code == 200);
+    const char *csrf = strstr(response.body.data, "name=\"csrf\" value=\"");
+    assert(csrf);
+    char form[145];
+    snprintf(form, sizeof(form), "csrf=%.64s&role=member&email=new%%40example.test",
+             csrf + sizeof("name=\"csrf\" value=\"") - 1);
+    expect_body(response, NULL);
+    assert(app_test_send(&test, BARE_POST, "/workspaces/acme/invitations", app_string(form), &response) == BARE_OK &&
+           response.code == 200);
+    expect_body(response, "Delivery is queued");
+    assert(app_test_pending(&test, BARE_STR("send_invitation"), &job) == BARE_OK);
+    assert(app_test_run_job(&test) == BARE_OK);
+    assert(app_test_mail(&test, job.id, message, sizeof(message)) == BARE_OK);
+    assert(strstr(message, "To: new@example.test") && strstr(message, "https://example.test/sign-in"));
+    const char *code = strstr(message, "Code: ");
+    assert(code);
+    char secret[65];
+    snprintf(secret, sizeof(secret), "%.64s", code + sizeof("Code: ") - 1);
+    assert(!strstr(job.payload, secret));
+#endif
+    app_test_close(&test);
+}
+
+int main(int argc, char **argv)
+{
+    umask(0077);
+    if (argc > 1) {
+        if (argc == 3 && !strcmp(argv[1], "--seed")) {
+            bare_status status = app_test_seed_file(argv[2]);
+            if (status == BARE_OK) return 0;
+            fputs(status == BARE_CONFLICT ? "Demo database already exists. Choose a new path.\n"
+                                         : "Could not seed the demo database. Check the directory.\n", stderr);
+            return 1;
+        }
+        return 2;
+    }
+    app_testkit_cases();
+    const char *tmp = getenv("TMPDIR");
+    char directory[PATH_MAX];
+    int bytes = snprintf(directory, sizeof(directory), "%s/bare-app-test-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    assert(bytes > 0 && (size_t)bytes < sizeof(directory));
     assert(mkdtemp(directory));
-    char path[512], backup[512];
+    char path[PATH_MAX + 16], backup[PATH_MAX + 16];
     snprintf(path, sizeof(path), "%s/working.db", directory);
     snprintf(backup, sizeof(backup), "%s/backup.db", directory);
     int64_t now = 1000;

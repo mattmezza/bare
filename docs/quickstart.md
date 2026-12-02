@@ -46,10 +46,29 @@ The response contains the issue identifier `first`, workspace `demo` and title `
 
 The bootstrap creates a local account binding. A human browser sign-in requires a configured identity broker, or the compiled browser test fixture. See [setting up sign-in](deployment.md#caddy-and-broker) and [the browser test](issue-editor.md#follow-the-edit-in-a-browser).
 
+## Try a project with demo data
+
+From a generated app, run `bare demo` to build the fixture runner and create `build/demo.db`. The command refuses to overwrite an existing file. Pass `--output` with a new filename to make another copy. This creates Acme and Other, a same-workspace member, and public, private and cross-workspace issues.
+
+```sh
+bare demo
+export BARE_DB="$PWD/build/demo.db"
+bare doctor
+owner=$(./build/app token acme 1)
+member=$(./build/app token acme 3)
+./build/app serve
+```
+
+In another shell, issue the same tokens against that database or export the ones you created. A GET to `/api/workspaces/acme/issues/private-draft` succeeds with the owner token and returns 404 with the member token. The production executable still expects a real broker for browser sign-in.
+
+[Write a feature test](development.md#write-a-feature-test)
+
 ## Commands you will use next
 
 | Command | Use it to |
 | --- | --- |
+| `bare doctor` | Check an existing build and its deployment settings |
+| `bare demo` | Seed an isolated database for hands-on testing |
 | `bare check` | Validate routes, typed contracts and generated OpenAPI |
 | `bare dev` | Rebuild and refresh a local browser after editing |
 | `bare test --profile api` | Test with the renderer and assets omitted |
