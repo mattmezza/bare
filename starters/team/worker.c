@@ -1,4 +1,5 @@
 #include "app.h"
+#include "data_jobs.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -40,21 +41,26 @@ static bare_status capture(int directory, const bare_job *job)
     return ok ? BARE_OK : BARE_IO;
 }
 
-bare_status app_worker_once(app_state *app, const char *directory)
+bare_status app_worker_once(app_state *app, const char *directory, const char *export_directory)
 {
-    int fd = open(directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return BARE_IO;
     bare_job job;
     bare_status status = bare_job_claim(app->db, app_now(app), 30, &job);
     if (status == BARE_OK) {
-        status = capture(fd, &job);
+        if (!strcmp(job.kind, BARE_WEBHOOK_JOB)) {
+            status = bare_webhook_send(&app->webhooks, &job, app->webhook_key, app_now(app));
+        } else if (!strcmp(job.kind, APP_EXPORT_JOB) || !strcmp(job.kind, APP_RETENTION_JOB)) {
+            status = app_data_job(app, export_directory, &job);
+        } else {
+            int fd = open(directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+            status = fd < 0 ? BARE_IO : capture(fd, &job);
+            if (fd >= 0) close(fd);
+        }
         if (status == BARE_OK) status = bare_job_ack(app->db, app_now(app), &job);
         else {
             bare_status failed = bare_job_fail(app->db, app_now(app), &job);
             if (failed == BARE_OK) status = BARE_OK;
         }
     }
-    close(fd);
     return status;
 }
 

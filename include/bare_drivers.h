@@ -70,4 +70,8 @@ typedef struct {
 bare_status bare_curl_s3(const bare_s3_options *, bare_blob_driver *);
 bare_status bare_curl_smtp(const bare_curl_endpoint *, bare_mail_driver *);
 const char *bare_curl_version(void); /* NULL when the optional adapter is omitted. */
+/* Standalone hosts call once before creating threads and once after joining
+ * them. A host that already owns libcurl's lifetime uses its existing calls. */
+bare_status bare_curl_init(void);
+void bare_curl_cleanup(void);
 #endif

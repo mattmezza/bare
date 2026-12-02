@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Check direct HTTPS and optional OpenSSL-based driver traffic on loopback."""
 import json
+import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import socketserver
+import sqlite3
 import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.request import urlopen
+from urllib.request import Request
 from urllib.error import URLError
 
 
@@ -114,6 +118,74 @@ class MailFixture(socketserver.StreamRequestHandler):
                 self.reply(b"250 ok")
 
 
+class WebhookFixture(BaseHTTPRequestHandler):
+    deliveries = []
+    secret = "local-webhook-fixture-only-0123456789"
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        event = self.headers["Bare-Topic"]
+        delivery_id = self.headers["Bare-Delivery-Id"]
+        timestamp = self.headers["Bare-Timestamp"]
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        signed = f"{timestamp}.{delivery_id}.{event}.".encode() + body
+        signature = hmac.new(self.secret.encode(), signed, hashlib.sha256).hexdigest()
+        assert self.headers["Bare-Signature"] == "v1=" + signature
+        self.deliveries.append((delivery_id, event, json.loads(body)))
+        self.send_response(503 if len(self.deliveries) == 1 else 204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def probe_outbox(app, folder, cert, key):
+    receiver = fixture(FixtureHTTPServer, WebhookFixture, cert, key)
+    database = folder / "outbox.db"
+    (folder / "mail").mkdir()
+    env = dict(os.environ, BARE_DB=str(database), BARE_MAIL_DIR=str(folder / "mail"),
+               BARE_LISTEN="127.0.0.1:0", BARE_LOG_REQUESTS="0", BARE_WEBHOOK_CA=cert,
+               BARE_WEBHOOK_URL=f"https://127.0.0.1:{receiver.server_port}/inbound",
+               BARE_WEBHOOK_SECRET=WebhookFixture.secret)
+
+    def cli(*arguments):
+        return subprocess.check_output([app, *arguments], env=env, text=True, timeout=15).strip()
+
+    try:
+        cli("migrate", "apply")
+        cli("bootstrap", "acme", "Acme", "https://issuer.example.test", "owner", "owner@example.test")
+        token = cli("token", "acme", "1")
+        with subprocess.Popen([app, "serve"], env=env, stdout=subprocess.PIPE, text=True) as server:
+            try:
+                url = server.stdout.readline().strip().split()[-1]
+                for slug, private in (("visible", False), ("confidential", True)):
+                    request = Request(url + "/api/workspaces/acme/issues", method="POST",
+                        headers={"Origin": url, "Authorization": "Bearer " + token,
+                                 "Content-Type": "application/json"},
+                        data=json.dumps({"issue_id": slug, "title": slug, "private": private}).encode())
+                    with urlopen(request, timeout=5) as response:
+                        assert response.status == 200
+            finally:
+                server.terminate()
+                assert server.wait(timeout=10) == 0
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT count(*) FROM bare_jobs WHERE kind='bare_webhook'").fetchone() == (1,)
+        for _ in range(3):
+            cli("worker", "--once")
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT state,attempts FROM bare_jobs WHERE kind='bare_webhook'").fetchone() == (
+                "pending", 1)
+            db.execute("UPDATE bare_jobs SET available_at=0 WHERE kind='bare_webhook'")
+        cli("worker", "--once")
+        with sqlite3.connect(database) as db:
+            assert db.execute("SELECT state,attempts FROM bare_jobs WHERE kind='bare_webhook'").fetchone() == ("done", 2)
+        first, retry = WebhookFixture.deliveries
+        assert first == retry and first[1:] == ("issue.created", {"workspace_id": "acme", "issue_id": "visible"})
+    finally:
+        receiver.shutdown()
+        receiver.server_close()
+
+
 def probe_drivers(probe, cert, key):
     web = fixture(FixtureHTTPServer, ObjectFixture, cert, key)
     mail = fixture(socketserver.ThreadingTCPServer, MailFixture, cert, key)
@@ -151,7 +223,8 @@ def main():
         print("Direct HTTPS with explicitly trusted certificate, untrusted certificate rejected")
         if len(sys.argv) > 2:
             probe_drivers(str(Path(sys.argv[2]).resolve()), cert, key)
-            print("S3-style PUT/GET and SMTP TLS fixtures, HTTP client rejects unknown CA")
+            probe_outbox(app, folder, cert, key)
+            print("S3 and SMTP TLS fixtures, signed webhook retry with a stable delivery ID, unknown CA rejected")
 
 
 if __name__ == "__main__":

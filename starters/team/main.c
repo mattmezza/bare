@@ -2,6 +2,7 @@
 #include "embedded.h"
 #include "bare_drivers.h"
 #include "bare_websocket.h"
+#include "data_jobs.h"
 #include "workspace_controls.h"
 
 #include <errno.h>
@@ -78,7 +79,7 @@ static bare_status version(void)
     const char *curl = bare_curl_version();
     printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
-           "\"tls\":%s,\"smtp\":%s,\"s3\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
+           "\"tls\":%s,\"smtp\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",
            BARE_VERSION, bare_http_version(), bare_db_version(), bare_json_version(),
            OpenSSL_version(OPENSSL_VERSION), bare_websocket_version(),
@@ -88,7 +89,7 @@ static bare_status version(void)
            "true", "\"4.0.2\"", "\"4.1.18\"",
 #endif
            bare_http_tls_enabled() ? "true" : "false",
-           curl ? "true" : "false", curl ? "true" : "false",
+           curl ? "true" : "false", curl ? "true" : "false", curl ? "true" : "false",
            curl ? "\"" : "", curl ? curl : "null", curl ? "\"" : "",
 #ifdef BARE_API_ONLY
            "false",
@@ -243,6 +244,9 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
     if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
         return app_workspace_controls(state, argc, argv);
+    const char *export_directory = environment("BARE_EXPORT_DIR", "exports");
+    if (!strcmp(argv[1], "export") || !strcmp(argv[1], "retention"))
+        return app_data_command(state, export_directory, argc, argv);
 #ifndef BARE_API_ONLY
     if (argc == 4 && !strcmp(argv[1], "admin")) {
         bool grant = !strcmp(argv[2], "grant");
@@ -254,7 +258,7 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
     if ((argc == 2 || (argc == 3 && !strcmp(argv[2], "--once"))) && !strcmp(argv[1], "worker")) {
         const char *directory = environment("BARE_MAIL_DIR", "mail");
         do {
-            bare_status status = app_worker_once(state, directory);
+            bare_status status = app_worker_once(state, directory, export_directory);
             if (status != BARE_OK && status != BARE_NOT_FOUND && status != BARE_BUSY) return status;
             if (argc == 3) return BARE_OK;
             struct timespec interval = {.tv_nsec = 200000000};
@@ -306,12 +310,30 @@ int main(int argc, char **argv)
         fputs("BARE_DB_CACHE_KIB must be an integer from 0 to 65536.\n", stderr);
         return 2;
     }
+    const bare_curl_endpoint webhook = {.endpoint = environment("BARE_WEBHOOK_URL", NULL),
+        .ca_file = environment("BARE_WEBHOOK_CA", NULL), .timeout_ms = 5000};
+    state.webhook_key = app_string(environment("BARE_WEBHOOK_SECRET", NULL));
+    bool network = false;
+    if (webhook.endpoint || state.webhook_key.len) {
+        if (!webhook.endpoint || state.webhook_key.len < 32 || state.webhook_key.len > 128 ||
+            bare_curl_init() != BARE_OK) {
+            fputs("Configure the network profile, an HTTPS webhook URL and a 32–128 byte signing key.\n", stderr);
+            return 2;
+        }
+        network = true;
+        if (bare_curl_webhook(&webhook, &state.webhooks) != BARE_OK) {
+            bare_curl_cleanup();
+            fputs("Invalid HTTPS webhook endpoint.\n", stderr);
+            return 2;
+        }
+    }
     bare_status status = bare_db_open(&db, &state.db);
     if (status == BARE_OK) {
         status = operate(&state, &app, argc, argv, &signals);
         bare_status closed = bare_db_close(state.db);
         if (status == BARE_OK) status = closed;
     }
+    if (network) bare_curl_cleanup();
     if (status != BARE_OK) {
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
@@ -321,6 +343,7 @@ int main(int argc, char **argv)
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
                   "  quotas show WORKSPACE, quotas set WORKSPACE ISSUES FILES FILE_BYTES\n"
                   "  flags set FLAG BASIS_POINTS, flags override FLAG WORKSPACE on|off|inherit, flags check FLAG WORKSPACE\n"
+                  "  export request WORKSPACE OWNER_ID, export status|read EXPORT_ID OWNER_ID, retention enqueue\n"
                   "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);
     }

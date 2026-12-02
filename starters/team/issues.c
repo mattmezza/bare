@@ -1,6 +1,7 @@
 #include "app.h"
 #include "workspace_controls.h"
 
+#include <stdio.h>
 #include <string.h>
 
 bool issues_policy(const issue_policy *policy, const issue_record *issue)
@@ -181,6 +182,20 @@ static bare_status enqueue_change(bare_tx *tx, const issue_change *change)
         .max_attempts = 5});
 }
 
+static bare_status enqueue_webhook(bare_tx *tx, const issue_change *change)
+{
+    if (!change->app->webhooks.send || change->issue->value.private) return BARE_OK;
+    char body[130];
+    int size = snprintf(body, sizeof(body), "{\"workspace_id\":\"%.*s\",\"issue_id\":\"%.*s\"}",
+                        (int)change->workspace.len, change->workspace.data,
+                        (int)change->slug.len, change->slug.data);
+    if (size <= 0 || (size_t)size >= sizeof(body)) return BARE_INTERNAL;
+    bare_str topic = app_string(change->remove ? "issue.deleted" : change->create ? "issue.created" : "issue.updated");
+    return bare_webhook_enqueue(tx, &(bare_webhook_event){
+        .topic = topic, .json = {body, (size_t)size}, .available_at = app_now(change->app), .max_attempts = 8,
+    });
+}
+
 static bare_status change_tx(bare_tx *tx, void *context)
 {
     issue_change *change = context;
@@ -213,9 +228,11 @@ static bare_status change_tx(bare_tx *tx, void *context)
     }
     if (status != BARE_OK) return status;
     status = enqueue_change(tx, change);
-    if (status != BARE_OK || change->remove) return status;
-    policy.action = ISSUE_READ;
-    return fetch_issue(tx, change->workspace, change->slug, &policy, change->issue);
+    if (status == BARE_OK && !change->remove) {
+        policy.action = ISSUE_READ;
+        status = fetch_issue(tx, change->workspace, change->slug, &policy, change->issue);
+    }
+    return status == BARE_OK ? enqueue_webhook(tx, change) : status;
 }
 
 static bool title_controls_allowed(bare_str title)

@@ -33,6 +33,7 @@ jobs:
           bare test
           bare test --profile api
           python3 "$GITHUB_WORKSPACE/tools/file_smoke.py" ./build/api/app
+          python3 "$GITHUB_WORKSPACE/tools/data_smoke.py" ./build/api/app
           bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json | jq -e '.access == "workspace"'
           ./build/app migrate status
           ./build/app migrate plan
@@ -42,7 +43,7 @@ jobs:
           ./build/api/app version --json | jq -e '.html | not'
           ! nm ./build/api/app | grep -q ' bare_html'
           bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
-          cp features/issue_label/create.sql.draft migrations/0008_issue_label.sql
+          cp features/issue_label/create.sql.draft migrations/0009_issue_label.sql
           printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
           bare test
           bare test --profile api

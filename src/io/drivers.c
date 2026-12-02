@@ -1,4 +1,5 @@
 #include "bare_drivers.h"
+#include "bare_webhook.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -360,4 +361,13 @@ bare_status bare_curl_smtp(const bare_curl_endpoint *options, bare_mail_driver *
 }
 
 const char *bare_curl_version(void) { return NULL; }
+bare_status bare_curl_init(void) { return BARE_INVALID; }
+void bare_curl_cleanup(void) {}
+
+bare_status bare_curl_webhook(const bare_curl_endpoint *config, bare_webhook_driver *driver)
+{
+    (void)config;
+    if (driver) *driver = (bare_webhook_driver){0};
+    return BARE_INVALID;
+}
 #endif

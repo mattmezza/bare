@@ -1,6 +1,8 @@
 #include "bare_drivers.h"
+#include "bare_webhook.h"
 
 #include <curl/curl.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -221,6 +223,60 @@ bare_status bare_curl_smtp(const bare_curl_endpoint *config, bare_mail_driver *d
     if (!endpoint(config, "smtps://")) return BARE_INVALID;
     *driver = (bare_mail_driver){(void *)config, smtp_send};
     return BARE_OK;
+}
+
+static bare_status webhook_post(void *context, const bare_webhook_delivery *event)
+{
+    if (!event || !event->id.data || event->id.len != 64 || !event->topic.data ||
+        !event->topic.len || event->topic.len > 64 || !event->signature.data ||
+        event->signature.len != 64 || !event->body.data || event->body.len > 3900)
+        return BARE_INVALID;
+    const bare_curl_endpoint *config = context;
+    CURL *curl = curl_easy_init();
+    if (!curl) return BARE_INTERNAL;
+    char timestamp[24], signature[68] = "v1=";
+    snprintf(timestamp, sizeof(timestamp), "%" PRId64, event->timestamp);
+    memcpy(signature + 3, event->signature.data, event->signature.len);
+    struct curl_slist *headers = NULL;
+    transfer_body discarded = {.remaining = 65536};
+    bool ok = header(&headers, "Content-Type", BARE_STR("application/json")) &&
+        header(&headers, "Bare-Delivery-Id", event->id) &&
+        header(&headers, "Bare-Topic", event->topic) &&
+        header(&headers, "Bare-Timestamp", (bare_str){timestamp, strlen(timestamp)}) &&
+        header(&headers, "Bare-Signature", (bare_str){signature, sizeof(signature) - 1}) &&
+        configure(curl, config, config->endpoint, "https", NULL) &&
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, event->body.data) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)event->body.len) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, download_blob) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &discarded) == CURLE_OK;
+    CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
+    long http = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
+    curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
+    if (discarded.status != BARE_OK) return discarded.status;
+    if (result == CURLE_OK && (http < 200 || http >= 300)) return BARE_IO;
+    return transfer_result(result, NULL);
+}
+
+bare_status bare_curl_webhook(const bare_curl_endpoint *config, bare_webhook_driver *driver)
+{
+    if (!driver) return BARE_INVALID;
+    *driver = (bare_webhook_driver){0};
+    if (!endpoint(config, "https://") || config->username) return BARE_INVALID;
+    *driver = (bare_webhook_driver){.context = (void *)config, .send = webhook_post};
+    return BARE_OK;
+}
+
+bare_status bare_curl_init(void)
+{
+    return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK ? BARE_OK : BARE_INTERNAL;
+}
+
+void bare_curl_cleanup(void)
+{
+    curl_global_cleanup();
 }
 
 const char *bare_curl_version(void)

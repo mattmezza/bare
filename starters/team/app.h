@@ -7,6 +7,7 @@
 #include "bare_jobs.h"
 #include "bare_identity.h"
 #include "bare_session.h"
+#include "bare_webhook.h"
 #include "contracts.gen.h"
 #ifndef BARE_API_ONLY
 #include "bare_html.h"
@@ -21,6 +22,8 @@ typedef struct {
     bool admin_enabled, link_enabled;
     bare_local_blobs *files;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */
+    bare_webhook_driver webhooks;
+    bare_str webhook_key;
 #ifdef BARE_DEV
     const char *dev_directory, *dev_secret;
 #endif
@@ -62,7 +65,7 @@ bare_status app_secret(char output[65]);
 bool app_digest(bare_str secret, char output[65]);
 bool app_csrf(const actor *, bare_str);
 const char *app_translate(const char *locale, const char *key);
-bare_status app_worker_once(app_state *, const char *);
+bare_status app_worker_once(app_state *, const char *mail_directory, const char *export_directory);
 bare_status app_jobs_list(bare_tx *, void *);
 
 bare_status app_identity_verify(bare_request *, verified_identity *);
