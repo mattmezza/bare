@@ -1,10 +1,12 @@
 # bare release notes
 
-## Development
+## 0.5.0
 
 The workspace CRUD generator now writes editable SQLite queries, JSON routes, browser forms and a loopback test. A clean project compiles and exercises the generated feature in native and API-only builds. Chromium covers create, edit, delete, escaping, and denied writes. [CRUD walkthrough](crud.md)
 
 The team starter exposes a file panel when storage is configured. Chromium verifies a cookie-authenticated upload and a byte-for-byte download of a 160 KiB file. The same test checks deletion rights and rejects wrong-origin and missing-CSRF requests. [Workspace file guide](connections.md#manage-files-in-the-team-starter)
+
+A new folded mark and self-hosted Geist fonts carry through the docs, favicon and sharing card. The site includes a CRUD walkthrough and a deployment integration guide. [Documentation](index.md) · [Integration checks](deployment.md#verify-live-integrations)
 
 ## 0.4.0
 
@@ -82,12 +84,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.4.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.5.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.4.0 -f publish=false
+gh workflow run release.yml -f tag=v0.5.0 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)
