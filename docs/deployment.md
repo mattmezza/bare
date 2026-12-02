@@ -98,6 +98,8 @@ Run `bare build --network` for a native build or `bare build --profile static --
 
 Invitations and their mail jobs commit together. The email contains the normal sign-in URL and one-time code. The queue keeps a nonce and digest and the worker derives the code using the runtime secret. The capture inbox contains actual codes and must stay private. SMTP delivery is at least once, so a retry after the relay accepted a message can send a duplicate. The invitation code still works a single time.
 
+Invitation email includes both HTML and plain text in the locale saved with the job. Use the offline preview to review copy and layout before enabling delivery. [Email templates and previews](email.md)
+
 New uploads use S3 when configured. The app authorizes each request in SQLite and stores the backend with the file record. Downloads use bounded disk spooling to preserve range responses. Allow room for the eight MiB file limit and concurrent transfers. The worker retries remote deletions and cleans up interrupted uploads. Keep the same bucket available until its objects and pending cleanup jobs have been drained or migrated.
 
 Run `bare doctor` from the generated project or `./app doctor` on the deployed binary. Add `--probe` to authenticate to SMTP without sending mail and to put, read and delete a randomly named `bare-doctor-*` object in the configured bucket. Set a short lifecycle rule for that prefix to catch interrupted probes. See the browser verification below for the separate OIDC test.

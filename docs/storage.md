@@ -24,7 +24,9 @@ BARE_MAIL_DIR="$PWD/mail" ./build/app worker --once
 ./build/app jobs
 ```
 
-See [deployment recovery](deployment.md#restore-a-pre-migration-snapshot) to restore a live snapshot.
+The issue-change worker writes a localized `.eml` to the private inbox. The invitation worker uses the same renderer and can deliver over SMTP. [Email templates and previews](email.md)
+
+Follow the deployment recovery procedure to restore a live snapshot. [Restore a pre-migration snapshot](deployment.md#restore-a-pre-migration-snapshot)
 
 ## Run a recurring job
 

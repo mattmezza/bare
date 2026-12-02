@@ -44,6 +44,7 @@ nav:
       - Generate a workspace resource: crud.md
       - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md
+      - Email templates and previews: email.md
       - Edit and test locally: development.md
       - Embedding: embedding.md
   - Operate:

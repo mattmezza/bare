@@ -1,5 +1,9 @@
 # bare release notes
 
+## Unreleased
+
+The team starter ships editable English and German invitation and issue-change email templates. Preview the text, HTML or complete message offline. The worker uses the same renderer with the locale recorded at enqueue time. Private captures and SMTP share the MIME writer. [Email guide](email.md)
+
 ## 0.7.1
 
 The team starter can queue invitation email through capture mail or authenticated SMTP. The network driver accepts implicit TLS and mandatory STARTTLS. A private S3 bucket can store new workspace files. The app persists each file's backend, enforces workspace access before storage I/O and uses durable cleanup jobs for remote object deletion and interrupted uploads. [Configure drivers](deployment.md#use-smtp-and-s3-in-a-generated-app)
