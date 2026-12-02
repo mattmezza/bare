@@ -33,7 +33,7 @@ Members can list and create labels in their own workspace and read labels create
 In a fresh starter, `0012` is the next migration. Choose the next unused number if your app already has later migrations.
 
 ```sh
-cp features/issue_label/create.sql.draft migrations/0018_issue_label.sql
+cp features/issue_label/create.sql.draft migrations/0019_issue_label.sql
 printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
 bare test
 ./build/app migrate plan

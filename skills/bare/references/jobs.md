@@ -22,6 +22,8 @@ Use the [email guide](../../../docs/email.md) and [starter renderer](../../../st
 
 Use `bare_webhook_enqueue` in the same transaction when a job delivers an integration event. Check the [outbox guide](../../../docs/storage.md#deliver-signed-webhooks-from-the-outbox) for the network profile, signing protocol and retry fixture. See the [workspace export and retention recipe](../../../docs/storage.md#export-workspace-data-and-expire-artifacts) for a bounded worker that streams an authorized snapshot and prunes expired records.
 
+For recurring retention, use `.overlap = BARE_SCHEDULE_COALESCE` to skip due slots while an earlier occurrence is queued or leased. Apply migration `0018_schedule_overlap` and consult `./build/app schedule status` for the skip count. Verify with `python3 tools/operations_smoke.py starters/team/build/app` after `make -C starters/team test`. [Starter schedule](../../../starters/team/schedules.c) · [Coalescing guide](../../../docs/jobs.md#keep-one-occurrence-active)
+
 ## Rotate invitation delivery keys
 
 Set `BARE_INVITE_MAIL_KEY_VERSION` with the new active material and keep the old version and material in `BARE_INVITE_MAIL_PREVIOUS_VERSION` and `BARE_INVITE_MAIL_PREVIOUS_KEY`. Stage both versions on all processes before switching the active version. Check `./build/app secrets status` and retire the old key once it has no live jobs. Verify both versions and the old job format with the [mail smoke test](../../../tools/mail_smoke.py) using `python3 tools/mail_smoke.py build/team/app` from the framework checkout.

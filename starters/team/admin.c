@@ -260,13 +260,14 @@ static bare_str utc_time(char out[24], bare_value value)
 
 static bare_status schedule_row(const bare_row *row, void *context)
 {
-    char every[24], next[24], last[24], missed[24];
+    char every[24], next[24], last[24], missed[24], skipped[24];
     const bare_html_field fields[] = {
         FIELD("name", bare_row_get(row, 0).bytes),
         FIELD("interval", number(every, (uint64_t)bare_row_get(row, 1).i64)),
         FIELD("next", utc_time(next, bare_row_get(row, 2))),
         FIELD("last", utc_time(last, bare_row_get(row, 3))),
         FIELD("missed", number(missed, (uint64_t)bare_row_get(row, 4).i64)),
+        FIELD("skipped", number(skipped, (uint64_t)bare_row_get(row, 5).i64)),
     };
     return append_row(context, "admin_schedule", fields, COUNT(fields));
 }

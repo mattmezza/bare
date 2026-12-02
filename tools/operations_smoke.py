@@ -65,12 +65,22 @@ def exercise(app, folder):
         queued = sorted(pool.map(lambda _: int(cli("schedule", "tick").strip()), range(2)))
     assert queued == [0, 1]
     assert cli("schedule", "tick").strip() == "0"
-    name, every, next_at, last, missed = cli("schedule", "status").strip().split("\t")
+    name, every, next_at, last, missed, skipped = cli("schedule", "status").strip().split("\t")
     assert name == "nightly-retention" and int(every) == 86400 and int(next_at) - int(last) == 86400
-    assert int(missed) >= 2
+    assert int(missed) >= 2 and skipped == "0"
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE bare_schedules SET next_at=?", (previous,))
+        db.execute("UPDATE bare_jobs SET state='running', attempts=1, lease_until=?", (now + 120,))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(lambda _: cli("schedule", "tick").strip(), range(2))) == ["0", "0"]
+    assert cli("schedule", "status").strip().split("\t")[-1] == "1"
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE bare_jobs SET lease_until=0")
     cli("worker", "--once")
     with sqlite3.connect(database) as db:
-        assert db.execute("SELECT state FROM bare_jobs WHERE kind='data_retention'").fetchall() == [("done",)]
+        assert db.execute("SELECT state,attempts FROM bare_jobs WHERE kind='data_retention'").fetchall() == [("done", 2)]
+        db.execute("UPDATE bare_schedules SET next_at=?", (previous,))
+    assert cli("schedule", "tick").strip() == "1"
 
 
 if __name__ == "__main__":

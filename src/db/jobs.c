@@ -16,7 +16,7 @@ bool bare_job_input_valid(const bare_job_input *job)
            job->max_attempts && job->max_attempts <= 30;
 }
 
-bare_status bare_job_enqueue(bare_tx *tx, const bare_job_input *job)
+bare_status bare_job_enqueue_scheduled(bare_tx *tx, const bare_job_input *job, bare_str schedule)
 {
     if (!bare_job_input_valid(job)) return BARE_INVALID;
     size_t trace_size = strnlen(job->parent.traceparent, sizeof(job->parent.traceparent));
@@ -24,13 +24,21 @@ bare_status bare_job_enqueue(bare_tx *tx, const bare_job_input *job)
     if (trace_size && (!bare_trace_parse((bare_str){job->parent.traceparent, trace_size}, &parent) ||
                        trace_size != 55)) return BARE_INVALID;
     const bare_value values[] = {bare_text(job->kind), bare_text(job->payload), bare_text(job->locale),
-        bare_i64(job->available_at), bare_i64(job->max_attempts)};
-    bare_status status = bare_tx_exec(tx, "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts)"
-                                      " VALUES (?1,?2,?3,?4,?5)", values, 5, NULL);
+        bare_i64(job->available_at), bare_i64(job->max_attempts), bare_text(schedule)};
+    const char *sql = schedule.len ?
+        "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts,schedule_name)"
+        " VALUES (?1,?2,?3,?4,?5,?6)" :
+        "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts) VALUES (?1,?2,?3,?4,?5)";
+    bare_status status = bare_tx_exec(tx, sql, values, schedule.len ? 6 : 5, NULL);
     if (status != BARE_OK || !trace_size) return status;
     const bare_value value = bare_text((bare_str){parent.traceparent, trace_size});
     return bare_tx_exec(tx, "INSERT INTO bare_job_traces(job_id,traceparent) VALUES(last_insert_rowid(),?1)",
                         &value, 1, NULL);
+}
+
+bare_status bare_job_enqueue(bare_tx *tx, const bare_job_input *job)
+{
+    return bare_job_enqueue_scheduled(tx, job, (bare_str){0});
 }
 
 typedef struct { int64_t id; bare_trace_context *parent; } job_trace;

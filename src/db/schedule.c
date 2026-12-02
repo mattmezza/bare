@@ -31,6 +31,13 @@ static int64_t first_slot(const bare_schedule_spec *spec, int64_t now)
     return remainder ? now + spec->every_seconds - remainder : now;
 }
 
+static bare_status found_active(const bare_row *row, void *context)
+{
+    (void)row;
+    *(bool *)context = true;
+    return BARE_OK;
+}
+
 static bare_status tick_schedule(bare_tx *tx, const bare_schedule_spec *spec, int64_t now, size_t *enqueued)
 {
     schedule_state state = {0};
@@ -52,9 +59,21 @@ static bare_status tick_schedule(bare_tx *tx, const bare_schedule_spec *spec, in
     if (state.next > now) return BARE_OK;
     int64_t missed = (now - state.next) / spec->every_seconds;
     int64_t due = state.next + missed * spec->every_seconds;
+    bool coalesce = spec->overlap == BARE_SCHEDULE_COALESCE;
+    if (coalesce) {
+        bool active = false;
+        status = bare_tx_query(tx, "SELECT 1 FROM bare_jobs WHERE schedule_name=?1"
+                                  " AND state IN ('pending','running')", name, 1, found_active, &active);
+        if (status != BARE_OK) return status;
+        if (active) {
+            const bare_value skip[] = {name[0], bare_i64(due + spec->every_seconds), bare_i64(missed + 1)};
+            return bare_tx_exec(tx, "UPDATE bare_schedules SET next_at=?2,overlap_skips=overlap_skips+?3"
+                                    " WHERE name=?1", skip, 3, NULL);
+        }
+    }
     bare_job_input job = spec->job;
     job.available_at = due;
-    status = bare_job_enqueue(tx, &job);
+    status = bare_job_enqueue_scheduled(tx, &job, coalesce ? spec->name : (bare_str){0});
     if (status != BARE_OK) return status;
     const bare_value advance[] = {name[0], bare_i64(due + spec->every_seconds), bare_i64(due), bare_i64(missed)};
     status = bare_tx_exec(tx, "UPDATE bare_schedules SET next_at=?2,last_scheduled_at=?3,missed_runs=missed_runs+?4"
@@ -86,7 +105,9 @@ bare_status bare_schedule_tick(bare_db *db, const bare_schedule_spec *specs, siz
         bare_job_input job = spec->job;
         job.available_at = 0;
         if (!valid_name(spec->name) || !spec->every_seconds || spec->every_seconds > MAX_INTERVAL ||
-            spec->offset_seconds >= spec->every_seconds || !bare_job_input_valid(&job)) return BARE_INVALID;
+            spec->offset_seconds >= spec->every_seconds ||
+            (spec->overlap != BARE_SCHEDULE_ALLOW_OVERLAP && spec->overlap != BARE_SCHEDULE_COALESCE) ||
+            !bare_job_input_valid(&job)) return BARE_INVALID;
         for (size_t j = 0; j < i; ++j) {
             bare_str other = specs[j].name;
             if (other.len == spec->name.len && !memcmp(other.data, spec->name.data, other.len)) return BARE_INVALID;

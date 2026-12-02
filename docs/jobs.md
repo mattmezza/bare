@@ -56,9 +56,15 @@ install -d -m 700 exports
 BARE_SCHEDULE_RETENTION=1 BARE_EXPORT_DIR="$PWD/exports" ./build/app worker
 ```
 
-In another shell in the same app directory, run `./build/app schedule status` to see the interval, next UTC epoch second, most recent queued slot and skipped slot count. The operator console's **Schedules** view shows those times in UTC.
+In another shell in the same app directory, run `./build/app schedule status` to see the cadence, next UTC epoch second, most recent queued slot, missed slots and overlap skips. The operator console's **Schedules** view shows those times in UTC.
 
 To add a schedule, declare a `bare_schedule_spec` with a stable name, fixed interval in seconds, UTC epoch offset and normal job descriptor. Pass it to `bare_schedule_tick()` from the worker. The starter polls every ten seconds. The first tick registers the next matching slot, including the current second if it matches. After downtime it queues the newest due slot and counts earlier skipped slots. The ledger update and job insert commit together, so concurrent workers queue each due slot once. Delivery still follows the normal lease and retry rules. Use a new schedule name for a cadence change and retire the previous declaration on all workers. [Schedule example](../starters/team/schedules.c) · [Scheduler API](../include/bare_jobs.h)
+
+### Keep one occurrence active
+
+Set `.overlap = BARE_SCHEDULE_COALESCE` for jobs such as retention, where another run adds no value while the previous one is still queued, leased or waiting to retry. The scheduler counts those slots under **Overlap skips** and resumes at the next regular slot once the active job finishes or fails permanently. The starter enables this for nightly retention. Schedules that omit `.overlap` allow distinct occurrences to queue independently.
+
+Apply migration `0018_schedule_overlap` before enabling the policy. When enabling it for an existing schedule, pause all schedulers and drain jobs queued under the old policy before restarting them with the new declaration. An operator retry can return a conflict while another occurrence is active. Redelivery of the same job after lease expiry still uses the normal at-least-once contract. [Migration](../starters/team/migrations/0018_schedule_overlap.sql) · [Concurrent scheduler fixture](../tools/operations_smoke.py)
 
 ## Deliver signed webhooks from the outbox
 
