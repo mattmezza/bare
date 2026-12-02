@@ -221,7 +221,7 @@ For a public service, run `app` as a separate least-privilege process and termin
 
 For a Linux single-executable release, use `bare build --profile static` with Docker. It writes `build/static/app`. Add `--network` for SMTP, S3 and OTLP over HTTP. Add `--images` for PNG and JPEG processing. The release bundles include a `scratch` Dockerfile that runs as UID/GID 65532. Provide a writable data volume, runtime configuration and secrets. Supply a CA bundle where the outbound TLS profile needs it. The optional TLS build also accepts a provisioned PEM certificate and key for direct HTTPS.
 
-Run `bare doctor` or `./app doctor` before starting a deployment to check configuration, writable volumes and pending migrations. Add `--probe` for the configured SMTP relay and S3 bucket. Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace, and an OpenTelemetry Collector can receive sampled HTTP and job spans. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path. [Trace export](docs/trace-export.md)
+Run `bare doctor` or `./app doctor` before starting a deployment to check configuration, writable volumes and pending migrations. Add `--probe` for the configured SMTP relay and S3 bucket. Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Prometheus can scrape request timing histograms, connection and queue pressure, throttling, SQLite contention and durable job counters. The starter emits JSON HTTP and job logs with trace and span IDs when sampled. The included Collector configuration handles all three signals. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path. [Metrics and structured logs](docs/observability.md) · [Trace export](docs/trace-export.md)
 
 [Deployment guide](docs/deployment.md) · [Operator tools](docs/operations.md) · [Dependency versions and security updates](third_party/NOTICE.md)
 
@@ -241,6 +241,7 @@ Run `bare doctor` or `./app doctor` before starting a deployment to check config
 | `python3 tools/data_smoke.py PATH/TO/app` | Framework | Export ownership, worker recovery and retention |
 | `python3 tools/attachment_smoke.py PATH/TO/app` | Framework | Review, tenant isolation and image previews on an image-enabled build |
 | `python3 tools/trace_smoke.py PATH/TO/app` | Framework | OTLP export, redaction and linked worker spans on a network-enabled build |
+| `python3 tools/observability_smoke.py PATH/TO/app` | Framework | Prometheus p95 queries and correlated logs and traces through a real OpenTelemetry Collector |
 | `python3 tools/services_smoke.py APP PROBE OAUTH2_PROXY CADDY` | Framework | Real Dex sign-in and linking, Mailpit inbox delivery and private RustFS round trip |
 | `tools/static.sh starters/team` | Framework | Native musl binary |
 | `tools/scratch-smoke.sh` | Framework | Non-root scratch image with an authenticated SQLite write |
@@ -262,7 +263,7 @@ GitHub Actions runs compiler, sanitizer, browser, live staging services and stat
 | [src/auth](src/auth) | Broker identity adapter and reusable sessions |
 | [src/db](src/db) | SQLite, migrations, backup and durable jobs |
 | [src/io](src/io) | Cache, upload spool, storage, mail and selectable network drivers |
-| [src/telemetry](src/telemetry) | W3C trace context, bounded export and the optional OTLP adapter |
+| [src/telemetry](src/telemetry) | Prometheus exposition, bounded logging, W3C trace context and optional OTLP trace export |
 | [starters/team](starters/team) | Editable team app, settings, admin, migrations and app tests |
 | [examples/embedded](examples/embedded) | Native host and UI-thread dispatch example |
 | [tests](tests) | Runtime, driver and fuzz fixtures |

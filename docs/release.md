@@ -7,6 +7,7 @@ The team starter ships editable English and German invitation and issue-change e
 - Issue edits use strong revisions. Issue REST PATCH and DELETE require an `If-Match` tag from GET. Clients can safely retry issue POST, PATCH and DELETE with `Idempotency-Key`. Browser edits check their loaded revision and show the latest value on a conflict. [Write correctness](write-correctness.md)
 - Optional limits apply after authorization by account, API credential or workspace. Use in-process counters or shared SQLite windows and inspect `Retry-After` on a 429. [Rate limits](rate-limits.md)
 - Sampled HTTP requests and linked SQLite job attempts export to a dedicated OpenTelemetry Collector thread with bounded buffering. [Trace export](trace-export.md)
+- Prometheus reports HTTP stage histograms, SQLite contention, throttling and durable job counts. A shared Collector recipe ingests typed JSON request and job logs with trace and span IDs. [Metrics and structured logs](observability.md)
 - Workspace rollout operators can set time-limited overrides and inspect the effective cohort from the CLI or audit console. [Rollout controls](rollouts.md)
 - Optional attachment review holds originals until approval. Workers can produce small private PNG previews from supported PNG and JPEG files. [Attachments](attachments.md)
 - Invitation workers can continue serving queued mail while signing keys rotate. The operator command counts pending work by key version. [Secret rotation](secret-rotation.md)

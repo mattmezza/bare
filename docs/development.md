@@ -22,6 +22,26 @@ An open document subscribes to the local reload endpoint over authenticated SSE.
 
 Use the [CRUD generator](crud.md) for a new workspace resource. The issue starter also has a complete example of a hand-written feature. [Route table](../starters/team/routes.c) · [Issue service](../starters/team/issues.c) · [Edit form](../starters/team/templates/edit_fields.html)
 
+## Debug a running request or job
+
+| Symptom | Where to start |
+| --- | --- |
+| Wrong handler, unexpected 403 or rejected input | Run `bare explain route METHOD PATTERN --json` to find the handler, guard and contracts. Run `bare check` after editing a route or contract. |
+| HTML or JSON behavior differs by account | Use `bare demo` for a seeded local database, or reproduce with `bare test` and choose the owner, member or outsider fixture. Use the browser network panel to inspect the request and its `X-Request-Id`. |
+| Slow or failed response | Look up the request ID in structured stderr or the operator console. Check queue and handler timing. Match `trace_id` across web and worker logs when sampled. |
+| Job or email failed | Run `./build/app jobs`, `./build/app worker --once`, or `./build/app mail preview invitation en html`. The console shows failed jobs, retry state and the audit trail. |
+| App fails startup or integration calls | Run `bare doctor`, then `bare doctor --probe` for configured SMTP and S3. Inspect `./build/app version --json` for the build's enabled features. |
+| Suspected crash or race in C | Attach GDB or LLDB to a native debug build. Run the sanitizer tests for memory errors and the separate ThreadSanitizer lane for races. |
+
+To stop before the issue service updates SQLite, build the app with optimizations off and start it under your debugger. Use the same database and environment you would use for a normal local `serve` run, then send the edit from a browser or another terminal.
+
+```sh
+CFLAGS='-O0 -g3' bare build
+gdb -ex 'break issues_update' -ex run --args ./build/app serve
+```
+
+Use `bare dev` when you want the supervisor to restart the child after a C edit. Use the debugger command when you need breakpoints that stay with one process. [Operator console](operations.md) · [Prometheus and logs](observability.md) · [Framework sanitizer lanes](../.github/workflows/verify.yml)
+
 ## Choose the shortest verification path
 
 Use `bare check` for route and contract checks and `bare test` for authorization, migrations and the shared request path. Add `--profile api` to check the same business rules in a binary without the HTML renderer. The generated team starter includes these tests. A real socket, browser history or a development restart needs the corresponding integration test from the framework checkout.

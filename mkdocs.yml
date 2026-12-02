@@ -54,6 +54,7 @@ nav:
       - Deployment and recovery: deployment.md
       - Rotate invitation secrets: secret-rotation.md
       - Operator console and diagnostics: operations.md
+      - Metrics and structured logs: observability.md
       - Trace export: trace-export.md
       - Rollout controls: rollouts.md
       - Performance and memory: performance.md

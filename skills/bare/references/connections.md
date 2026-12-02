@@ -21,6 +21,10 @@ Apply migrations and configure `BARE_ACTOR_REQUESTS=120 BARE_ACTOR_WINDOW=60 BAR
 
 Build with `bare build --network` and configure `BARE_OTEL_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces` on both processes. In an issue write, follow the [job enqueue example](../../../starters/team/issues.c) to pass `bare_request_trace(request)` as the parent. Run `python3 tools/trace_smoke.py build/team/app` on a network-enabled reference build to verify parentage, timings, redaction and collector failure handling.
 
+## Scrape metrics and log a request event
+
+Set `BARE_METRICS_KEY` and scrape the protected `/metrics` route. Use `BARE_LOG_LEVEL=debug|info|warn|error|off` to set the minimum severity. `bare_request_log()` adds the current request ID and sampled trace context. Use `bare_log_write()` for jobs and pass the worker span's context as shown in the [starter example](../../../starters/team/worker.c). Call `bare_prometheus()` only from an authorized operations route. Use the [combined Collector configuration](../../../config/otel-observability.yml) for all three signals. From the framework checkout, run `python3 tools/observability_smoke.py build/team/app` against a network-enabled app and Docker. [Observability guide](../../../docs/observability.md) · [Development and diagnostics](../../../docs/development.md#debug-a-running-request-or-job)
+
 ## Review files and generate thumbnails
 
 Build with `bare build --images`, apply migrations, and set `BARE_ATTACHMENT_REVIEW=1` and `BARE_ATTACHMENT_THUMBNAILS=1`. Use `app attachments list WORKSPACE`, then `inspect` and `approve` or `reject` with the workspace, file ID and immutable review ID. Approving enqueues the preview in the same transaction. Run `app worker --once` and fetch the authorized preview. See the [attachment service](../../../starters/team/attachments.c) and verify with `python3 tools/attachment_smoke.py build/team/app` using an image-enabled reference build.

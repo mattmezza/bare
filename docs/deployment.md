@@ -84,7 +84,7 @@ From the framework checkout, `tools/scratch-network-smoke.sh` tests the static T
 
 The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` or mandatory-STARTTLS `smtp://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
 
-Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer credential on `/metrics`. Give it to the monitoring service. Health routes expose a short status. Structured request logs include request ID, HTTP method, status, reception, queue, handler and send durations. They omit request targets, body data and credentials.
+Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer credential on `/metrics`. Give it to the monitoring service. Health routes expose a short status. Structured request logs include request ID, registered route pattern, method, status and stage durations. When sampled, HTTP and worker logs also carry trace and span IDs. They omit concrete URLs, body data and credentials. [Observability setup](observability.md)
 
 ## Use SMTP and S3 in a generated app
 

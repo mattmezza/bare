@@ -20,11 +20,11 @@ The console shows a recent per-instance ring, newest first. Receive covers the H
 
 Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. Operators can retry a terminal failure after resolving its cause. A retry grants one more delivery using the same job ID and a new attempt number, up to 30 lifetime attempts. For a host application, set `.trace_capacity` and use `bare_server_traces` to copy a snapshot. [Diagnostic API](../include/bare_debug.h)
 
-Enable sampled trace export on the web process and worker to follow a request into its background job attempts. The request list and structured logs show the sampled trace ID. [OpenTelemetry setup](trace-export.md)
+Enable sampled trace export on the web process and worker to follow a request into its background job attempts. The request list shows the sampled trace ID. HTTP and job logs also show the span ID, so you can find the corresponding operation in the trace. [OpenTelemetry setup](trace-export.md)
 
 ## Health and metrics
 
-Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check. Set `BARE_METRICS_KEY` to a separate 64-character key and send it as a bearer credential to `/metrics`. Restrict the metrics and operator routes to the intended deployment audience with the reverse proxy. SQLite job details are also available through `./build/app jobs`.
+Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check. Set `BARE_METRICS_KEY` to a separate 64-character key and send it as a bearer credential to `/metrics`. Restrict the metrics and operator routes to the intended deployment audience with the reverse proxy. Use the HTTP stage histograms to tell whether a slow response waited for a worker or spent time in the handler. SQLite job details are also available through `./build/app jobs`. [Scrape metrics and correlate logs](observability.md)
 
 For delivery semantics and recovery, see [SQLite and jobs](storage.md#enqueue-in-the-commit).
 

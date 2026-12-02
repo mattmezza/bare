@@ -77,6 +77,7 @@ static bare_status version(void)
     printf("\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"sqlite_fts5\":true,\"multipart\":true,"
+           "\"prometheus_metrics\":true,\"structured_logs\":true,"
            "\"audit\":true,\"scheduler\":true,\"email_templates\":true,"
            "\"tls\":%s,\"smtp\":%s,\"smtp_starttls\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",

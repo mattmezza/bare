@@ -47,7 +47,7 @@ def install_skill(path):
     shutil.copytree(ROOT / "skills/bare", skills)
     for recipe in (skills / "references").glob("*.md"):
         body = recipe.read_text().replace("../../../starters/team/", "../../../../")
-        for directory in ("examples", "docs", "include", "tools", "tests"):
+        for directory in ("config", "examples", "docs", "include", "tools", "tests"):
             body = body.replace(f"../../../{directory}/", f"{ROOT}/{directory}/")
         recipe.write_text(body)
 

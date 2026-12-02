@@ -24,8 +24,10 @@ Start with the closest recipe.
 - [Schema, backfills, rollback and backups](references/schema.md)
 - [Broker login, per-actor limits and workspace denial tests](references/identity.md)
 - [Durable jobs, email previews and invitation key rotation](references/jobs.md)
-- [Attachments, WebSockets and OpenTelemetry traces](references/connections.md)
+- [Attachments, WebSockets, metrics, logs and traces](references/connections.md)
 - [Embedding in a native or CUI host](references/embedding.md)
 - [Static build and deployment](references/deploy.md)
 
 Edit source contracts and templates. Generated C lives in `build/`. Branch on status at the call site and keep application authorization inside the service used by every transport.
+
+For a slow or unexpected request, start with the route inspector and the `X-Request-Id` response header. Look up the ID in JSON stderr or the operator console. Use `bare test` to reproduce access and validation with local fixtures.
