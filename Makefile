@@ -5,7 +5,7 @@ PKG_CONFIG ?= pkg-config
 BUILD ?= build
 override BUILD := $(abspath $(BUILD))
 CFLAGS ?= -O2 -g
-override CPPFLAGS += -D_GNU_SOURCE -Iinclude -I$(BUILD)/deps/sqlite -I$(BUILD)/deps/yyjson -I$(BUILD)/deps/$(EVENT_VARIANT)/source/include -I$(BUILD)/deps/$(EVENT_VARIANT)/build/include $(shell $(PKG_CONFIG) --cflags libcrypto)
+override CPPFLAGS += -D_GNU_SOURCE -Iinclude -Isrc -I$(BUILD)/deps/sqlite -I$(BUILD)/deps/yyjson -I$(BUILD)/deps/$(EVENT_VARIANT)/source/include -I$(BUILD)/deps/$(EVENT_VARIANT)/build/include $(shell $(PKG_CONFIG) --cflags libcrypto)
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
 CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
 ifeq ($(TLS),1)
@@ -19,14 +19,14 @@ ifneq ($(filter 1,$(TLS) $(NETWORK)),)
 TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
 endif
 override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
-LIB_OBJECTS = $(addprefix $(BUILD)/,http.o server.o db.o sqlite3.o contract.o yyjson.o jobs.o drivers.o identity.o)
+LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o db/sqlite.o db/jobs.o sqlite3.o codec/contract.o yyjson.o io/drivers.o auth/identity.o)
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
-LIB_OBJECTS += $(BUILD)/curl_driver.o
+LIB_OBJECTS += $(BUILD)/io/curl.o
 endif
 ifneq ($(PROFILE),api)
-LIB_OBJECTS += $(BUILD)/html.o
+LIB_OBJECTS += $(BUILD)/html/render.o
 endif
 
 .PHONY: all check test clean
@@ -39,6 +39,7 @@ $(BUILD)/bare: tools/bare.py | $(BUILD)
 	ln -sfn "$(abspath $<)" $@
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
+	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/deps/sqlite/.sha256: tools/dependencies.py third_party/versions.json | $(BUILD)
@@ -47,11 +48,11 @@ $(BUILD)/deps/sqlite/.sha256: tools/dependencies.py third_party/versions.json | 
 $(BUILD)/deps/yyjson/.sha256: tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/dependencies.py yyjson $(BUILD)/deps/yyjson
 
-$(BUILD)/contract.o: $(BUILD)/deps/yyjson/.sha256
+$(BUILD)/codec/contract.o: $(BUILD)/deps/yyjson/.sha256
 $(BUILD)/yyjson.o: $(BUILD)/deps/yyjson/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -c $(BUILD)/deps/yyjson/yyjson.c -o $@
 
-$(BUILD)/db.o: $(BUILD)/deps/sqlite/.sha256
+$(BUILD)/db/sqlite.o: $(BUILD)/deps/sqlite/.sha256
 $(BUILD)/sqlite3.o: $(BUILD)/deps/sqlite/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
 	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
@@ -66,11 +67,11 @@ $(BUILD)/configuration: FORCE | $(BUILD)
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(LIB_OBJECTS): $(BUILD)/configuration
-$(BUILD)/server.o: $(EVENT_ARCHIVE)
+$(BUILD)/http/server.o: $(EVENT_ARCHIVE)
 ifeq ($(NETWORK),1)
 $(CURL_ARCHIVE): tools/curl_build.py tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/curl_build.py $(BUILD)/deps/curl "$(CC)"
-$(BUILD)/curl_driver.o: $(CURL_ARCHIVE)
+$(BUILD)/io/curl.o: $(CURL_ARCHIVE)
 endif
 
 $(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(CURL_ARCHIVE)

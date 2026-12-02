@@ -32,7 +32,9 @@ struct bare_request {
     const void *actor;
     void *local;
     bare_method method;
-    bare_str path, query, body;
+    bare_str path, query, body, peer;
+    unsigned allowed_methods;
+    bool cross_origin_write, cross_origin_allowed;
     bare_header headers[BARE_LIMIT_HEADERS];
     bare_str params[BARE_LIMIT_PARAMS];
     size_t header_count;
@@ -52,7 +54,6 @@ bool bare_request_target(bare_request *, const char *);
 bool bare_add_request_header(bare_request *, const char *, const char *);
 bool bare_valid_header(const char *, const char *);
 bare_response *bare_dispatch(bare_request *);
-const char *bare_method_name(bare_method);
 int bare_status_http(bare_status);
 
 #endif

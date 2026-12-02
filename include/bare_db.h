@@ -31,7 +31,8 @@ static inline bare_value bare_text(bare_str value)
 }
 
 /* A database owns a bounded pool. A transaction exclusively borrows a
- * connection on the calling thread. Close after all transactions finish. */
+ * connection on the calling thread. File-backed handles for the same SQLite
+ * file share write admission. Close after all transactions finish. */
 bare_status bare_db_open(const bare_db_options *, bare_db **);
 bare_status bare_db_close(bare_db *);
 bare_status bare_tx_begin_read(bare_db *, const bare_request *, bare_tx **);

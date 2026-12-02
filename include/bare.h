@@ -26,8 +26,9 @@ typedef enum {
 } bare_status;
 
 typedef enum {
-    BARE_GET = 1, BARE_POST, BARE_PUT, BARE_PATCH, BARE_DELETE
+    BARE_GET = 1, BARE_POST, BARE_PUT, BARE_PATCH, BARE_DELETE, BARE_HEAD, BARE_OPTIONS
 } bare_method;
+const char *bare_method_name(bare_method);
 
 typedef enum {
     BARE_PUBLIC = 1, BARE_SESSION, BARE_API_TOKEN, BARE_WORKSPACE_MEMBER
@@ -39,6 +40,15 @@ typedef bare_response *(*bare_handler)(bare_request *);
 typedef bare_status (*bare_guard)(bare_request *, bare_access);
 typedef bare_status (*bare_middleware)(bare_request *);
 typedef bare_response *(*bare_error_handler)(bare_request *, bare_status);
+
+/* Before may return a request-owned response to stop dispatch. After runs for
+ * each entered layer in reverse order, including on rejection. Layer arrays
+ * and contexts stay alive until stop. Route layers run after authorization. */
+typedef struct {
+    bare_response *(*before)(bare_request *, void *context);
+    void (*after)(bare_request *, bare_response *, void *context);
+    void *context;
+} bare_layer;
 
 /* Callbacks run on a request worker, or on the caller of bare_test_request.
  * A guard authorizes protected routes and may attach request-owned identity.
@@ -53,6 +63,8 @@ typedef struct {
     const bare_contract *output;
     bare_handler handler;
     const char *source;
+    const bare_layer *layers;
+    size_t layer_count;
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n
@@ -66,6 +78,8 @@ typedef struct {
     bare_middleware before;
     bare_error_handler on_error;
     void *context;
+    const bare_layer *layers;
+    size_t layer_count;
 } bare_app;
 
 typedef void (*bare_host_task)(void *argument);
@@ -130,6 +144,9 @@ bare_str bare_request_query(const bare_request *request);
 bare_str bare_request_param(const bare_request *request, const char *name);
 bare_str bare_request_header(const bare_request *request, const char *name);
 bare_str bare_request_body(const bare_request *request);
+/* The immediate numeric network peer, or an empty view in bare_test_request.
+ * Forwarded headers cannot change this value. */
+bare_str bare_request_peer(const bare_request *request);
 bare_str bare_request_cookie(const bare_request *request, const char *name);
 void *bare_request_alloc(bare_request *request, size_t size);
 void bare_request_set_actor(bare_request *request, const void *actor);
@@ -149,6 +166,7 @@ bare_response *bare_reply(bare_request *request, int code, const char *content_t
                           bare_str body);
 bare_response *bare_error(bare_request *request, bare_status status);
 bare_status bare_response_header(bare_response *response, const char *name, const char *value);
+int bare_response_status(const bare_response *response);
 bare_response *bare_redirect(bare_request *request, const char *local_path);
 bare_status bare_response_cookie(bare_response *response, const char *name, const char *value,
                                  unsigned max_age, bool secure);

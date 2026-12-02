@@ -264,13 +264,23 @@ static bool match(const char *pattern, const char *path, bool overlap, bare_str 
 
 const char *bare_method_name(bare_method method)
 {
-    static const char *const names[] = {"", "GET", "POST", "PUT", "PATCH", "DELETE"};
+    static const char *const names[] = {"", "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"};
     return (unsigned)method < sizeof(names) / sizeof(*names) ? names[method] : "";
+}
+
+static bool valid_layers(const bare_layer *layers, size_t count)
+{
+    if (count > 32 || (count && !layers)) return false;
+    for (size_t i = 0; i < count; ++i) {
+        if (!layers[i].before && !layers[i].after) return false;
+    }
+    return true;
 }
 
 bare_status bare_app_check(const bare_app *app)
 {
-    if (!app || !app->routes || !app->route_count || app->route_count > 4096) {
+    if (!app || !app->routes || !app->route_count || app->route_count > 4096 ||
+        !valid_layers(app->layers, app->layer_count)) {
         return BARE_INVALID;
     }
     for (size_t i = 0; i < app->route_count; ++i) {
@@ -278,7 +288,8 @@ bare_status bare_app_check(const bare_app *app)
         if (!*bare_method_name(route->method) || !route_pattern(route->path) || !route->handler ||
             route->access < BARE_PUBLIC || route->access > BARE_WORKSPACE_MEMBER ||
             (route->access != BARE_PUBLIC && !app->authorize) ||
-            (route->api && (!route->input || !route->output))) {
+            (route->api && (!route->input || !route->output)) ||
+            !valid_layers(route->layers, route->layer_count)) {
             return BARE_INVALID;
         }
         for (size_t previous = 0; previous < i; ++previous) {
@@ -315,6 +326,7 @@ bare_method bare_request_method(const bare_request *r) { return r->method; }
 bare_str bare_request_path(const bare_request *r) { return r->path; }
 bare_str bare_request_query(const bare_request *r) { return r->query; }
 bare_str bare_request_body(const bare_request *r) { return r->body; }
+bare_str bare_request_peer(const bare_request *r) { return r->peer; }
 uint64_t bare_request_id(const bare_request *r) { return r->id; }
 void bare_request_set_actor(bare_request *r, const void *actor) { r->actor = actor; }
 const void *bare_request_actor(const bare_request *r) { return r->actor; }
@@ -391,6 +403,8 @@ bare_status bare_response_header(bare_response *response, const char *name, cons
     return BARE_OK;
 }
 
+int bare_response_status(const bare_response *response) { return response ? response->code : 500; }
+
 bare_response *bare_redirect(bare_request *request, const char *path)
 {
     if (!path || path[0] != '/' || path[1] == '/' || strchr(path, '\\')) {
@@ -429,27 +443,79 @@ bare_response *bare_stream(bare_request *request, const char *type, unsigned tic
     return response;
 }
 
-bare_response *bare_dispatch(bare_request *request)
+static void match_route(bare_request *request)
 {
-    bool path_found = false;
+    const bare_route *head_fallback = NULL;
     for (size_t i = 0; i < request->app->route_count; ++i) {
         const bare_route *route = &request->app->routes[i];
-        if (match(route->path, request->path.data, false, request->params)) {
-            if (route->method == request->method) {
-                request->route = route;
-                break;
-            }
-            path_found = true;
+        if (!match(route->path, request->path.data, false, NULL)) continue;
+        request->allowed_methods |= 1U << route->method;
+        if (route->method == request->method) request->route = route;
+        if (route->method == BARE_GET) {
+            request->allowed_methods |= 1U << BARE_HEAD;
+            if (request->method == BARE_HEAD) head_fallback = route;
         }
     }
+    if (!request->route) request->route = head_fallback;
+    if (request->route)
+        match(request->route->path, request->path.data, false, request->params);
+    if (request->allowed_methods) request->allowed_methods |= 1U << BARE_OPTIONS;
+}
+
+static bare_response *method_response(bare_request *request)
+{
+    if (!request->allowed_methods) return bare_error(request, BARE_NOT_FOUND);
+    char allowed[64] = {0};
+    size_t length = 0;
+    for (bare_method method = BARE_GET; method <= BARE_OPTIONS; ++method) {
+        if (!(request->allowed_methods & (1U << method))) continue;
+        const char *name = bare_method_name(method);
+        if (length) {
+            memcpy(allowed + length, ", ", 2);
+            length += 2;
+        }
+        size_t bytes = strlen(name);
+        memcpy(allowed + length, name, bytes);
+        length += bytes;
+    }
+    bool options = request->method == BARE_OPTIONS;
+    bare_response *response = bare_reply(request, options ? 204 : 405, "application/json",
+        options ? BARE_STR("") : BARE_STR("{\"error\":{\"status\":405}}\n"));
+    return bare_response_header(response, "Allow", allowed) == BARE_OK ? response : NULL;
+}
+
+static bare_response *enter_layers(bare_request *request, const bare_layer *layers,
+                                  size_t count, size_t *entered)
+{
+    while (*entered < count) {
+        const bare_layer *layer = &layers[(*entered)++];
+        if (!layer->before) continue;
+        bare_response *response = layer->before(request, layer->context);
+        if (response) return response;
+    }
+    return NULL;
+}
+
+static void leave_layers(bare_request *request, bare_response *response,
+                         const bare_layer *layers, size_t entered)
+{
+    while (entered) {
+        const bare_layer *layer = &layers[--entered];
+        if (layer->after) layer->after(request, response, layer->context);
+    }
+}
+
+static bare_response *dispatch_route(bare_request *request)
+{
     if (!request->route) {
-        return path_found
-            ? bare_reply(request, 405, "application/json", BARE_STR("{\"error\":{\"status\":405}}\n"))
-            : bare_error(request, BARE_NOT_FOUND);
+        return method_response(request);
     }
     if (bare_request_cancelled(request)) {
         return bare_error(request, BARE_DEADLINE);
     }
+    if (request->cross_origin_write &&
+        (request->route->access != BARE_API_TOKEN || !request->cross_origin_allowed))
+        return bare_error(request, BARE_FORBIDDEN);
     bare_status status = request->app->before ? request->app->before(request) : BARE_OK;
     if (status == BARE_OK && request->route->access != BARE_PUBLIC) {
         status = request->app->authorize(request, request->route->access);
@@ -461,8 +527,25 @@ bare_response *bare_dispatch(bare_request *request)
         }
         return bare_error(request, status);
     }
-    bare_response *response = request->route->handler(request);
-    return response ? response : bare_error(request, BARE_INTERNAL);
+    const bare_route *route = request->route;
+    size_t entered = 0;
+    bare_response *response = enter_layers(request, route->layers, route->layer_count, &entered);
+    if (!response) response = route->handler(request);
+    if (!response) response = bare_error(request, BARE_INTERNAL);
+    leave_layers(request, response, route->layers, entered);
+    return response;
+}
+
+bare_response *bare_dispatch(bare_request *request)
+{
+    match_route(request);
+    size_t entered = 0;
+    const bare_app *app = request->app;
+    bare_response *response = enter_layers(request, app->layers, app->layer_count, &entered);
+    if (!response) response = dispatch_route(request);
+    if (!response) response = bare_error(request, BARE_INTERNAL);
+    leave_layers(request, response, app->layers, entered);
+    return response;
 }
 
 bare_status bare_test_request(const bare_app *app, const bare_test_input *input,
@@ -472,7 +555,8 @@ bare_status bare_test_request(const bare_app *app, const bare_test_input *input,
         return BARE_INVALID;
     }
     *out = (bare_test_response){0};
-    if (!input || input->header_count > BARE_LIMIT_HEADERS || bare_app_check(app) != BARE_OK) {
+    if (!input || !*bare_method_name(input->method) || input->header_count > BARE_LIMIT_HEADERS ||
+        (input->header_count && !input->headers) || bare_app_check(app) != BARE_OK) {
         return BARE_INVALID;
     }
     bare_request *request = malloc(sizeof(*request));
@@ -497,7 +581,7 @@ bare_status bare_test_request(const bare_app *app, const bare_test_input *input,
         return BARE_INTERNAL;
     }
     out->code = request->response->code;
-    out->body = request->response->body;
+    if (input->method != BARE_HEAD) out->body = request->response->body;
     return BARE_OK;
 }
 

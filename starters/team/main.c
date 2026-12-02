@@ -84,7 +84,7 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
     if ((argc == 5 || (argc == 6 && !strcmp(argv[5], "--json"))) &&
         !strcmp(argv[1], "explain") && !strcmp(argv[2], "route")) {
         bare_method method = BARE_GET;
-        while (method <= BARE_DELETE && strcmp(bare_method_name(method), argv[3])) ++method;
+        while (method <= BARE_OPTIONS && strcmp(bare_method_name(method), argv[3])) ++method;
         document = bare_explain_route(app, method, argv[4], &len);
     }
     if (!document) {

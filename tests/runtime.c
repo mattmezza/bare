@@ -1,4 +1,6 @@
 #include "bare.h"
+#include "bare_middleware.h"
+#include "bare_db.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -133,8 +135,75 @@ static void wait_flag(atomic_bool *flag)
     assert(atomic_load(flag));
 }
 
+static void middleware(void)
+{
+    bare_rate_limiter *limit;
+    assert(bare_rate_open(&(bare_rate_options){.requests = 2, .window_ms = 5000, .capacity = 4},
+                         &limit) == BARE_OK);
+    const bare_layer layers[] = {bare_security_headers(NULL), bare_rate_limit(limit)};
+    const bare_route route = {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC,
+                              .handler = ping};
+    const bare_app app = {.routes = &route, .route_count = 1, .layers = layers, .layer_count = 2};
+    bare_test_input input = {.method = BARE_HEAD, .target = "/ping"};
+    bare_test_response response;
+    assert(bare_test_request(&app, &input, &response) == BARE_OK);
+    assert(response.code == 200 && response.body.len == 0);
+    assert(!strcmp(bare_test_header(&response, "X-Frame-Options").data, "DENY"));
+    bare_test_response_destroy(&response);
+    input.method = BARE_PUT;
+    assert(bare_test_request(&app, &input, &response) == BARE_OK);
+    assert(response.code == 405 && !strcmp(bare_test_header(&response, "Allow").data, "GET, HEAD, OPTIONS"));
+    bare_test_response_destroy(&response);
+    assert(bare_test_request(&app, &input, &response) == BARE_OK);
+    assert(response.code == 429 && bare_test_header(&response, "Retry-After").data);
+    bare_test_response_destroy(&response);
+    bare_rate_close(limit);
+
+    const bare_cors_options cors = {.origin = "https://client.example.test",
+        .methods = BARE_METHOD_BIT(BARE_GET), .allow_headers = "Authorization, X-Trace"};
+    const bare_layer cors_layer = bare_cors(&cors);
+    bare_app cross = app;
+    cross.layers = &cors_layer;
+    cross.layer_count = 1;
+    const bare_header headers[] = {{"Origin", cors.origin}, {"Access-Control-Request-Method", "GET"},
+        {"Access-Control-Request-Headers", "authorization, x-trace"}};
+    input = (bare_test_input){.method = BARE_OPTIONS, .target = "/ping", .headers = headers, .header_count = 3};
+    assert(bare_test_request(&cross, &input, &response) == BARE_OK);
+    assert(response.code == 204 && !strcmp(bare_test_header(&response, "Access-Control-Allow-Origin").data, cors.origin));
+    bare_test_response_destroy(&response);
+    input.target = "/missing";
+    assert(bare_test_request(&cross, &input, &response) == BARE_OK);
+    assert(response.code == 403 && !bare_test_header(&response, "Access-Control-Allow-Origin").data);
+    bare_test_response_destroy(&response);
+}
+
+static void shared_writers(void)
+{
+    char directory[] = "build/bare-writers-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[128], alias[128];
+    snprintf(path, sizeof(path), "%s/database", directory);
+    snprintf(alias, sizeof(alias), "%s/alias", directory);
+    bare_db *first, *second;
+    assert(bare_db_open(&(bare_db_options){.path = path, .busy_ms = 10}, &first) == BARE_OK);
+    assert(!symlink("database", alias));
+    assert(bare_db_open(&(bare_db_options){.path = alias, .busy_ms = 10}, &second) == BARE_OK);
+    bare_tx *writer, *other;
+    assert(bare_tx_begin_write(first, NULL, &writer) == BARE_OK);
+    assert(bare_tx_begin_write(second, NULL, &other) == BARE_BUSY);
+    assert(bare_tx_begin_read(second, NULL, &other) == BARE_OK);
+    bare_tx_rollback(other);
+    assert(bare_tx_commit(writer) == BARE_OK);
+    assert(bare_tx_begin_write(second, NULL, &other) == BARE_OK);
+    bare_tx_rollback(other);
+    assert(bare_db_close(first) == BARE_OK && bare_db_close(second) == BARE_OK);
+    assert(!unlink(alias) && !unlink(path) && !rmdir(directory));
+}
+
 int main(void)
 {
+    middleware();
+    shared_writers();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
     const bare_route routes[] = {
         {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
@@ -171,6 +240,8 @@ int main(void)
     char origin[128];
     snprintf(origin, sizeof(origin), "Origin: http://%s\r\nContent-Length: 0\r\n\r\n", address);
     expect(send_request(address, "PATCH", "/ping", origin), "pong", true);
+    expect(send_request(address, "HEAD", "/ping", "\r\n"), "Content-Length: 4", true);
+    expect(send_request(address, "OPTIONS", "/ping", "\r\n"), "Allow: GET, POST, PATCH, HEAD, OPTIONS", true);
 
     int slow[4];
     for (size_t i = 0; i < 4; ++i) {

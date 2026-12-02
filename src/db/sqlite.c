@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -27,11 +28,59 @@ typedef struct {
     bool checked_out, transaction_control, migration_sql;
 } connection;
 
+typedef struct writer_gate {
+    struct writer_gate *next;
+    dev_t device;
+    ino_t inode;
+    size_t references;
+    atomic_bool busy;
+} writer_gate;
+
+/* SQLite owns the file descriptors and cross-process locks. The registry only
+ * coordinates transactions across handles that already refer to one file. */
+static pthread_mutex_t registry_mutex = PTHREAD_MUTEX_INITIALIZER;
+static writer_gate *registry;
+
+static writer_gate *retain_gate(const struct stat *identity)
+{
+    pthread_mutex_lock(&registry_mutex);
+    writer_gate *gate = registry;
+    while (gate && (gate->device != identity->st_dev || gate->inode != identity->st_ino))
+        gate = gate->next;
+    if (!gate) {
+        gate = calloc(1, sizeof(*gate));
+        if (gate) {
+            gate->device = identity->st_dev;
+            gate->inode = identity->st_ino;
+            atomic_init(&gate->busy, false);
+            gate->next = registry;
+            registry = gate;
+        }
+    }
+    if (gate) ++gate->references;
+    pthread_mutex_unlock(&registry_mutex);
+    return gate;
+}
+
+static void release_gate(writer_gate *gate)
+{
+    if (!gate) return;
+    pthread_mutex_lock(&registry_mutex);
+    if (!--gate->references) {
+        writer_gate **link = &registry;
+        while (*link != gate) link = &(*link)->next;
+        *link = gate->next;
+        free(gate);
+    }
+    pthread_mutex_unlock(&registry_mutex);
+}
+
 struct bare_db {
     pthread_mutex_t mutex;
     connection *connections;
     unsigned count, busy_ms;
     bool writer;
+    writer_gate *gate;
 };
 
 struct bare_tx {
@@ -130,7 +179,8 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
     bare_db *db = calloc(1, sizeof(*db));
     if (!db) return BARE_INTERNAL;
     db->count = options->connections ? options->connections : 4;
-    if (!strcmp(options->path, ":memory:")) db->count = 1;
+    bool memory = !strcmp(options->path, ":memory:");
+    if (memory) db->count = 1;
     db->busy_ms = options->busy_ms ? options->busy_ms : 150;
     db->connections = calloc(db->count, sizeof(*db->connections));
     if (!db->connections || pthread_mutex_init(&db->mutex, NULL)) {
@@ -157,6 +207,19 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
         sqlite3_db_config(conn->sql, SQLITE_DBCONFIG_DEFENSIVE, 1, NULL);
         sqlite3_set_authorizer(conn->sql, authorizer, conn);
     }
+    if (!memory) {
+        struct stat identity;
+        const char *filename = sqlite3_db_filename(db->connections[0].sql, "main");
+        if (!filename || stat(filename, &identity) || !S_ISREG(identity.st_mode)) {
+            bare_db_close(db);
+            return BARE_IO;
+        }
+        db->gate = retain_gate(&identity);
+        if (!db->gate) {
+            bare_db_close(db);
+            return BARE_INTERNAL;
+        }
+    }
     *out = db;
     return BARE_OK;
 }
@@ -174,6 +237,7 @@ bare_status bare_db_close(bare_db *db)
     for (unsigned i = 0; i < db->count; ++i) disconnect(&db->connections[i]);
     pthread_mutex_unlock(&db->mutex);
     pthread_mutex_destroy(&db->mutex);
+    release_gate(db->gate);
     free(db->connections);
     free(db);
     return BARE_OK;
@@ -187,7 +251,10 @@ static void release(bare_tx *transaction)
     sqlite3_busy_handler(sql, NULL, NULL);
     pthread_mutex_lock(&db->mutex);
     transaction->connection->checked_out = false;
-    if (transaction->write) db->writer = false;
+    if (transaction->write) {
+        if (db->gate) atomic_store(&db->gate->busy, false);
+        db->writer = false;
+    }
     pthread_mutex_unlock(&db->mutex);
     free(transaction);
 }
@@ -196,14 +263,20 @@ static bare_status acquire(bare_db *db, const bare_request *request, bool write,
 {
     if (!db || !out) return BARE_INVALID;
     *out = NULL;
+    bare_tx *transaction = malloc(sizeof(*transaction));
+    if (!transaction) return BARE_INTERNAL;
     uint64_t until = bare_now_ms() + db->busy_ms;
     connection *conn = NULL;
     while (!conn) {
-        if (request && bare_request_cancelled(request)) return BARE_CANCELLED;
+        if (request && bare_request_cancelled(request)) {
+            free(transaction);
+            return BARE_CANCELLED;
+        }
         pthread_mutex_lock(&db->mutex);
         if (!write || !db->writer) {
             for (unsigned i = 0; i < db->count; ++i) {
                 if (!db->connections[i].checked_out) {
+                    if (write && db->gate && atomic_exchange(&db->gate->busy, true)) break;
                     conn = &db->connections[i];
                     conn->checked_out = true;
                     if (write) db->writer = true;
@@ -213,17 +286,12 @@ static bare_status acquire(bare_db *db, const bare_request *request, bool write,
         }
         pthread_mutex_unlock(&db->mutex);
         if (!conn) {
-            if (bare_now_ms() >= until) return BARE_BUSY;
+            if (bare_now_ms() >= until) {
+                free(transaction);
+                return BARE_BUSY;
+            }
             pause_one_ms();
         }
-    }
-    bare_tx *transaction = malloc(sizeof(*transaction));
-    if (!transaction) {
-        pthread_mutex_lock(&db->mutex);
-        conn->checked_out = false;
-        if (write) db->writer = false;
-        pthread_mutex_unlock(&db->mutex);
-        return BARE_INTERNAL;
     }
     *transaction = (bare_tx){.db = db, .connection = conn, .request = request,
                              .busy_until = until, .write = write};

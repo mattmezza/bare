@@ -244,7 +244,7 @@ static void simple_reply(struct evhttp_request *req, int code)
         evhttp_add_header(headers, "Retry-After", "1");
     }
     struct evbuffer *body = evbuffer_new();
-    if (body) {
+    if (body && evhttp_request_get_command(req) != EVHTTP_REQ_HEAD) {
         evbuffer_add_printf(body, "{\"error\":{\"status\":%d}}\n", code);
     }
     evhttp_send_reply(req, code, NULL, body);
@@ -261,6 +261,8 @@ static bare_method request_method(enum evhttp_cmd_type type)
     case EVHTTP_REQ_PUT: return BARE_PUT;
     case EVHTTP_REQ_PATCH: return BARE_PATCH;
     case EVHTTP_REQ_DELETE: return BARE_DELETE;
+    case EVHTTP_REQ_HEAD: return BARE_HEAD;
+    case EVHTTP_REQ_OPTIONS: return BARE_OPTIONS;
     default: return 0;
     }
 }
@@ -291,10 +293,19 @@ static int copy_request(request_work *work, struct evhttp_request *http)
     bare_str content_type = bare_request_header(request, "Content-Type");
     bool form = content_type.data && (!strncasecmp(content_type.data, "application/x-www-form-urlencoded", 33) ||
                                      !strncasecmp(content_type.data, "multipart/form-data", 19));
-    if (request->method != BARE_GET &&
-        (server->options.exposure == BARE_LOOPBACK_ONLY || origin.data || cookie.data || form) &&
+    if (request->method != BARE_GET && request->method != BARE_HEAD && request->method != BARE_OPTIONS &&
         (!origin.data || strcmp(origin.data, server->origin))) {
-        return 403;
+        if (server->options.exposure == BARE_LOOPBACK_ONLY || cookie.data || form) return 403;
+        request->cross_origin_write = origin.data != NULL;
+    }
+    char *peer_address = NULL;
+    ev_uint16_t peer_port;
+    evhttp_connection_get_peer(evhttp_request_get_connection(http), &peer_address, &peer_port);
+    if (peer_address) {
+        size_t length = strlen(peer_address);
+        char *copy = bare_copy(request, (bare_str){peer_address, length});
+        if (!copy) return 500;
+        request->peer = (bare_str){copy, length};
     }
     struct evbuffer *input = evhttp_request_get_input_buffer(http);
     size_t len = evbuffer_get_length(input);
@@ -423,6 +434,15 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         evhttp_add_header(headers, "Cache-Control", "private, no-store");
     }
 
+    if (work->request.method == BARE_HEAD) {
+        if (!response->next) {
+            char length[32];
+            snprintf(length, sizeof(length), "%zu", response->body.len);
+            evhttp_add_header(headers, "Content-Length", length);
+        }
+        evhttp_send_reply(http, response->code, NULL, NULL);
+        return;
+    }
     if (response->next) {
         pthread_mutex_lock(&server->mutex);
         bool full = server->metrics.streams >= server->options.max_streams;
@@ -740,7 +760,7 @@ static bare_status setup_http(bare_server *server, const struct sockaddr_in *add
     evhttp_set_max_headers_size(server->http, (ev_ssize_t)server->options.max_headers);
     evhttp_set_max_body_size(server->http, (ev_ssize_t)server->options.max_body);
     evhttp_set_allowed_methods(server->http, EVHTTP_REQ_GET | EVHTTP_REQ_POST | EVHTTP_REQ_PUT |
-                               EVHTTP_REQ_PATCH | EVHTTP_REQ_DELETE);
+                               EVHTTP_REQ_PATCH | EVHTTP_REQ_DELETE | EVHTTP_REQ_HEAD | EVHTTP_REQ_OPTIONS);
     evhttp_set_gencb(server->http, receive_request, server);
     evhttp_set_new_connection_cb(server->http, accept_connection, server);
     if (pipe2(server->wake, O_NONBLOCK | O_CLOEXEC)) return BARE_IO;
