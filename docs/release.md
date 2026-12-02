@@ -8,6 +8,8 @@ The starter adds recurring SQLite jobs, an operator audit trail, `bare doctor`, 
 
 The credentialed staging lane exercises Dex sign-in and fresh account linking, Mailpit delivery of an actual invitation using STARTTLS, and RustFS file upload, access denial, scoped download, deletion and cleanup after rollback. For deployment-specific provider and mailbox checks, use the staging procedure. [Deployment verification](deployment.md#verify-live-integrations)
 
+The released amd64 musl binary served 8,000 authenticated requests with zero failures against 20,000 SQLite issues. The mix was 70% htmx fragment reads, 20% JSON list reads and 10% writes that also enqueued a job. In one shared-desktop run with two logical CPUs, eight clients, four workers and WAL with full synchronization, it served **1,600.5 requests/s** at **4.425 / 9.093 / 12.687 ms** p50/p95/p99. The server used **2.06 CPU seconds**, and peak sampled process RSS was **7.35 MiB**. [Raw measurement and binary checksum](https://github.com/mattmezza/bare/releases/download/v0.7.1/benchmark-0.7.1.json)
+
 ## 0.6.0
 
 The workspace file panel uses native multipart forms and the existing disk spool. The parser reads an 8 KiB window and returns request-owned file views. The binary REST path retains its raw body and range download support. Chromium checks multipart submission, binary integrity, malformed forms, authorization and deletion. [File guide](connections.md)
@@ -95,7 +97,7 @@ The default public deployment uses Caddy and a separate least-privilege process.
 - Verify the deployment's own Google or organization provider, relay and bucket with staging credentials. The live service lane exercises the same integration paths with Dex, Mailpit and RustFS.
 - Keep the in-tree multipart form parser covered by fuzz and browser tests. Evaluate maintained standalone alternatives as part of dependency updates.
 
-Resumable uploads, additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
+Resumable uploads, additional database backends, enterprise identity integrations and generic host IPC stay on the later roadmap.
 
 See [the roadmap](roadmap.md) for prioritized additions and the application work they would cover.
 
