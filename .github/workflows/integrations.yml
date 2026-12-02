@@ -1,0 +1,53 @@
+name: Credentialed integrations
+on:
+  workflow_dispatch:
+    inputs:
+      driver:
+        description: Driver to verify against its dedicated test endpoint
+        type: choice
+        options: [s3, smtp]
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    environment: bare-integration
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev cmake patch
+      - run: make -j4 NETWORK=1 TLS=1 network-probe
+      - name: Put and read a private test object
+        if: inputs.driver == 's3'
+        env:
+          BARE_TEST_S3: ${{ secrets.BARE_S3_ENDPOINT }}
+          BARE_TEST_USER: ${{ secrets.BARE_S3_ACCESS_KEY }}
+          BARE_TEST_PASSWORD: ${{ secrets.BARE_S3_SECRET_KEY }}
+          BARE_TEST_S3_REGION: ${{ vars.BARE_S3_REGION }}
+          BARE_TEST_S3_KEY: bare-driver-probe-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if [[ -z "$BARE_TEST_S3" || -z "$BARE_TEST_USER" || -z "$BARE_TEST_PASSWORD" ]]; then
+            echo "Configure the dedicated S3 endpoint and credentials in bare-integration." >&2
+            exit 1
+          fi
+          build/network-probe s3
+          printf 'Verified object %s. Apply the test bucket lifecycle or remove the object.\n' "$BARE_TEST_S3_KEY"
+      - name: Submit mail to the test relay
+        if: inputs.driver == 'smtp'
+        env:
+          BARE_TEST_SMTP: ${{ secrets.BARE_SMTP_ENDPOINT }}
+          BARE_TEST_USER: ${{ secrets.BARE_SMTP_USERNAME }}
+          BARE_TEST_PASSWORD: ${{ secrets.BARE_SMTP_PASSWORD }}
+          BARE_TEST_FROM: ${{ secrets.BARE_SMTP_FROM }}
+          BARE_TEST_TO: ${{ secrets.BARE_SMTP_TO }}
+        run: |
+          if [[ -z "$BARE_TEST_SMTP" || -z "$BARE_TEST_USER" || -z "$BARE_TEST_PASSWORD" ||
+                -z "$BARE_TEST_FROM" || -z "$BARE_TEST_TO" ]]; then
+            echo "Configure the dedicated SMTP endpoint, credentials and test addresses in bare-integration." >&2
+            exit 1
+          fi
+          build/network-probe smtp
+          echo "Relay accepted the message. Verify delivery in the configured test inbox."

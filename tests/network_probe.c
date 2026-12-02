@@ -27,13 +27,15 @@ static bare_status verify_bytes(void *context, bare_str bytes)
 
 static bare_status s3(void)
 {
+    const char *region = getenv("BARE_TEST_S3_REGION");
+    const char *object = getenv("BARE_TEST_S3_KEY");
     const bare_s3_options options = {.connection = {.endpoint = getenv("BARE_TEST_S3"),
         .username = getenv("BARE_TEST_USER"), .password = getenv("BARE_TEST_PASSWORD"),
-        .ca_file = getenv("BARE_TEST_CA")}, .region = "us-east-1", .max_bytes = 1024};
+        .ca_file = getenv("BARE_TEST_CA")}, .region = region && *region ? region : "us-east-1", .max_bytes = 1024};
     bare_blob_driver driver;
     bare_status status = bare_curl_s3(&options, &driver);
     bare_str payload = BARE_STR("bare fixture bytes\n");
-    bare_str key = BARE_STR("bare-driver-probe");
+    bare_str key = object && *object ? (bare_str){object, strlen(object)} : BARE_STR("bare-driver-probe");
     if (status == BARE_OK)
         status = bare_blob_put(&driver, NULL, key, payload.len, send_bytes, &payload);
     payload = BARE_STR("bare fixture bytes\n");

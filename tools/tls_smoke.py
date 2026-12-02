@@ -64,8 +64,13 @@ class ObjectFixture(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def authorized(self):
+        authorization = self.headers.get("Authorization", "")
+        return (self.path == "/bare-tests/driver-probe-ci" and
+                authorization.startswith("AWS4-HMAC-SHA256 ") and "/eu-central-1/s3/" in authorization)
+
     def do_PUT(self):
-        if not self.headers.get("Authorization", "").startswith("AWS4-HMAC-SHA256 "):
+        if not self.authorized():
             self.send_error(401)
             return
         length = int(self.headers["Content-Length"])
@@ -76,7 +81,7 @@ class ObjectFixture(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        if not self.headers.get("Authorization", "").startswith("AWS4-HMAC-SHA256 "):
+        if not self.authorized():
             self.send_error(401)
             return
         self.send_response(200)
@@ -114,7 +119,8 @@ def probe_drivers(probe, cert, key):
     mail = fixture(socketserver.ThreadingTCPServer, MailFixture, cert, key)
     try:
         environment = dict(os.environ, BARE_TEST_CA=cert, BARE_TEST_USER="fixture",
-                           BARE_TEST_PASSWORD="fixture-only",
+                           BARE_TEST_PASSWORD="fixture-only", BARE_TEST_S3_REGION="eu-central-1",
+                           BARE_TEST_S3_KEY="driver-probe-ci",
                            BARE_TEST_S3=f"https://127.0.0.1:{web.server_port}/bare-tests")
         subprocess.run([probe, "s3"], env=environment, check=True, timeout=8)
         assert ObjectFixture.data == b"bare fixture bytes\n"

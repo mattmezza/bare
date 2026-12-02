@@ -83,3 +83,23 @@ From the framework checkout, `tools/scratch-network-smoke.sh` tests the static T
 The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
 
 Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer credential on `/metrics`. Give it to the monitoring service. Health routes expose a short status. Structured request logs include request ID, HTTP method, status, reception, queue, handler and send durations. They omit request targets, body data and credentials.
+
+## Verify live integrations
+
+Use a staging workspace, a dedicated test mailbox and a private test bucket. Record the app revision, profile, integration type, and result. Keep credentials, cookies and subject identifiers out of the evidence you publish.
+
+For a real OIDC provider, register both broker clients if you enable account linking. Use the normal callback and the separate fresh-verification callback described above. Sign in as a test user, accept one invitation, and make an authenticated workspace edit. Try using the consumed invitation from another account. In **Account → Verify another identity**, complete fresh verification with an unlinked test identity, then sign out and sign in using that new identity. Confirm that it opens the same account and that another workspace remains unavailable. Use the signed local fixture for replay and invalid callback cases.
+
+Run the [credentialed integration workflow](../.github/workflows/integrations.yml) on `main` to exercise a public-CA SMTP relay or S3 endpoint. Configure the `bare-integration` environment with the secrets for the selected driver. Give the S3 test bucket a lifecycle rule for keys beginning with `bare-driver-probe-` or remove the reported object after verification.
+
+| Driver | Environment secrets | Optional variable |
+| --- | --- | --- |
+| S3 | `BARE_S3_ENDPOINT`, `BARE_S3_ACCESS_KEY`, `BARE_S3_SECRET_KEY` | `BARE_S3_REGION` (defaults to `us-east-1`) |
+| SMTP | `BARE_SMTP_ENDPOINT`, `BARE_SMTP_USERNAME`, `BARE_SMTP_PASSWORD`, `BARE_SMTP_FROM`, `BARE_SMTP_TO` | |
+
+```sh
+gh workflow run integrations.yml -f driver=s3
+gh workflow run integrations.yml -f driver=smtp
+```
+
+S3 success means the adapter wrote an object and read back the same bytes. SMTP success means the relay accepted the test message. Verify delivery in the designated mailbox. For local private-CA checks, use the commands in [Optional direct HTTPS and external drivers](#optional-direct-https-and-external-drivers). The S3 probe also accepts `BARE_TEST_S3_REGION` and `BARE_TEST_S3_KEY` locally.
