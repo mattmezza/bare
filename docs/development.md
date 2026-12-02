@@ -6,7 +6,7 @@ Run `bare dev` in the generated app after applying migrations. It starts a loopb
 | --- | --- |
 | A template under `templates/` | Publishes a new view snapshot and refreshes full documents |
 | A Tailwind input under `assets/` | Compiles CSS and publishes the new asset generation |
-| App C source or a contract | Compiles a candidate and restarts the server when it passes the readiness check |
+| App C source or a contract | Compiles and starts a candidate, then falls back to the last healthy build if readiness fails |
 | A C edit with a compiler error | Prints the compiler diagnostic and continues serving the last healthy child |
 | SQL under `migrations/` | Prints the commands for reviewing and applying the migration |
 
