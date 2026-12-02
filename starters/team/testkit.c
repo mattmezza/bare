@@ -99,7 +99,8 @@ bare_status app_test_open(app_test *test, int64_t now)
     }
     test->app.capture_invitations = true;
     test->app.mail_from = "sender@example.test";
-    test->app.invite_key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    test->app.invite_keys.active = (bare_secret_key){.version = BARE_STR("fixture"),
+        .material = BARE_STR("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")};
     test->app.origin = "https://example.test";
     test->routes = app_routes(&test->app);
     return BARE_OK;

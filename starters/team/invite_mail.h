@@ -4,6 +4,7 @@
 
 #define APP_INVITE_MAIL_JOB "send_invitation"
 
-bare_status app_invite_mail_token(const app_state *, bare_str nonce, char token[65]);
+bare_status app_invite_mail_token(const app_state *, bare_str version, bare_str nonce, char token[65]);
 bare_status app_invite_mail_deliver(app_state *, const char *directory, const bare_job *);
+bare_status app_secret_status(app_state *);
 #endif

@@ -360,7 +360,7 @@ bare_status app_bootstrap(app_state *app, bare_str slug, bare_str name, const ve
 
 typedef struct {
     const actor *actor;
-    bare_str workspace, email, role, digest;
+    bare_str workspace, email, role, digest, key_version;
     const char *nonce, *locale;
     int64_t now;
 } invite_request;
@@ -382,8 +382,9 @@ static bare_status invite_tx(bare_tx *tx, void *context)
     if (status == BARE_OK) status = app_audit(tx, input->now, input->actor ? input->actor->user_id : 0,
                                           input->workspace, AUDIT_INVITATION_CREATED, input->workspace);
     if (status != BARE_OK || !input->nonce) return status;
-    char payload[130];
-    snprintf(payload, sizeof(payload), "%s.%.*s", input->nonce, (int)input->digest.len, input->digest.data);
+    char payload[130 + BARE_SECRET_VERSION_LIMIT + 1];
+    snprintf(payload, sizeof(payload), "%.*s.%s.%.*s", (int)input->key_version.len, input->key_version.data,
+             input->nonce, (int)input->digest.len, input->digest.data);
     return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR(APP_INVITE_MAIL_JOB),
         .payload = app_string(payload), .locale = app_string(input->locale),
         .available_at = input->now, .max_attempts = 8});
@@ -394,14 +395,17 @@ bare_status app_invite(app_state *app, bare_request *request, const actor *ident
 {
     if (!app_slug(workspace) || !app_email(email) ||
         (!app_equals(role, "admin") && !app_equals(role, "member"))) return BARE_BAD_INPUT;
-    if (app->invite_key && !bare_mail_address(email)) return BARE_BAD_INPUT;
+    bare_str version = app->invite_keys.active.version;
+    bool delivery = version.len != 0;
+    if (delivery && !bare_mail_address(email)) return BARE_BAD_INPUT;
     char nonce[65], digest[65];
-    bare_status status = app_secret(app->invite_key ? nonce : token);
-    if (status == BARE_OK && app->invite_key) status = app_invite_mail_token(app, app_string(nonce), token);
+    bare_status status = app_secret(delivery ? nonce : token);
+    if (status == BARE_OK && delivery) status = app_invite_mail_token(app, version, app_string(nonce), token);
     if (status == BARE_OK && !app_digest(app_string(token), digest)) status = BARE_INTERNAL;
     if (status == BARE_OK) {
         invite_request input = {.actor = identity, .workspace = workspace, .email = email, .role = role,
-            .digest = app_string(digest), .nonce = app->invite_key ? nonce : NULL, .locale = app->default_locale,
+            .digest = app_string(digest), .nonce = delivery ? nonce : NULL, .key_version = version,
+            .locale = app->default_locale,
             .now = app_now(app)};
         status = bare_db_write(app->db, request, invite_tx, &input);
     }

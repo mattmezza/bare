@@ -21,3 +21,7 @@ bare build
 Use the [email guide](../../../docs/email.md) and [starter renderer](../../../starters/team/mail_templates.c) for field binding and SMTP delivery. Verify both formats and worker capture with `python3 tools/mail_smoke.py build/team/app` from the framework checkout after building the team app there.
 
 Use `bare_webhook_enqueue` in the same transaction when a job delivers an integration event. Check the [outbox guide](../../../docs/storage.md#deliver-signed-webhooks-from-the-outbox) for the network profile, signing protocol and retry fixture. See the [workspace export and retention recipe](../../../docs/storage.md#export-workspace-data-and-expire-artifacts) for a bounded worker that streams an authorized snapshot and prunes expired records.
+
+## Rotate invitation delivery keys
+
+Set `BARE_INVITE_MAIL_KEY_VERSION` with the new active material and keep the old version and material in `BARE_INVITE_MAIL_PREVIOUS_VERSION` and `BARE_INVITE_MAIL_PREVIOUS_KEY`. Stage both versions on all processes before switching the active version. Check `./build/app secrets status` and retire the old key once it has no live jobs. Verify both versions and the old job format with the [mail smoke test](../../../tools/mail_smoke.py) using `python3 tools/mail_smoke.py build/team/app` from the framework checkout.

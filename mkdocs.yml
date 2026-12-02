@@ -51,6 +51,7 @@ nav:
       - Embedding: embedding.md
   - Operate:
       - Deployment and recovery: deployment.md
+      - Rotate invitation secrets: secret-rotation.md
       - Operator console and diagnostics: operations.md
       - Rollout controls: rollouts.md
       - Performance and memory: performance.md

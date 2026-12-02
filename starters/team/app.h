@@ -9,6 +9,7 @@
 #include "bare_middleware.h"
 #include "bare_identity.h"
 #include "bare_session.h"
+#include "bare_secrets.h"
 #include "bare_webhook.h"
 #include "contracts.gen.h"
 #ifndef BARE_API_ONLY
@@ -27,7 +28,8 @@ typedef struct {
     bare_blob_driver s3;
     int download_directory;
     _Atomic unsigned remote_files_active;
-    const char *mail_from, *invite_key, *origin;
+    const char *mail_from, *origin;
+    bare_secret_ring invite_keys;
     bare_mail_driver mail;
     bool capture_invitations;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */

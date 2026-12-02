@@ -74,7 +74,11 @@ const char *app_settings_load(app_settings *out)
         .certificate = environment("BARE_TLS_CERT", NULL), .private_key = environment("BARE_TLS_KEY", NULL),
         .file_directory = environment("BARE_FILE_DIR", NULL),
         .mail_directory = environment("BARE_MAIL_DIR", "mail"), .export_directory = environment("BARE_EXPORT_DIR", "exports"),
-        .mail_from = environment("BARE_MAIL_FROM", NULL), .invite_key = environment("BARE_INVITE_MAIL_KEY", NULL),
+        .mail_from = environment("BARE_MAIL_FROM", NULL),
+        .invite_active = {.version = app_string(environment("BARE_INVITE_MAIL_KEY_VERSION", "legacy")),
+            .material = app_string(environment("BARE_INVITE_MAIL_KEY", NULL))},
+        .invite_previous = {.version = app_string(environment("BARE_INVITE_MAIL_PREVIOUS_VERSION", NULL)),
+            .material = app_string(environment("BARE_INVITE_MAIL_PREVIOUS_KEY", NULL))},
         .smtp = {.endpoint = environment("BARE_SMTP_ENDPOINT", NULL), .username = environment("BARE_SMTP_USERNAME", NULL),
                  .password = environment("BARE_SMTP_PASSWORD", NULL), .ca_file = environment("BARE_SMTP_CA", NULL)},
         .s3 = {.connection = {.endpoint = environment("BARE_S3_ENDPOINT", NULL), .username = environment("BARE_S3_ACCESS_KEY", NULL),
@@ -129,8 +133,13 @@ const char *app_settings_load(app_settings *out)
     else if (strcmp(mail, "off")) return "BARE_MAIL_DRIVER must be off, capture or smtp";
     if (out->mail_mode != MAIL_OFF) {
         char digest[65];
-        if (!bare_mail_address(app_string(out->mail_from)) || !app_digest(app_string(out->invite_key), digest) || !out->origin)
+        if (!bare_mail_address(app_string(out->mail_from)) || !app_digest(out->invite_active.material, digest) || !out->origin)
             return "Invitation mail requires BARE_MAIL_FROM, BARE_ORIGIN and a 64-hex BARE_INVITE_MAIL_KEY";
+        bool previous = out->invite_previous.material.data || out->invite_previous.version.data;
+        if ((previous && !app_digest(out->invite_previous.material, digest)) ||
+            bare_secret_check(&(bare_secret_ring){.active = out->invite_active, .previous = &out->invite_previous,
+                                                   .previous_count = previous ? 1 : 0}) != BARE_OK)
+            return "Use distinct invitation key versions and configure both previous key variables together";
         if (out->mail_mode == MAIL_SMTP && (!out->smtp.endpoint || !out->smtp.username || !out->smtp.password ||
                                             strncmp(out->origin, "https://", 8)))
             return "SMTP requires its endpoint, username, password and an HTTPS BARE_ORIGIN";

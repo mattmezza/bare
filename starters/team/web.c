@@ -471,7 +471,7 @@ bare_response *web_invite(bare_request *request)
                         input.email, input.role, token);
     if (status != BARE_OK) return web_error(request, status);
     const app_state *app = bare_request_app_context(request);
-    bare_str delivery = app->invite_key ? BARE_STR("Delivery is queued. You can also share the code below.")
+    bare_str delivery = app->invite_keys.active.version.len ? BARE_STR("Delivery is queued. You can also share the code below.")
                                         : BARE_STR("Share the code below with the person you invited.");
     const bare_html_field fields[] = {FIELD("email", input.email), FIELD("token", app_string(token)),
         FIELD("delivery", delivery)};

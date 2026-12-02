@@ -1,4 +1,5 @@
 #include "app.h"
+#include "invite_mail.h"
 #include "audit.h"
 #include "embedded.h"
 #include "bare_drivers.h"
@@ -246,6 +247,8 @@ static bare_status operate(app_state *state, const app_settings *settings,
         if (argc == 4) filter.action = app_string(argv[3]);
         return bare_db_read(state->db, NULL, app_audit_print, &filter);
     }
+    if (argc == 3 && !strcmp(argv[1], "secrets") && !strcmp(argv[2], "status"))
+        return app_secret_status(state);
     if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
         return app_workspace_controls(state, argc, argv);
     const char *export_directory = settings->export_directory;
@@ -321,7 +324,9 @@ int main(int argc, char **argv)
     state.default_locale = settings.locale;
     state.secure_cookie = settings.secure_cookie;
     state.mail_from = settings.mail_from;
-    state.invite_key = settings.mail_mode != MAIL_OFF ? settings.invite_key : NULL;
+    if (settings.mail_mode != MAIL_OFF)
+        state.invite_keys = (bare_secret_ring){.active = settings.invite_active, .previous = &settings.invite_previous,
+            .previous_count = settings.invite_previous.material.data ? 1 : 0};
     state.origin = settings.origin;
     state.capture_invitations = settings.mail_mode == MAIL_CAPTURE;
     state.webhook_key = app_string(settings.webhook_key);
@@ -361,7 +366,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
             fputs("Commands: serve, check, doctor [--probe], version --json, openapi, explain route METHOD PATH --json,\n"
-                  "  mail preview NAME LOCALE text|html|eml\n"
+                  "  mail preview NAME LOCALE text|html|eml, secrets status\n"
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs, schedule status|tick, audit [WORKSPACE|- [ACTION]],\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"

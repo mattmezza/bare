@@ -4,6 +4,7 @@
 from email import policy
 from email.parser import BytesParser
 from email.utils import parsedate_to_datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -65,8 +66,17 @@ def exercise(app, folder):
     code = cli("invite", "acme", "invitee@example.test", "member").decode().strip()
     with sqlite3.connect(database) as db:
         job, locale, payload = db.execute("SELECT id,locale,payload FROM bare_jobs").fetchone()
-        assert locale == "de" and code not in payload
-    cli("worker", "--once", config=dict(env, BARE_LOCALE="en"))
+        assert locale == "de" and code not in payload and payload.startswith("legacy.")
+        # An older release recorded only nonce and digest.
+        db.execute("UPDATE bare_jobs SET payload=substr(payload,8) WHERE id=?", (job,))
+    rotated = dict(env, BARE_INVITE_MAIL_KEY_VERSION="next", BARE_INVITE_MAIL_KEY=secrets.token_hex(32),
+                   BARE_INVITE_MAIL_PREVIOUS_VERSION="legacy", BARE_INVITE_MAIL_PREVIOUS_KEY=env["BARE_INVITE_MAIL_KEY"])
+    inventory = [json.loads(row) for row in cli("secrets", "status", config=rotated).splitlines()]
+    assert inventory == [{"version": "legacy", "active": False, "available": True, "jobs": 1},
+                         {"version": "next", "active": True, "available": True, "jobs": 0}]
+    retired = {name: value for name, value in rotated.items() if "PREVIOUS" not in name}
+    assert b'"available":false,"jobs":1' in cli("secrets", "status", config=retired, expected=1)
+    cli("worker", "--once", config=dict(rotated, BARE_LOCALE="en"))
     capture = inbox / f"job-{job}.eml"
     original = capture.read_bytes()
     message, text, html = message_parts(original)
@@ -91,7 +101,15 @@ def exercise(app, folder):
     assert list(inbox.iterdir()) == [capture]
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT state,attempts FROM bare_jobs ORDER BY id").fetchall() == [("done", 2), ("done", 1)]
-    print("Mail: localized offline previews, matching MIME alternatives, private capture, retry and expiry passed")
+    assert b'"version":"legacy"' not in cli("secrets", "status", config=retired)
+    next_code = cli("invite", "acme", "rotation@example.test", "member", config=retired).decode().strip()
+    with sqlite3.connect(database) as db:
+        new_id, payload = db.execute("SELECT id,payload FROM bare_jobs ORDER BY id DESC LIMIT 1").fetchone()
+        assert payload.startswith("next.")
+    cli("worker", "--once", config=retired)
+    _, text, html = message_parts((inbox / f"job-{new_id}.eml").read_bytes())
+    assert next_code in text and next_code in html
+    print("Mail: localized previews, multipart capture, retry, expiry, and overlapping secret versions passed")
 
 
 if __name__ == "__main__":

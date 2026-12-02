@@ -8,7 +8,8 @@ typedef enum { MAIL_OFF, MAIL_CAPTURE, MAIL_SMTP } app_mail_mode;
 typedef struct {
     const char *database, *listen, *host, *origin, *issuer, *broker_key, *metrics_key, *locale;
     const char *certificate, *private_key, *file_directory, *upload_directory;
-    const char *mail_directory, *export_directory, *mail_from, *invite_key, *webhook_key;
+    const char *mail_directory, *export_directory, *mail_from, *webhook_key;
+    bare_secret_key invite_active, invite_previous;
     bare_curl_endpoint smtp, webhook;
     bare_s3_options s3;
     unsigned cache_kib;
