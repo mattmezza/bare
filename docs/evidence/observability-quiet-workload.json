@@ -1,0 +1,373 @@
+{
+  "build": "stripped static Linux amd64 musl team starter",
+  "framework_revision": "12ec3d8299fb5018e085eed46ba5d10cfc419ef6",
+  "app_sha256": "8ea2d115e4f1dccb560096d19b617aa3dca9e0f1f393f2151ff4475d1eaa4b27",
+  "host": "Intel Core Ultra 5 235U, Linux 7.2.11-arch1-1, shared development machine",
+  "method": "Three interleaved runs per setting on one binary. Both enables fixed HTTP histograms and JSON request logging to a local file. Metric reads bracket the measured workload. OTLP export, the job worker and collectors were outside this comparison.",
+  "host_load_start": {
+    "utc": "2026-12-02T22:04:33+00:00",
+    "load_averages_1m_5m_15m": [
+      1.55,
+      2.94,
+      6.17
+    ]
+  },
+  "host_load_end": {
+    "utc": "2026-12-02T22:05:12+00:00",
+    "load_averages_1m_5m_15m": [
+      2.08,
+      2.9,
+      6.02
+    ]
+  },
+  "runs_in_order": [
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "off",
+      "log_records_during_measurement": {},
+      "duration_seconds": 2.323,
+      "requests_per_second": 1894.5,
+      "operations_per_second": 1722.3,
+      "p50_ms": 3.876,
+      "p95_ms": 9.351,
+      "p99_ms": 12.641,
+      "server_cpu_seconds": 1.14,
+      "memory": {
+        "samples": 100,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 7892,
+          "pss_kib": 7884,
+          "private_kib": 7884
+        },
+        "after_load": {
+          "rss_kib": 7572,
+          "pss_kib": 7564,
+          "private_kib": 7564
+        },
+        "kernel_rss_high_water_kib": 7984,
+        "after_start": {
+          "rss_kib": 6312,
+          "pss_kib": 6304,
+          "private_kib": 6304
+        },
+        "after_seed": {
+          "rss_kib": 7532,
+          "pss_kib": 7524,
+          "private_kib": 7524
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 1
+      }
+    },
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "both",
+      "log_records_during_measurement": {
+        "written": 4400,
+        "dropped": 0,
+        "failed": 0
+      },
+      "duration_seconds": 2.228,
+      "requests_per_second": 1974.8,
+      "operations_per_second": 1795.3,
+      "p50_ms": 3.802,
+      "p95_ms": 9.034,
+      "p99_ms": 11.915,
+      "server_cpu_seconds": 1.22,
+      "memory": {
+        "samples": 96,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 7964,
+          "pss_kib": 7956,
+          "private_kib": 7956
+        },
+        "after_load": {
+          "rss_kib": 7768,
+          "pss_kib": 7760,
+          "private_kib": 7760
+        },
+        "kernel_rss_high_water_kib": 8072,
+        "after_start": {
+          "rss_kib": 6312,
+          "pss_kib": 6304,
+          "private_kib": 6304
+        },
+        "after_seed": {
+          "rss_kib": 7632,
+          "pss_kib": 7624,
+          "private_kib": 7624
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 2
+      }
+    },
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "both",
+      "log_records_during_measurement": {
+        "written": 4401,
+        "dropped": 0,
+        "failed": 0
+      },
+      "duration_seconds": 2.242,
+      "requests_per_second": 1962.3,
+      "operations_per_second": 1783.9,
+      "p50_ms": 3.691,
+      "p95_ms": 9.127,
+      "p99_ms": 12.529,
+      "server_cpu_seconds": 1.23,
+      "memory": {
+        "samples": 97,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 8008,
+          "pss_kib": 8000,
+          "private_kib": 8000
+        },
+        "after_load": {
+          "rss_kib": 7664,
+          "pss_kib": 7656,
+          "private_kib": 7656
+        },
+        "kernel_rss_high_water_kib": 7996,
+        "after_start": {
+          "rss_kib": 6312,
+          "pss_kib": 6304,
+          "private_kib": 6304
+        },
+        "after_seed": {
+          "rss_kib": 7632,
+          "pss_kib": 7624,
+          "private_kib": 7624
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 2
+      }
+    },
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "off",
+      "log_records_during_measurement": {},
+      "duration_seconds": 2.242,
+      "requests_per_second": 1962.8,
+      "operations_per_second": 1784.4,
+      "p50_ms": 3.759,
+      "p95_ms": 9.141,
+      "p99_ms": 12.087,
+      "server_cpu_seconds": 1.12,
+      "memory": {
+        "samples": 97,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 7864,
+          "pss_kib": 7856,
+          "private_kib": 7856
+        },
+        "after_load": {
+          "rss_kib": 7536,
+          "pss_kib": 7528,
+          "private_kib": 7528
+        },
+        "kernel_rss_high_water_kib": 7976,
+        "after_start": {
+          "rss_kib": 6308,
+          "pss_kib": 6300,
+          "private_kib": 6300
+        },
+        "after_seed": {
+          "rss_kib": 7528,
+          "pss_kib": 7520,
+          "private_kib": 7520
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 2
+      }
+    },
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "off",
+      "log_records_during_measurement": {},
+      "duration_seconds": 2.247,
+      "requests_per_second": 1958.3,
+      "operations_per_second": 1780.3,
+      "p50_ms": 3.816,
+      "p95_ms": 9.16,
+      "p99_ms": 11.98,
+      "server_cpu_seconds": 1.14,
+      "memory": {
+        "samples": 97,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 7860,
+          "pss_kib": 7852,
+          "private_kib": 7852
+        },
+        "after_load": {
+          "rss_kib": 7544,
+          "pss_kib": 7536,
+          "private_kib": 7536
+        },
+        "kernel_rss_high_water_kib": 7996,
+        "after_start": {
+          "rss_kib": 6312,
+          "pss_kib": 6304,
+          "private_kib": 6304
+        },
+        "after_seed": {
+          "rss_kib": 7532,
+          "pss_kib": 7524,
+          "private_kib": 7524
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 2
+      }
+    },
+    {
+      "operations": 4000,
+      "requests": 4400,
+      "clients": 8,
+      "server_cpus": [
+        0,
+        1
+      ],
+      "workers": 4,
+      "queue_depth": 32,
+      "connection_limit": 128,
+      "database": "SQLite WAL synchronous=FULL, seeded with 3000 issues",
+      "cache_kib_override": null,
+      "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
+      "idempotent_writes": true,
+      "observability": "both",
+      "log_records_during_measurement": {
+        "written": 4400,
+        "dropped": 0,
+        "failed": 0
+      },
+      "duration_seconds": 2.258,
+      "requests_per_second": 1948.5,
+      "operations_per_second": 1771.4,
+      "p50_ms": 3.783,
+      "p95_ms": 9.221,
+      "p99_ms": 12.065,
+      "server_cpu_seconds": 1.25,
+      "memory": {
+        "samples": 97,
+        "sample_interval_ms": 20,
+        "sampled_peak": {
+          "rss_kib": 7988,
+          "pss_kib": 7980,
+          "private_kib": 7980
+        },
+        "after_load": {
+          "rss_kib": 7672,
+          "pss_kib": 7664,
+          "private_kib": 7664
+        },
+        "kernel_rss_high_water_kib": 8092,
+        "after_start": {
+          "rss_kib": 6312,
+          "pss_kib": 6304,
+          "private_kib": 6304
+        },
+        "after_seed": {
+          "rss_kib": 7632,
+          "pss_kib": 7624,
+          "private_kib": 7624
+        }
+      },
+      "failures": {},
+      "passive_checkpoint_after_load": {
+        "frames": 102,
+        "checkpointed": 102,
+        "elapsed_ms": 2
+      }
+    }
+  ]
+}

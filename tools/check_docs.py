@@ -49,6 +49,10 @@ def check(site):
     for font in ("geist.woff2", "geist-mono.woff2"):
         assert (site / "assets/fonts" / font).read_bytes().startswith(b"wOF2")
     assert "SIL OPEN FONT LICENSE" in (site / "assets/fonts/OFL.txt").read_text(encoding="utf-8")
+    benchmark = (site / "performance/index.html").read_text(encoding="utf-8")
+    assert 'id="observability-chart"' in benchmark and "Peak sampled server RSS" in benchmark
+    benchmark_markdown = (site / "performance/index.html.md").read_text(encoding="utf-8")
+    assert "| Metric | Metrics and logs off | Metrics and logs on |" in benchmark_markdown
     print(f"Checked sharing metadata and Markdown for {len(pages)} documentation pages.")
 
 

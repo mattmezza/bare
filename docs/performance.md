@@ -6,6 +6,16 @@ description: Reproduce bare's authenticated performance and memory benchmark, an
 
 The benchmark runs the real team starter over localhost. It signs in, creates a fixture workspace, and makes a mix of authenticated htmx fragment reads, JSON lists, and JSON writes. Each write updates SQLite and enqueues a durable job. SQLite runs with WAL and `synchronous=FULL`.
 
+## Observability overhead
+
+The lower-load rerun on December 2, 2026 used the same stripped Linux amd64 musl binary as the earlier comparison. It interleaved three trials per setting on the same Intel Core Ultra 5 235U. Each trial ran 4,000 authenticated operations across 4,400 HTTP requests, with eight clients and two logical CPUs. The enabled setting recorded stage histograms and wrote JSON request logs to a local file. The measurement covers the web server process. [Raw rerun, host load and binary checksum](evidence/observability-quiet-workload.json)
+
+<!-- observability-chart -->
+
+<!-- observability-table -->
+
+Median peak RSS rose from **7.68 MiB to 7.80 MiB**, an increase of **124 KiB**. Both settings served about **1,960 requests/s** with **9.1 ms** p95 operation latency. The throughput ranges overlapped across the six trials. The logger dropped zero records. The earlier run on the same binary had more variable latency and dropped seven records, all in one trial. [Earlier raw runs](evidence/observability-workload.json)
+
 ## Measured footprint
 
 The 0.6.0 static Linux amd64 release was tested with 20,000 seeded issues and eight clients making 8,000 authenticated requests. The server used two logical CPUs, four workers, a queue depth of 32 and a connection cap of 128. The run reports latency, throughput, CPU time, memory and HTTP failures. [0.6.0 release and measurements](https://github.com/mattmezza/bare/releases/tag/v0.6.0)
@@ -25,20 +35,6 @@ A stripped static Linux amd64 team starter served 4,000 authenticated operations
 | HTTP and transport failures | 0 of 4,400 requests |
 
 This is one run of commit `59cac13`. Each edit includes two HTTP requests in its latency. The worker, optional image and network builds, and rate limiting were outside this measurement. Existing benchmark releases use different workloads. [Raw run](evidence/conditional-write-workload.json)
-
-## Observability overhead
-
-The same static amd64 binary ran three interleaved trials per setting on a shared development machine. Each trial used the conditional write workload above and handled 4,400 HTTP requests. The enabled setting recorded stage histograms and wrote JSON request logs to a local file. The comparison covers the web server process. OTLP export, the collector and the job worker were outside the measurement.
-
-| Median across trials | Metrics and logging off | Metrics and logging on |
-| --- | ---: | ---: |
-| Peak sampled RSS | 7.70 MiB | 7.84 MiB |
-| Server CPU time | 1.80 s | 2.33 s |
-| HTTP requests per second | 1,106.5 | 919.5 |
-| Operation p50 / p95 / p99 | 6.318 / 16.998 / 24.636 ms | 7.144 / 20.786 / 33.697 ms |
-| Failed HTTP requests across trials | 0 | 0 |
-
-The median memory increase was 152 KiB. The enabled trials dropped seven log records in total, all in one trial. Throughput varied between trials on the shared machine, so treat the CPU and latency numbers as observations under that workload. [Raw runs and binary checksum](evidence/observability-workload.json)
 
 ## Earlier memory comparison
 

@@ -16,6 +16,7 @@ plugins:
   - search
 hooks:
   - tools/docs_links.py
+  - tools/performance_chart.py
 extra_css:
   - assets/reading.css
 extra_javascript:

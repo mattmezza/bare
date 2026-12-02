@@ -261,6 +261,113 @@ table { color: var(--ink) !important; }
 .flow strong { display: block; font-size: .9rem; }
 .flow span { color: var(--muted); font-size: .87rem; }
 
+.benchmark-figure {
+  --benchmark-off: #afc7da;
+  --benchmark-on: #a3f4c6;
+  --benchmark-muted: #b7cec1;
+  --benchmark-line: #54786a66;
+  margin: 1.3rem 0 1.75rem;
+  padding: clamp(.9rem, 3vw, 1.45rem);
+  border: 1px solid #446956;
+  border-radius: 18px;
+  color: #edf9f0;
+  background:
+    radial-gradient(ellipse at 95% -20%, #4b84578c, transparent 64%),
+    linear-gradient(150deg, #1a362a, #10261f 61%);
+  box-shadow: 0 18px 34px -21px #234637a3, inset 0 1px #e1ffeb24;
+}
+.benchmark-figure figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .12rem .9rem;
+  margin-bottom: .62rem;
+}
+.benchmark-figure figcaption strong { font-size: 1.25rem; letter-spacing: -.04em; }
+.benchmark-figure figcaption > span, .benchmark-legend { color: var(--benchmark-muted); font-size: .8rem; }
+.benchmark-legend { display: flex; flex-wrap: wrap; gap: .35rem 1.1rem; margin-bottom: .95rem; }
+.benchmark-legend span { display: inline-flex; align-items: center; gap: .4rem; }
+.benchmark-legend span::before {
+  content: "";
+  width: .78rem;
+  height: .48rem;
+  border-radius: 2px;
+  background: var(--series);
+}
+.benchmark-figure .is-off { --series: var(--benchmark-off); }
+.benchmark-figure .is-on { --series: var(--benchmark-on); }
+.benchmark-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+.benchmark-card {
+  --label-width: 1.65rem;
+  --value-width: 4.05rem;
+  --plot-gap: .45rem;
+  min-width: 0;
+  padding: .85rem;
+  border: 1px solid var(--benchmark-line);
+  border-radius: 10px;
+  background: linear-gradient(155deg, #1a352de0, #142c24f0);
+  box-shadow: 0 6px 11px -9px #071811, inset 0 1px #f1fff00e;
+}
+.benchmark-card header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .6rem;
+  margin: 0 0 .67rem;
+}
+.benchmark-card h3 { margin: 0; color: inherit; font-size: .94rem; letter-spacing: -.02em; }
+.benchmark-card header > span, .benchmark-axis, .benchmark-percentile > b {
+  color: var(--benchmark-muted);
+  font: 500 .69rem var(--mono);
+}
+.benchmark-row {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr) var(--value-width);
+  align-items: center;
+  gap: var(--plot-gap);
+  margin-block: .37rem;
+  font-size: .74rem;
+}
+.benchmark-row > span:first-child { color: var(--benchmark-muted); }
+.benchmark-row strong { justify-self: end; color: var(--series); font: 650 .78rem var(--mono); white-space: nowrap; }
+.benchmark-track {
+  position: relative;
+  display: block;
+  height: .61rem;
+  border-radius: 2px;
+  box-shadow: inset -1px 0 var(--benchmark-line);
+  background:
+    repeating-linear-gradient(90deg, var(--benchmark-line) 0 1px, transparent 1px 25%),
+    #0c2019;
+}
+.benchmark-track > span {
+  display: block;
+  width: var(--bar);
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--series), #426d60 38%), var(--series));
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--series), transparent 80%);
+}
+.benchmark-row:hover .benchmark-track > span { filter: brightness(1.18); }
+.benchmark-axis {
+  position: relative;
+  min-height: .65rem;
+  margin: .62rem calc(var(--value-width) + var(--plot-gap)) 0 calc(var(--label-width) + var(--plot-gap));
+  font-size: .6rem;
+  font-feature-settings: "tnum";
+}
+.benchmark-axis span { position: absolute; left: var(--tick); translate: -50% 0; }
+.benchmark-axis span:first-child { translate: none; }
+.benchmark-axis span:last-child { translate: -100% 0; }
+.benchmark-latency { grid-column: 1 / -1; --value-width: 3rem; }
+.benchmark-percentile + .benchmark-percentile { margin-top: .65rem; padding-top: .55rem; border-top: 1px solid var(--benchmark-line); }
+.benchmark-percentile > b { color: #ecf9f1; font-weight: 650; }
+@media (max-width: 510px) {
+  .benchmark-grid { grid-template-columns: minmax(0, 1fr); }
+  .benchmark-card { padding: .75rem; }
+}
+
 footer.col-md-12 { margin-top: 3.25rem; padding: 0; }
 .site-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; width: min(calc(100% - 3.5rem), 1216px); margin: 0 auto; padding: 1.2rem 0 2.3rem; border-top: 1px solid var(--line); color: var(--muted); text-align: left; font-size: .84rem; }
 .site-footer p { margin: 0; }
