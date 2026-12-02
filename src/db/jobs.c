@@ -1,4 +1,4 @@
-#include "bare_jobs.h"
+#include "jobs.h"
 
 #include <string.h>
 #include <time.h>
@@ -9,11 +9,16 @@ static bool bounded(bare_str value, size_t max, bool empty)
            (!value.len || (value.data && !memchr(value.data, 0, value.len)));
 }
 
+bool bare_job_input_valid(const bare_job_input *job)
+{
+    return job && bounded(job->kind, 64, false) && bounded(job->payload, 4096, true) &&
+           bounded(job->locale, 16, false) && job->available_at >= 0 &&
+           job->max_attempts && job->max_attempts <= 30;
+}
+
 bare_status bare_job_enqueue(bare_tx *tx, const bare_job_input *job)
 {
-    if (!job || !bounded(job->kind, 64, false) || !bounded(job->payload, 4096, true) ||
-        !bounded(job->locale, 16, false) || job->available_at < 0 ||
-        !job->max_attempts || job->max_attempts > 30) return BARE_INVALID;
+    if (!bare_job_input_valid(job)) return BARE_INVALID;
     const bare_value values[] = {bare_text(job->kind), bare_text(job->payload), bare_text(job->locale),
         bare_i64(job->available_at), bare_i64(job->max_attempts)};
     return bare_tx_exec(tx, "INSERT INTO bare_jobs(kind,payload,locale,available_at,max_attempts)"

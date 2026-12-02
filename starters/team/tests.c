@@ -116,6 +116,29 @@ static bare_status enqueue_then_fail(bare_tx *tx, void *context)
     return BARE_CONFLICT;
 }
 
+static void schedule_cases(bare_db *db)
+{
+    bare_schedule_spec retention = {.name = BARE_STR("clock-test"), .every_seconds = 60,
+        .offset_seconds = 5, .job = {.kind = BARE_STR("scheduled-fixture"),
+            .locale = BARE_STR("de"), .max_attempts = 2}};
+    size_t queued;
+    assert(bare_schedule_tick(db, &retention, 1, 1, &queued) == BARE_OK && queued == 0);
+    assert(bare_schedule_tick(db, &retention, 1, 5, &queued) == BARE_OK && queued == 1);
+    assert(bare_schedule_tick(db, &retention, 1, 5, &queued) == BARE_OK && queued == 0);
+    assert(bare_schedule_tick(db, &retention, 1, 200, &queued) == BARE_OK && queued == 1);
+    assert(bare_schedule_tick(db, &retention, 1, 120, &queued) == BARE_OK && queued == 0);
+    assert(number(db, "SELECT count(*) FROM bare_jobs WHERE kind='scheduled-fixture' AND locale='de'") == 2);
+    assert(number(db, "SELECT max(available_at) FROM bare_jobs WHERE kind='scheduled-fixture'") == 185);
+    assert(number(db, "SELECT missed_runs FROM bare_schedules WHERE name='clock-test'") == 2);
+    const bare_schedule_spec changes[] = {
+        {.name = BARE_STR("rollback"), .every_seconds = 1, .job = retention.job},
+        {.name = retention.name, .every_seconds = 59, .job = retention.job},
+    };
+    assert(bare_schedule_tick(db, changes, 2, 200, &queued) == BARE_CONFLICT && queued == 0);
+    assert(number(db, "SELECT count(*) FROM bare_schedules WHERE name='rollback'") == 0);
+    assert(number(db, "SELECT count(*) FROM bare_jobs WHERE kind='scheduled-fixture'") == 2);
+}
+
 static const verified_identity owner = {
     .issuer = {"https://fixture.invalid", sizeof("https://fixture.invalid") - 1},
     .subject = {"owner", 5}, .email = {"owner@example.test", 18},
@@ -183,6 +206,8 @@ static void browser_cases(app_state *state, const bare_app *app, const char *mem
     assert(app_admin_operator(state, 1, true) == BARE_OK);
     expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 200), "Operator console");
     expect_body(request(app, BARE_GET, "/admin/jobs", owner_headers, 1, NULL, 200), "<h1 class=");
+    expect_body(request(app, BARE_GET, "/admin/schedules", owner_headers, 1, NULL, 200), "Recurring jobs");
+    expect_body(request(app, BARE_GET, "/admin/schedules", member_headers, 1, NULL, 404), NULL);
     expect_body(request(app, BARE_GET, "/admin/activity", member_headers, 1, NULL, 404), NULL);
     assert(app_admin_operator(state, 1, false) == BARE_OK);
     expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 404), NULL);
@@ -389,6 +414,7 @@ int main(void)
     bare_checkpoint checkpoint;
     assert(bare_db_checkpoint(state.db, &checkpoint) == BARE_OK);
     assert(checkpoint.frames >= 0 && checkpoint.checkpointed >= 0);
+    schedule_cases(state.db);
     assert(bare_db_close(state.db) == BARE_OK);
     assert(!unlink(path) && !unlink(backup) && !rmdir(directory));
     puts("team: upgrade, failure rollback, restored snapshot, invite-only identity, scope, writes and leases pass");

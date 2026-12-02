@@ -26,6 +26,14 @@ BARE_MAIL_DIR="$PWD/mail" ./build/app worker --once
 
 See [deployment recovery](deployment.md#restore-a-pre-migration-snapshot) to restore a live snapshot.
 
+## Run a recurring job
+
+Set `BARE_SCHEDULE_RETENTION=1` in the worker environment to queue retention at 03:00 UTC every day. Give `BARE_EXPORT_DIR` the same private volume used for exports. The worker polls every ten seconds and `./app schedule status` shows the interval, next UTC epoch, most recent queued slot, and number of skipped slots. With the operator console enabled, visit **Schedules** for the same information formatted in UTC.
+
+Declare another `bare_schedule_spec` alongside the retention example and pass it to `bare_schedule_tick()`. Use a stable name, UTC epoch offset, interval, and normal job descriptor. The first call starts at the next matching slot, including the current second if it matches. Following downtime, a tick queues the newest due slot and counts the earlier skipped slots. The ledger update and job insertion commit together, so concurrent workers and repeated ticks cannot enqueue the same slot twice. Job delivery still uses the normal retry and lease rules. Use a new schedule name when changing the cadence and remove the old declaration from all workers.
+
+[Schedule example](../starters/team/schedules.c) · [Queue and scheduler API](../include/bare_jobs.h)
+
 ## Deliver signed webhooks from the outbox
 
 Call `bare_webhook_enqueue` inside the same transaction as the business change. Provide a topic, a JSON object of up to 3,900 bytes, and a retry limit. The durable job row is the outbox record. The team starter queues create, update, and delete events for public issues when webhook delivery is configured. Events contain the workspace and issue identifiers. They omit titles and other content. [Webhook API](../include/bare_webhook.h)

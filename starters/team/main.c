@@ -5,6 +5,7 @@
 #include "data_jobs.h"
 #include "workspace_controls.h"
 #include "settings.h"
+#include "schedules.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -238,10 +239,30 @@ static bare_status operate(app_state *state, const bare_app *app, const app_sett
         return app_admin_operator(state, strtoll(argv[3], NULL, 10), grant);
     }
 #endif
+    if (argc == 3 && !strcmp(argv[1], "schedule")) {
+        if (!strcmp(argv[2], "status")) return bare_db_read(state->db, NULL, app_schedule_status, NULL);
+        if (!strcmp(argv[2], "tick") && settings->recurring_retention) {
+            size_t enqueued;
+            bare_status status = app_schedule_poll(state, &enqueued);
+            if (status == BARE_OK) printf("%zu\n", enqueued);
+            return status;
+        }
+        return BARE_INVALID;
+    }
     if ((argc == 2 || (argc == 3 && !strcmp(argv[2], "--once"))) && !strcmp(argv[1], "worker")) {
-        const char *directory = settings->mail_directory;
+        time_t next_poll = 0;
         do {
-            bare_status status = app_worker_once(state, directory, export_directory);
+            if (settings->recurring_retention) {
+                struct timespec monotonic;
+                if (clock_gettime(CLOCK_MONOTONIC, &monotonic)) return BARE_IO;
+                if (monotonic.tv_sec >= next_poll) {
+                    bare_status status = app_schedule_poll(state, NULL);
+                    if (status != BARE_OK && status != BARE_BUSY) return status;
+                    if (status == BARE_OK) next_poll = monotonic.tv_sec + 10;
+                    if (status == BARE_BUSY && argc == 3) return status;
+                }
+            }
+            bare_status status = app_worker_once(state, settings->mail_directory, export_directory);
             if (status != BARE_OK && status != BARE_NOT_FOUND && status != BARE_BUSY) return status;
             if (argc == 3) return BARE_OK;
             struct timespec interval = {.tv_nsec = 200000000};
@@ -312,7 +333,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
             fputs("Commands: serve, check, doctor [--probe], version --json, openapi, explain route METHOD PATH --json,\n"
-                  "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs,\n"
+                  "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs, schedule status|tick,\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
                   "  quotas show WORKSPACE, quotas set WORKSPACE ISSUES FILES FILE_BYTES\n"

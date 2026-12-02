@@ -13,7 +13,7 @@ typedef struct {
     bare_s3_options s3;
     unsigned cache_kib;
     app_mail_mode mail_mode;
-    bool standalone, secure_cookie, log_requests, admin, link;
+    bool standalone, secure_cookie, log_requests, admin, link, recurring_retention;
 } app_settings;
 
 const char *app_environment(const char *name, const char *fallback);

@@ -1,8 +1,10 @@
 #include "app.h"
 #include "bare_debug.h"
+#include "schedules.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define FIELD(key, text) {.name = (key), .value = (text)}
 #define MARKUP(key, text) {.name = (key), .value = (text), .trusted_html = true}
@@ -237,6 +239,52 @@ bare_response *web_admin_jobs(bare_request *request)
     const bare_html_field fields[] = {MARKUP("jobs", jobs),
         FIELD("empty", view.jobs.length ? BARE_STR("") : BARE_STR("No jobs in the queue."))};
     return admin_page(request, "admin_jobs", fields, COUNT(fields));
+}
+
+static bare_str utc_time(char out[24], bare_value value)
+{
+    time_t time = (time_t)value.i64;
+    struct tm utc;
+    if (value.type == BARE_NULL || !gmtime_r(&time, &utc)) return BARE_STR("—");
+    size_t count = strftime(out, 24, "%Y-%m-%d %H:%M UTC", &utc);
+    return count ? (bare_str){out, count} : BARE_STR("—");
+}
+
+static bare_status schedule_row(const bare_row *row, void *context)
+{
+    char every[24], next[24], last[24], missed[24];
+    const bare_html_field fields[] = {
+        FIELD("name", bare_row_get(row, 0).bytes),
+        FIELD("interval", number(every, (uint64_t)bare_row_get(row, 1).i64)),
+        FIELD("next", utc_time(next, bare_row_get(row, 2))),
+        FIELD("last", utc_time(last, bare_row_get(row, 3))),
+        FIELD("missed", number(missed, (uint64_t)bare_row_get(row, 4).i64)),
+    };
+    return append_row(context, "admin_schedule", fields, COUNT(fields));
+}
+
+static bare_status load_schedules(bare_tx *tx, void *context)
+{
+    dashboard *view = context;
+    bare_status status = operator_allowed(tx, view->operator_id);
+    return status == BARE_OK ? app_schedule_rows(tx, schedule_row, &view->jobs) : status;
+}
+
+bare_response *web_admin_schedules(bare_request *request)
+{
+    dashboard view;
+    bare_status status = begin_view(request, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    view.jobs = make_rows(request);
+    if (!view.jobs.data) return web_error(request, BARE_INTERNAL);
+    app_state *app = bare_request_app_context(request);
+    status = bare_db_read(app->db, request, load_schedules, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    const bare_html_field fields[] = {
+        MARKUP("rows", ((bare_str){view.jobs.data, view.jobs.length})),
+        FIELD("empty", view.jobs.length ? BARE_STR("") : BARE_STR("No schedules have been registered by a worker.")),
+    };
+    return admin_page(request, "admin_schedules", fields, COUNT(fields));
 }
 
 typedef struct { int64_t operator_id, job_id, now; } retry_job;

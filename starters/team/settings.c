@@ -91,6 +91,7 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_STANDALONE", false, &out->standalone)) return "BARE_STANDALONE must be 0 or 1";
     if (!flag("BARE_ADMIN", false, &out->admin)) return "BARE_ADMIN must be 0 or 1";
     if (!flag("BARE_ACCOUNT_LINK", false, &out->link)) return "BARE_ACCOUNT_LINK must be 0 or 1";
+    if (!flag("BARE_SCHEDULE_RETENTION", false, &out->recurring_retention)) return "BARE_SCHEDULE_RETENTION must be 0 or 1";
     if (!decimal(app_environment("BARE_DB_CACHE_KIB", "512"), 65536, &out->cache_kib))
         return "BARE_DB_CACHE_KIB must be an integer from 0 to 65536";
     if (strcmp(out->locale, "en") && strcmp(out->locale, "de")) return "BARE_LOCALE must be en or de";
@@ -243,6 +244,7 @@ bare_status app_doctor(const app_settings *settings, app_state *state, bool prob
     if (settings->link) puts("account linking configured • Also register /oauth2-link/callback and verify fresh auth_time.");
     printf("invitation mail %s\n", settings->mail_mode == MAIL_SMTP ? "smtp" : settings->mail_mode == MAIL_CAPTURE ? "capture" : "off");
     printf("workspace storage %s\n", state->s3.put ? "s3" : settings->file_directory ? "local" : "off");
+    printf("nightly retention %s\n", settings->recurring_retention ? "configured" : "off");
     printf("HTTPS webhook %s\n", state->webhooks.send ? "configured" : "off");
     bool smtp = !probe || settings->mail_mode != MAIL_SMTP || bare_curl_smtp_check(&settings->smtp) == BARE_OK;
     bool s3 = !probe || !state->s3.put || probe_s3(&state->s3);

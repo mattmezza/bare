@@ -1,0 +1,13 @@
+<h1 class="text-3xl font-semibold">Recurring jobs</h1>
+<p class="mt-2 text-sm text-slate-600">The worker queues the most recent due run. Missed counts earlier intervals skipped after downtime.</p>
+<div class="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+  <table class="w-full text-left">
+    <thead class="bg-slate-50 text-sm">
+      <tr><th class="p-3" scope="col">Schedule</th><th class="p-3" scope="col">Every</th>
+      <th class="p-3" scope="col">Next slot</th><th class="p-3" scope="col">Last queued</th>
+      <th class="p-3" scope="col">Missed</th></tr>
+    </thead>
+    <tbody>{{{rows}}}</tbody>
+  </table>
+  <p class="empty:hidden px-3 py-4 text-sm text-slate-600">{{empty}}</p>
+</div>

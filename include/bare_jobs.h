@@ -29,6 +29,22 @@ bare_status bare_job_fail(bare_db *, int64_t now, const bare_job *);
  * if unavailable or the lifetime cap of 30 attempts is exhausted. */
 bare_status bare_job_retry(bare_tx *, int64_t id, int64_t now);
 
+typedef struct {
+    bare_str name;            /* Stable ASCII identifier, up to 64 bytes. */
+    unsigned every_seconds;   /* From 1 second to 366 days. */
+    unsigned offset_seconds;  /* UTC epoch offset, smaller than the interval. */
+    bare_job_input job;       /* The scheduler sets available_at to the due slot. */
+} bare_schedule_spec;
+
+/* Call from a scheduler or worker with the app's UTC clock. Copies arguments
+ * synchronously. Each tick registers up to 64 declarations and enqueues the
+ * newest due slot per declaration in one transaction. Earlier missed slots
+ * are counted and skipped. A persisted name keeps its original cadence.
+ * The starter migration defines the schedule ledger. Safe across processes.
+ * On success enqueued, if supplied, receives the number of new queue rows. */
+bare_status bare_schedule_tick(bare_db *, const bare_schedule_spec *, size_t count,
+                               int64_t now, size_t *enqueued);
+
 typedef int64_t (*bare_clock_now)(void *context);
 typedef struct { bare_clock_now now; void *context; } bare_clock;
 int64_t bare_clock_system(void *context);
