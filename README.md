@@ -6,7 +6,7 @@
 
 The static team starter handled 2,016 authenticated requests/s with 7.44 ms p99 and 6.90 MiB peak sampled RSS in a mixed htmx and JSON workload. [Benchmark and raw results](docs/performance.md)
 
-[Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://matteo.merola.co/bare/) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
+[Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://matteo.merola.co/bare/) · [Design and C17](docs/architecture.md) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
 
 ## Contents
 
@@ -28,18 +28,18 @@ Download the Linux bundle for the target machine. These musl builds include SQLi
 
 | Download | Use it for |
 | --- | --- |
-| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
-| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
-| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
-| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-source.tar.gz) | The complete tagged framework source |
-| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.3.0/SHA256SUMS) | Verify the downloaded archives |
+| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.4.0/bare-0.4.0-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
+| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.4.0/bare-0.4.0-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
+| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.4.0/bare-0.4.0-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
+| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.4.0/bare-0.4.0-source.tar.gz) | The complete tagged framework source |
+| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.4.0/SHA256SUMS) | Verify the downloaded archives |
 
 After downloading the matching archive and `SHA256SUMS`, check the selected file. These commands use amd64.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf bare-0.3.0-linux-amd64.tar.gz
-cd bare-0.3.0-linux-amd64
+tar -xzf bare-0.4.0-linux-amd64.tar.gz
+cd bare-0.4.0-linux-amd64
 
 install -d -m 700 data
 export BARE_DB="$PWD/data/demo.db"

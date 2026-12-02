@@ -1,8 +1,8 @@
 # bare release notes
 
-## Current development
+## 0.4.0
 
-The starter now lists and revokes an operator's workspace-scoped API credentials. Removing a member revokes their workspace tokens in the same transaction. The new migration adds an index and preserves previously issued credentials until they expire or are revoked. The documentation site adds worked guides, searchable code examples, and plain-text copies.
+Operators can list and revoke API credentials by workspace and user. Removing a member revokes their workspace tokens in the same transaction. The new migration adds an index and preserves previously issued credentials until they expire or are revoked. The documentation site adds worked guides, searchable code examples, and plain-text copies.
 
 The static starter's peak sampled RSS fell from 9.04 MiB to 6.90 MiB in the same 20,000-issue workload. [Credential operations](deployment.md#rotate-and-revoke-an-api-credential) · [Benchmark](performance.md)
 
@@ -77,12 +77,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.3.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.4.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.3.0 -f publish=false
+gh workflow run release.yml -f tag=v0.4.0 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)

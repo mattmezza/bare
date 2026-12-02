@@ -30,7 +30,7 @@ curl -i -X PATCH "$url/api/workspaces/demo/issues/first" \
   --data '{"title":"Finish the issue editor","private":false}'
 ```
 
-The route binds `demo` and `first` from the URL, and binds `title` and `private` from the JSON body. Supplying `private: false` asks the service to make that issue public. Omitting `private` keeps its current setting. The owner or an admin may change that setting. Try the same request with `"private":0` to see a field-level 422, or replace the workspace slug with one outside the token scope to see a 404 for a validly formed edit.
+The route binds `demo` and `first` from the URL, and binds `title` and `private` from the JSON body. Supplying `private: false` asks the service to make that issue public. Omitting `private` keeps its current setting. Only the workspace owner may change that setting on an existing issue. Try the same request with `"private":0` to see a field-level 422, or replace the workspace slug with one outside the token scope to see a 404 for a validly formed edit.
 
 ## Follow the edit in a browser
 

@@ -41,10 +41,15 @@ PY
         > "$output/$name-linux-$machine.tar.gz"
 done
 
+evidence=docs/evidence/memory-workload.json
+if [[ -f $evidence ]]; then
+    install -m 0644 "$evidence" "$output/memory-workload.json"
+fi
+
 (
     cd "$output"
     files=("$name"-*.tar.gz)
-    for evidence in benchmark.json agent-exercise.patch; do
+    for evidence in benchmark.json memory-workload.json agent-exercise.patch; do
         if [[ -f $evidence ]]; then files+=("$evidence"); fi
     done
     sha256sum "${files[@]}" > SHA256SUMS

@@ -4,7 +4,7 @@ description: Learn how a JSON contract becomes a typed C binder, field-level 422
 
 # Validate input with contracts
 
-An input contract is the list of things a caller may send and the rules each value has to satisfy. For an issue edit, think “take the workspace and issue ID from the URL, require a title of 1–80 bytes that contains visible text, and optionally accept a true or false privacy setting.” Write those rules in `contracts.json`. Your C handler then asks for a clean, typed record and can read each member directly.
+An input contract is the list of things a caller may send and the rules each value has to satisfy. For an issue edit, take the workspace and issue ID from the URL, require a title of 1–80 bytes that passes the blank check, and optionally accept a true or false privacy setting. Write those rules in `contracts.json`. Your C handler then asks for a clean, typed record and can read each member directly.
 
 <ol class="flow" aria-label="Contract workflow">
   <li><strong>Declare</strong><span>Give each field a name, source, type and rules in contracts.json.</span></li>
