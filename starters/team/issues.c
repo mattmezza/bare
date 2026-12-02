@@ -89,6 +89,32 @@ static bare_status read_list_row(const bare_row *row, void *context)
     return read_issue(row, &list->issues[list->count++]);
 }
 
+static bare_status search_issues(bare_tx *tx, issue_list *list, const bare_value *filters)
+{
+    bare_str query = list->input->q;
+    char phrase[162] = "\"";
+    size_t length = 1;
+    for (size_t i = 0; i < query.len; ++i) {
+        unsigned char c = (unsigned char)query.data[i];
+        if (c < 32 || c == 127) return BARE_BAD_INPUT;
+        if (c == '"') phrase[length++] = '"';
+        phrase[length++] = (char)c;
+    }
+    phrase[length++] = '"';
+    const bare_value values[] = {filters[0], filters[1], filters[2], filters[3], filters[4], filters[5],
+                                  bare_text((bare_str){phrase, length})};
+#define SEARCH_SELECT \
+    "SELECT i.workspace,i.slug,i.title,i.status,i.author_id,i.private,i.priority" \
+    " FROM issue_search JOIN issues i ON i.rowid=issue_search.rowid" \
+    " WHERE issue_search MATCH ?7 AND i.workspace=?1 AND (i.private=0 OR i.author_id=?2 OR ?3=1)" \
+    " AND (?5='' OR i.status=?5)"
+    const char *sql = app_equals(list->input->sort, "-slug") ?
+        SEARCH_SELECT " AND (?4='' OR i.slug<?4) ORDER BY i.slug DESC LIMIT ?6" :
+        SEARCH_SELECT " AND i.slug>?4 ORDER BY i.slug LIMIT ?6";
+#undef SEARCH_SELECT
+    return bare_tx_query(tx, sql, values, 7, read_list_row, list);
+}
+
 static bare_status list_tx(bare_tx *tx, void *context)
 {
     issue_list *list = context;
@@ -99,6 +125,7 @@ static bare_status list_tx(bare_tx *tx, void *context)
     const bare_value values[] = {bare_text(input->workspace_id), bare_i64(list->identity->user_id),
         bare_i64(role >= ROLE_ADMIN), bare_text(input->after), bare_text(input->status),
         bare_i64((int64_t)list->limit)};
+    if (input->has_q) return search_issues(tx, list, values);
     const char *sql = app_equals(input->sort, "-slug") ?
         "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
         " WHERE workspace=?1 AND (private=0 OR author_id=?2 OR ?3=1)"

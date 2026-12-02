@@ -12,6 +12,7 @@
     "after": {"type": "text", "max": 40, "source": "query", "required": false, "format": "slug"},
     "limit": {"type": "i64", "source": "query", "required": false, "min": 1, "max": 50},
     "sort": {"type": "text", "max": 8, "source": "query", "required": false, "choices": ["slug", "-slug"]},
+    "q": {"type": "text", "max": 80, "min": 1, "source": "query", "required": false, "nonblank": true},
     "status": {"type": "text", "max": 8, "source": "query", "required": false, "choices": ["draft", "open"]}
   }},
   "issue_update_input": {"kind": "input", "fields": {

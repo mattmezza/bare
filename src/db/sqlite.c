@@ -143,6 +143,8 @@ static int authorizer(void *argument, int operation, const char *first, const ch
     switch (operation) {
     case SQLITE_TRANSACTION: return conn->transaction_control ? SQLITE_OK : SQLITE_DENY;
     case SQLITE_PRAGMA:
+        /* SQLite's FTS5 backend consults the read-only database version. */
+        if (first && !second && !sqlite3_stricmp(first, "data_version")) return SQLITE_OK;
         return conn->migration_sql && first && !sqlite3_stricmp(first, "quick_check")
             ? SQLITE_OK : SQLITE_DENY;
     case SQLITE_SAVEPOINT: case SQLITE_ATTACH: case SQLITE_DETACH:

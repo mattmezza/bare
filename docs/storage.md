@@ -25,3 +25,9 @@ BARE_MAIL_DIR="$PWD/mail" ./build/app worker --once
 ```
 
 See [deployment recovery](deployment.md#restore-a-pre-migration-snapshot) to restore a live snapshot.
+
+## Search workspace issues
+
+The starter builds SQLite with FTS5 and indexes issue titles. The migration rebuilds the index from existing issues and installs triggers for inserts, title edits, and deletes. The shared issue service filters by workspace, role, and issue visibility before it applies the cursor and page limit.
+
+Enter a phrase in **Search issue titles**, or call `GET /api/workspaces/acme/issues?q=release+notes&limit=10` with a workspace bearer token. Search treats punctuation and words as literal phrase input. Slug ordering and the `after` cursor work with or without a search. [Query implementation](../starters/team/issues.c) · [SQLite FTS5](https://www.sqlite.org/fts5.html)

@@ -32,7 +32,7 @@ static bare_status old_rows(bare_tx *tx, void *context)
         "('acme','legacy','Legacy',1,0,'open'),"
         "('acme','private-draft','Confidential',1,1,'draft'),"
         "('acme','public-draft','Public',1,0,'draft'),"
-        "('other','foreign-draft','Foreign',2,0,'draft')", NULL, 0, NULL);
+        "('other','foreign-draft','Foreign Confidential',2,0,'draft')", NULL, 0, NULL);
 }
 
 static bare_test_response request(const bare_app *app, bare_method method, const char *path,
@@ -298,10 +298,6 @@ int main(void)
     assert(app_digest(app_string(duplicate), linking.digest));
     assert(app_link_account(&state, NULL, &linking, &second_account, owner_session) == BARE_CONFLICT);
     assert(app_sign_in(&state, NULL, &second_account, (bare_str){0}, owner_session, workspace) == BARE_OK);
-#ifndef BARE_API_ONLY
-    browser_cases(&state, &app, member_session, owner_session);
-#endif
-
     char raw[65], owner_bearer[80], member_bearer[80];
     assert(app_token(&state, BARE_STR("acme"), 1, raw) == BARE_OK);
     snprintf(owner_bearer, sizeof(owner_bearer), "Bearer %s", raw);
@@ -315,6 +311,15 @@ int main(void)
     expect_body(response, "public-draft");
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?limit=1&sort=-slug",
                         member, 2, NULL, 200), "public-draft");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Legacy", member, 2, NULL, 200), "legacy");
+    response = request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Confidential", member, 2, NULL, 200);
+    assert(!strstr(response.body.data, "private-draft") && !strstr(response.body.data, "foreign-draft"));
+    expect_body(response, "[]");
+    response = request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Confidential", authorized, 2, NULL, 200);
+    assert(!strstr(response.body.data, "foreign-draft"));
+    expect_body(response, "private-draft");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=%22Public%22&status=draft&limit=1",
+                        member, 2, NULL, 200), "public-draft");
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?sort=other",
                         member, 2, NULL, 422), NULL);
     expect_body(request(&app, BARE_GET, private_path, member, 2, NULL, 404), NULL);
@@ -322,8 +327,13 @@ int main(void)
     expect_body(request(&app, BARE_GET, "/api/workspaces/other/issues", authorized, 2, NULL, 404), NULL);
     expect_body(request(&app, BARE_PATCH, "/api/workspaces/other/issues/foreign-draft", authorized, 2,
                         "{\"title\":\"No\"}", 404), NULL);
+#ifndef BARE_API_ONLY
+    browser_cases(&state, &app, member_session, owner_session);
+#endif
     validation_cases(&app, authorized);
     expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":\"Updated\"}", 200), "Updated");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Confidential", authorized, 2, NULL, 200), "[]");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Updated", authorized, 2, NULL, 200), "private-draft");
     expect_body(request(&app, BARE_POST, "/api/workspaces/acme/issues", member, 2,
                         "{\"issue_id\":\"invited\",\"title\":\"Hello\"}", 200), "invited");
     expect_body(request(&app, BARE_PATCH, "/api/workspaces/acme/issues/invited", member, 2,

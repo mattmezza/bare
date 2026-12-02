@@ -234,6 +234,23 @@ bare_response *web_home(bare_request *request)
     return full(request, 200, title, "home", fields, COUNT(fields));
 }
 
+static bare_str issue_search_query(bare_str query, char output[244])
+{
+    size_t length = 0;
+    if (query.len) {
+        memcpy(output, "&q=", 3);
+        length = 3;
+    }
+    static const char digits[] = "0123456789ABCDEF";
+    for (size_t i = 0; i < query.len; ++i) {
+        unsigned char byte = (unsigned char)query.data[i];
+        output[length++] = '%';
+        output[length++] = digits[byte >> 4];
+        output[length++] = digits[byte & 15];
+    }
+    return (bare_str){output, length};
+}
+
 bare_response *web_list(bare_request *request)
 {
     issue_list_input input;
@@ -258,12 +275,14 @@ bare_response *web_list(bare_request *request)
     size_t limit = input.has_limit ? (size_t)input.limit : COUNT(issues);
     if (count && count == limit) {
         char limit_text[24];
+        char search_query[244];
         snprintf(limit_text, sizeof(limit_text), "%zu", limit);
         const char *filter = !input.has_status ? "" : app_equals(input.status, "open") ?
             "&status=open" : "&status=draft";
         const bare_html_field fields[] = {FIELD("workspace", input.workspace_id),
             FIELD("after", issues[count - 1].value.issue_id), FIELD("limit", app_string(limit_text)),
             FIELD("status_query", app_string(filter)),
+            FIELD("search_query", issue_search_query(input.q, search_query)),
             FIELD("sort_query", app_string(app_equals(input.sort, "-slug") ? "&sort=-slug" : ""))};
         status = web_view(request, "next_page", fields, COUNT(fields), &next);
         if (status != BARE_OK) return web_error(request, status);
@@ -276,6 +295,7 @@ bare_response *web_list(bare_request *request)
         if (status != BARE_OK) return web_error(request, status);
     }
     const bare_html_field fields[] = {FIELD("heading", title), FIELD("workspace", input.workspace_id),
+        FIELD("search", input.q),
         FIELD("csrf", app_string(identity->csrf)), MARKUP("items", ((bare_str){rendered.data, rendered.length})),
         MARKUP("next_page", next), MARKUP("file_nav", file_nav)};
     return full(request, 200, title, "list", fields, COUNT(fields));

@@ -56,7 +56,9 @@ $(BUILD)/yyjson.o: $(BUILD)/deps/yyjson/.sha256
 $(BUILD)/db/sqlite.o: $(BUILD)/deps/sqlite/.sha256
 $(BUILD)/sqlite3.o: $(BUILD)/deps/sqlite/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -DSQLITE_THREADSAFE=2 -DSQLITE_OMIT_LOAD_EXTENSION \
-	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
+	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -DSQLITE_ENABLE_FTS5 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
+
+$(BUILD)/sqlite3.o: Makefile
 
 EVENT_ARCHIVE = $(BUILD)/deps/$(EVENT_VARIANT)/build/lib/libevent.a
 $(EVENT_ARCHIVE): tools/libevent.py tools/dependencies.py third_party/versions.json $(wildcard third_party/libevent-*.patch) | $(BUILD)
