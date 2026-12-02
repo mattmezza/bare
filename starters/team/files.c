@@ -1,6 +1,7 @@
 #include "app.h"
 #include "bare_files.h"
 #include "embedded.h"
+#include "storage_jobs.h"
 #include "workspace_controls.h"
 
 #include <inttypes.h>
@@ -11,12 +12,14 @@
 typedef struct {
     char slug[41], key[65];
     int64_t author, bytes;
+    bool remote;
 } file_record;
 
 typedef struct {
     const actor *identity;
     bare_str workspace, slug;
     file_record record;
+    int64_t now;
 } file_query;
 
 static bare_status record_row(const bare_row *row, void *context)
@@ -25,13 +28,14 @@ static bare_status record_row(const bare_row *row, void *context)
     bare_status status = app_copy_column(row, 0, record->key, sizeof(record->key));
     record->author = bare_row_get(row, 1).i64;
     record->bytes = bare_row_get(row, 2).i64;
+    record->remote = app_equals(bare_row_get(row, 3).bytes, "s3");
     return status;
 }
 
 static bare_status find_record(bare_tx *tx, file_query *query)
 {
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug)};
-    bare_status status = bare_tx_query(tx, "SELECT storage_key,author_id,bytes FROM workspace_files"
+    bare_status status = bare_tx_query(tx, "SELECT storage_key,author_id,bytes,backend FROM workspace_files"
                                      " WHERE workspace=?1 AND slug=?2", values, 2, record_row, &query->record);
     return status == BARE_OK && !query->record.author ? BARE_NOT_FOUND : status;
 }
@@ -52,9 +56,13 @@ static bare_status create_record(bare_tx *tx, void *context)
     if (status == BARE_OK) status = app_quota_file(tx, query->workspace, query->record.bytes);
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug),
-        bare_text(app_string(query->record.key)), bare_i64(query->identity->user_id), bare_i64(query->record.bytes)};
-    return bare_tx_exec(tx, "INSERT INTO workspace_files(workspace,slug,storage_key,author_id,bytes)"
-                        " VALUES(?1,?2,?3,?4,?5)", values, 5, NULL);
+        bare_text(app_string(query->record.key)), bare_i64(query->identity->user_id), bare_i64(query->record.bytes),
+        bare_text(app_string(query->record.remote ? "s3" : "local"))};
+    status = bare_tx_exec(tx, "INSERT INTO workspace_files(workspace,slug,storage_key,author_id,bytes,backend)"
+                          " VALUES(?1,?2,?3,?4,?5,?6)", values, 6, NULL);
+    if (status == BARE_OK && query->record.remote)
+        status = app_storage_cancel_cleanup(tx, app_string(query->record.key));
+    return status;
 }
 
 static bare_status check_create(bare_tx *tx, void *context)
@@ -82,16 +90,20 @@ static bare_status remove_record(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     if (!can_remove(query->identity, role, query->record.author)) return BARE_NOT_FOUND;
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug)};
-    return bare_tx_exec(tx, "DELETE FROM workspace_files WHERE workspace=?1 AND slug=?2", values, 2, NULL);
+    status = bare_tx_exec(tx, "DELETE FROM workspace_files WHERE workspace=?1 AND slug=?2", values, 2, NULL);
+    if (status == BARE_OK && query->record.remote)
+        status = app_storage_enqueue_delete(tx, app_string(query->record.key), query->now);
+    return status;
 }
 
 static bare_status file_request(bare_request *request, const app_state *app, file_query *query)
 {
-    if (!app->files) return BARE_NOT_FOUND;
+    if (!app_files_enabled(app)) return BARE_NOT_FOUND;
     file_input input;
     bare_status status = file_input_bind(request, &input);
     if (status != BARE_OK || !app_slug(input.file_id)) return BARE_BAD_INPUT;
-    *query = (file_query){.identity = bare_request_actor(request), .workspace = input.workspace_id, .slug = input.file_id};
+    *query = (file_query){.identity = bare_request_actor(request), .workspace = input.workspace_id,
+                         .slug = input.file_id, .now = app_now(app)};
     return BARE_OK;
 }
 
@@ -117,6 +129,30 @@ static void remove_blob(app_state *app, bare_str key)
         fputs("Unable to remove a detached workspace file. Inspect the storage volume.\n", stderr);
 }
 
+static bare_status reserve_remote_upload(bare_tx *tx, void *context)
+{
+    file_query *query = context;
+    return app_storage_enqueue_delete(tx, app_string(query->record.key), query->now + 120);
+}
+
+static bare_status upload_contents(bare_request *request, const bare_part *part,
+                                   const bare_blob_driver *storage, bare_str key)
+{
+    return part ? bare_part_to_blob(part, storage, key) : bare_upload_to_blob(request, storage, key);
+}
+
+static bare_status upload_remote(bare_request *request, app_state *app, file_query *query, const bare_part *part)
+{
+    if (!app_storage_admit(app)) return BARE_BUSY;
+    bare_status status = bare_db_write(app->db, request, reserve_remote_upload, query);
+    if (status == BARE_OK) {
+        status = upload_contents(request, part, &app->s3, app_string(query->record.key));
+        if (status == BARE_FORBIDDEN || status == BARE_NOT_FOUND) status = BARE_IO;
+    }
+    app_storage_release(app);
+    return status == BARE_OK ? bare_db_write(app->db, request, create_record, query) : status;
+}
+
 static bare_status publish_upload(bare_request *request, app_state *app, file_query *query,
                                   const bare_part *part)
 {
@@ -130,9 +166,13 @@ static bare_status publish_upload(bare_request *request, app_state *app, file_qu
     bare_status status = bare_db_read(app->db, request, check_create, query);
     if (status == BARE_OK) status = app_secret(query->record.key);
     if (status != BARE_OK) return status;
+    if (app->s3.put) {
+        query->record.remote = true;
+        return upload_remote(request, app, query, part);
+    }
     bare_str key = app_string(query->record.key);
     bare_blob_driver storage = bare_local_blobs_interface(app->files);
-    status = part ? bare_part_to_blob(part, &storage, key) : bare_upload_to_blob(request, &storage, key);
+    status = upload_contents(request, part, &storage, key);
     if (status == BARE_OK) status = bare_db_write(app->db, request, create_record, query);
     if (status != BARE_OK) remove_blob(app, key);
     return status;
@@ -154,7 +194,13 @@ bare_response *files_download(bare_request *request)
     bare_status status = file_request(request, app, &query);
     if (status == BARE_OK) status = bare_db_read(app->db, request, load_record, &query);
     int fd;
-    if (status == BARE_OK) status = bare_local_blob_open(app->files, app_string(query.record.key), &fd);
+    if (status == BARE_OK) {
+        bare_str key = app_string(query.record.key);
+        if (query.record.remote) {
+            status = app_storage_download(app, request, key, (size_t)query.record.bytes, &fd);
+            if (status == BARE_FORBIDDEN || status == BARE_NOT_FOUND) status = BARE_IO;
+        } else status = app->files ? bare_local_blob_open(app->files, key, &fd) : BARE_IO;
+    }
     if (status != BARE_OK) return bare_error(request, status);
     char name[45], etag[67];
     snprintf(name, sizeof(name), "%.*s.bin", (int)query.slug.len, query.slug.data);
@@ -165,7 +211,7 @@ bare_response *files_download(bare_request *request)
 static bare_status delete_blob(bare_request *request, app_state *app, file_query *query)
 {
     bare_status status = bare_db_write(app->db, request, remove_record, query);
-    if (status == BARE_OK) remove_blob(app, app_string(query->record.key));
+    if (status == BARE_OK && !query->record.remote) remove_blob(app, app_string(query->record.key));
     return status;
 }
 
@@ -212,7 +258,7 @@ static bare_status load_list(bare_tx *tx, void *context)
 static bare_status list_files(bare_request *request, listing *list)
 {
     app_state *app = bare_request_app_context(request);
-    if (!app->files) return BARE_NOT_FOUND;
+    if (!app_files_enabled(app)) return BARE_NOT_FOUND;
     list->identity = bare_request_actor(request);
     bare_status status = file_list_input_bind(request, &list->input);
     if (status != BARE_OK) return status;
@@ -331,7 +377,7 @@ static bare_status text_part(const bare_multipart *form, const char *name, char 
 bare_response *web_file_form(bare_request *request)
 {
     app_state *app = bare_request_app_context(request);
-    if (!app->files) return web_error(request, BARE_NOT_FOUND);
+    if (!app_files_enabled(app)) return web_error(request, BARE_NOT_FOUND);
     workspace_input input;
     bare_status status = workspace_input_bind(request, &input);
     const bare_multipart *form = NULL;
@@ -347,7 +393,7 @@ bare_response *web_file_form(bare_request *request)
     const actor *identity = bare_request_actor(request);
     if (!app_csrf(identity, token)) return web_error(request, BARE_FORBIDDEN);
     if (!app_slug(slug)) return web_error(request, BARE_BAD_INPUT);
-    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = slug};
+    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = slug, .now = app_now(app)};
     status = publish_upload(request, app, &query, upload);
     if (status != BARE_OK) return web_error(request, status);
     char path[80];
@@ -358,13 +404,13 @@ bare_response *web_file_form(bare_request *request)
 bare_response *web_file_delete(bare_request *request)
 {
     app_state *app = bare_request_app_context(request);
-    if (!app->files) return web_error(request, BARE_NOT_FOUND);
+    if (!app_files_enabled(app)) return web_error(request, BARE_NOT_FOUND);
     file_delete_input input;
     bare_status status = file_delete_input_bind(request, &input);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
     if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
-    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = input.file_id};
+    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = input.file_id, .now = app_now(app)};
     status = delete_blob(request, app, &query);
     if (status != BARE_OK) return web_error(request, status);
     char path[80];

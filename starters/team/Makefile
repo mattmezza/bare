@@ -16,7 +16,7 @@ override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
-SOURCES = common.c identity.c issues.c api.c files.c routes.c worker.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
+SOURCES = common.c settings.c identity.c invite_mail.c issues.c api.c files.c storage_jobs.c routes.c worker.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
 GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c
 MIGRATIONS = $(wildcard migrations/*.sql migrations/steps.json)
 TEMPLATES = $(wildcard templates/*.html features/*/*.html)

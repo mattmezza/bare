@@ -193,6 +193,13 @@ bare_status bare_blob_get(const bare_blob_driver *driver, const bare_request *re
     return driver->get(driver->context, request, key, sink, context);
 }
 
+bare_status bare_blob_remove(const bare_blob_driver *driver, const bare_request *request, bare_str key)
+{
+    if (!driver || !driver->remove || !blob_key(key)) return BARE_INVALID;
+    if (stop(request)) return BARE_CANCELLED;
+    return driver->remove(driver->context, request, key);
+}
+
 bare_status bare_local_blobs_open(const char *directory, size_t max_bytes, bare_local_blobs **out)
 {
     if (!out) return BARE_INVALID;
@@ -320,9 +327,16 @@ static bare_status local_get(void *handle, const bare_request *request, bare_str
     return status;
 }
 
+static bare_status local_remove(void *context, const bare_request *request, bare_str key)
+{
+    (void)request;
+    return bare_local_blob_remove(context, key);
+}
+
 bare_blob_driver bare_local_blobs_interface(bare_local_blobs *local)
 {
-    return (bare_blob_driver){local, local_put, local_get, local->max_bytes};
+    return (bare_blob_driver){.context = local, .put = local_put, .get = local_get,
+        .max_bytes = local->max_bytes, .remove = local_remove};
 }
 
 static bool mail_header(bare_str header, size_t limit)
@@ -333,6 +347,19 @@ static bool mail_header(bare_str header, size_t limit)
         if (c < 32 || c == 127) return false;
     }
     return true;
+}
+
+bool bare_mail_address(bare_str value)
+{
+    if (!value.data || value.len < 3 || value.len > 254) return false;
+    bool at = false;
+    for (size_t i = 0; i < value.len; ++i) {
+        char ch = value.data[i];
+        if (ch == '@' && !at && i && i + 1 < value.len) at = true;
+        else if (!ch || !strchr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+_-", ch))
+            return false;
+    }
+    return at;
 }
 
 bare_status bare_mail_send(const bare_mail_driver *driver, const bare_request *request, const bare_mail *mail)
@@ -357,6 +384,12 @@ bare_status bare_curl_smtp(const bare_curl_endpoint *options, bare_mail_driver *
 {
     (void)options;
     if (driver) *driver = (bare_mail_driver){0};
+    return BARE_INVALID;
+}
+
+bare_status bare_curl_smtp_check(const bare_curl_endpoint *options)
+{
+    (void)options;
     return BARE_INVALID;
 }
 

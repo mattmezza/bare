@@ -239,6 +239,7 @@ def main():
     new.add_argument("--starter", default="team", choices=("team",))
     build = subs.add_parser("build")
     build.add_argument("--profile", default="native", choices=("native", "api", "static"))
+    build.add_argument("--network", action="store_true", help="include SMTP, S3 and HTTPS webhook drivers")
     for verb in ("check", "test"):
         command = subs.add_parser(verb)
         command.add_argument("--profile", default="native", choices=("native", "api"))
@@ -248,6 +249,9 @@ def main():
     explain.add_argument("path")
     explain.add_argument("--json", action="store_true")
     subs.add_parser("dev")
+    doctor = subs.add_parser("doctor")
+    doctor.add_argument("--profile", default="native", choices=("native", "api", "static"))
+    doctor.add_argument("--probe", action="store_true", help="check the configured SMTP relay and S3 bucket")
     skill = subs.add_parser("skill")
     skill.add_argument("action", choices=("install",))
     schema = subs.add_parser("schema")
@@ -278,14 +282,24 @@ def main():
         dev(folder)
         return
     profile = getattr(args, "profile", "native")
-    if profile == "static":
-        invoke("bash", str(ROOT / "tools/static.sh"), str(folder))
-        return
     out = folder / "build" if folder != ROOT / "starters/team" else ROOT / "build/team"
     if profile == "api":
         out = out / "api"
+    if args.verb == "doctor":
+        if profile == "static":
+            out = folder / "build/static"
+        app = out / "app"
+        if not app.is_file():
+            raise SystemExit(f"Build the app first with 'bare build --profile {profile}'.")
+        invoke(str(app), "doctor", *(("--probe",) if args.probe else ()), cwd=folder)
+        return
+    if profile == "static":
+        env = dict(os.environ, BARE_STATIC_NETWORK="1") if getattr(args, "network", False) else None
+        invoke("bash", str(ROOT / "tools/static.sh"), str(folder), env=env)
+        return
     target = args.verb if args.verb in ("check", "test") else "all"
-    make(folder, out, target, profile=profile, extra=("DEV=0", "TESTING=0"),
+    drivers = ("NETWORK=1",) if getattr(args, "network", False) else ()
+    make(folder, out, target, profile=profile, extra=("DEV=0", "TESTING=0", *drivers),
          stdout=sys.stderr if args.verb == "explain" else None)
     if args.verb == "explain":
         invoke(str(out / "app"), "explain", args.kind, args.method, args.path, "--json", cwd=folder)

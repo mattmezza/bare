@@ -27,6 +27,7 @@ typedef struct {
     bare_status (*put)(void *, const bare_request *, bare_str key, size_t, bare_blob_source, void *);
     bare_status (*get)(void *, const bare_request *, bare_str key, bare_blob_sink, void *);
     size_t max_bytes;
+    bare_status (*remove)(void *, const bare_request *, bare_str key);
 } bare_blob_driver;
 
 typedef struct bare_local_blobs bare_local_blobs;
@@ -37,6 +38,8 @@ bare_status bare_blob_put(const bare_blob_driver *, const bare_request *, bare_s
                            bare_blob_source, void *);
 bare_status bare_blob_get(const bare_blob_driver *, const bare_request *, bare_str key,
                            bare_blob_sink, void *);
+/* Remove can be retried. A missing object may return BARE_NOT_FOUND. */
+bare_status bare_blob_remove(const bare_blob_driver *, const bare_request *, bare_str key);
 bare_status bare_local_blobs_open(const char *directory, size_t max_bytes, bare_local_blobs **);
 bare_blob_driver bare_local_blobs_interface(bare_local_blobs *);
 /* Caller owns the returned descriptor. Open and remove are synchronous. A
@@ -51,11 +54,14 @@ typedef struct {
     bare_status (*send)(void *, const bare_request *, const bare_mail *);
 } bare_mail_driver;
 
+/* Checks the plain addr-spec subset supported by the SMTP driver. */
+bool bare_mail_address(bare_str);
 bare_status bare_mail_send(const bare_mail_driver *, const bare_request *, const bare_mail *);
 
 /* Optional libcurl adapters. The host initializes libcurl before making
  * instances and keeps options and their strings alive until calls finish.
- * Configure an https:// S3 bucket base and an smtps:// SMTP endpoint. */
+ * Configure an https:// S3 bucket base. SMTP accepts smtps:// for implicit
+ * TLS and smtp:// for mandatory STARTTLS. Both verify the peer. */
 typedef struct {
     const char *endpoint, *username, *password, *ca_file;
     unsigned timeout_ms;
@@ -69,6 +75,8 @@ typedef struct {
 
 bare_status bare_curl_s3(const bare_s3_options *, bare_blob_driver *);
 bare_status bare_curl_smtp(const bare_curl_endpoint *, bare_mail_driver *);
+/* Authenticate and issue SMTP NOOP over verified TLS. Sends no message. */
+bare_status bare_curl_smtp_check(const bare_curl_endpoint *);
 const char *bare_curl_version(void); /* NULL when the optional adapter is omitted. */
 /* Standalone hosts call once before creating threads and once after joining
  * them. A host that already owns libcurl's lifetime uses its existing calls. */

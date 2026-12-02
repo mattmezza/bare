@@ -1,6 +1,8 @@
 #include "app.h"
+#include "invite_mail.h"
 
 #include <openssl/crypto.h>
+#include <stdio.h>
 #include <string.h>
 
 enum { SESSION_SECONDS = 8 * 60 * 60 };
@@ -353,7 +355,8 @@ bare_status app_bootstrap(app_state *app, bare_str slug, bare_str name, const ve
 typedef struct {
     const actor *actor;
     bare_str workspace, email, role, digest;
-    int64_t expiry;
+    const char *nonce, *locale;
+    int64_t now;
 } invite_request;
 
 static bare_status invite_tx(bare_tx *tx, void *context)
@@ -367,9 +370,15 @@ static bare_status invite_tx(bare_tx *tx, void *context)
             return BARE_FORBIDDEN;
     }
     const bare_value values[] = {bare_text(input->digest), bare_text(input->workspace),
-        bare_text(input->email), bare_text(input->role), bare_i64(input->expiry)};
-    return bare_tx_exec(tx, "INSERT INTO invitations(digest,workspace,email,role,expires_at) VALUES(?1,?2,?3,?4,?5)",
-                        values, 5, NULL);
+        bare_text(input->email), bare_text(input->role), bare_i64(input->now + 86400)};
+    bare_status status = bare_tx_exec(tx, "INSERT INTO invitations(digest,workspace,email,role,expires_at) VALUES(?1,?2,?3,?4,?5)",
+                                      values, 5, NULL);
+    if (status != BARE_OK || !input->nonce) return status;
+    char payload[130];
+    snprintf(payload, sizeof(payload), "%s.%.*s", input->nonce, (int)input->digest.len, input->digest.data);
+    return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR(APP_INVITE_MAIL_JOB),
+        .payload = app_string(payload), .locale = app_string(input->locale),
+        .available_at = input->now, .max_attempts = 8});
 }
 
 bare_status app_invite(app_state *app, bare_request *request, const actor *identity,
@@ -377,10 +386,17 @@ bare_status app_invite(app_state *app, bare_request *request, const actor *ident
 {
     if (!app_slug(workspace) || !app_email(email) ||
         (!app_equals(role, "admin") && !app_equals(role, "member"))) return BARE_BAD_INPUT;
-    char digest[65];
-    if (app_secret(token) != BARE_OK || !app_digest(app_string(token), digest)) return BARE_INTERNAL;
-    invite_request input = {identity, workspace, email, role, app_string(digest), app_now(app) + 86400};
-    bare_status status = bare_db_write(app->db, request, invite_tx, &input);
+    if (app->invite_key && !bare_mail_address(email)) return BARE_BAD_INPUT;
+    char nonce[65], digest[65];
+    bare_status status = app_secret(app->invite_key ? nonce : token);
+    if (status == BARE_OK && app->invite_key) status = app_invite_mail_token(app, app_string(nonce), token);
+    if (status == BARE_OK && !app_digest(app_string(token), digest)) status = BARE_INTERNAL;
+    if (status == BARE_OK) {
+        invite_request input = {.actor = identity, .workspace = workspace, .email = email, .role = role,
+            .digest = app_string(digest), .nonce = app->invite_key ? nonce : NULL, .locale = app->default_locale,
+            .now = app_now(app)};
+        status = bare_db_write(app->db, request, invite_tx, &input);
+    }
     if (status != BARE_OK) OPENSSL_cleanse(token, 65);
     return status;
 }

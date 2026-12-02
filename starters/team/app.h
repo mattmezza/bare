@@ -21,6 +21,12 @@ typedef struct {
     bool secure_cookie;
     bool admin_enabled, link_enabled;
     bare_local_blobs *files;
+    bare_blob_driver s3;
+    int download_directory;
+    _Atomic unsigned remote_files_active;
+    const char *mail_from, *invite_key, *origin;
+    bare_mail_driver mail;
+    bool capture_invitations;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */
     bare_webhook_driver webhooks;
     bare_str webhook_key;

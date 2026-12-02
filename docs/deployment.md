@@ -82,13 +82,29 @@ For the static optional profile, set `BARE_STATIC_TLS=1 BARE_STATIC_NETWORK=1 BA
 
 From the framework checkout, `tools/scratch-network-smoke.sh` tests the static TLS listener and runs the static SMTP and S3 probes as UID 65532 in a read-only `scratch` container.
 
-The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
+The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` or mandatory-STARTTLS `smtp://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
 
 Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer credential on `/metrics`. Give it to the monitoring service. Health routes expose a short status. Structured request logs include request ID, HTTP method, status, reception, queue, handler and send durations. They omit request targets, body data and credentials.
 
+## Use SMTP and S3 in a generated app
+
+Run `bare build --network` for a native build or `bare build --profile static --network` for a static build. Supply the same driver settings to the server and `app worker`. Keep secrets in the service environment. Apply pending migrations before switching on the new features.
+
+| Feature | Settings |
+| --- | --- |
+| Invitation email | Set `BARE_MAIL_DRIVER=capture` for a private local inbox in `BARE_MAIL_DIR`, or `BARE_MAIL_DRIVER=smtp` for real delivery. Set `BARE_MAIL_FROM`, `BARE_ORIGIN`, and `BARE_INVITE_MAIL_KEY` from `openssl rand -hex 32`. Keep the same key across the server and worker until outstanding invitations expire or are delivered. The default `off` retains manual invitations. |
+| Provider SMTP | Set `BARE_SMTP_ENDPOINT` to `smtps://mail.example.test:465` for implicit TLS or `smtp://mail.example.test:587` for mandatory STARTTLS. Use the provider's `BARE_SMTP_USERNAME` and `BARE_SMTP_PASSWORD`. Set `BARE_SMTP_CA` when using a private CA. SMTP mode requires an HTTPS `BARE_ORIGIN`. |
+| Workspace files | Set `BARE_S3_ENDPOINT` to the HTTPS bucket base, `BARE_S3_ACCESS_KEY`, `BARE_S3_SECRET_KEY`, `BARE_S3_REGION` (default `us-east-1`) and `BARE_UPLOAD_DIR` to an existing private writable volume. Use `BARE_S3_CA` for a private CA. Give the app object read, write and delete permissions. Leave `BARE_FILE_DIR` configured to keep serving pre-existing local files. |
+
+Invitations and their mail jobs commit together. The email contains the normal sign-in URL and one-time code. The queue keeps a nonce and digest and the worker derives the code using the runtime secret. The capture inbox contains actual codes and must stay private. SMTP delivery is at least once, so a retry after the relay accepted a message can send a duplicate. The invitation code still works a single time.
+
+New uploads use S3 when configured. The app authorizes each request in SQLite and stores the backend with the file record. Downloads use bounded disk spooling to preserve range responses. Allow room for the eight MiB file limit and concurrent transfers. The worker retries remote deletions and cleans up interrupted uploads. Keep the same bucket available until its objects and pending cleanup jobs have been drained or migrated.
+
+Run `bare doctor` from the generated project or `./app doctor` on the deployed binary. Add `--probe` to authenticate to SMTP without sending mail and to put, read and delete a randomly named `bare-doctor-*` object in the configured bucket. Set a short lifecycle rule for that prefix to catch interrupted probes. See the browser verification below for the separate OIDC test.
+
 ## Verify live integrations
 
-The [verification workflow](../.github/workflows/verify.yml) runs a live service lane on Linux with disposable Dex, Mailpit, and RustFS containers. It drives OIDC sign-in and a second fresh sign-in followed by linking, reads a delivered SMTPS message in the Mailpit inbox, and verifies a signed PUT and GET against a private RustFS bucket. The script generates test credentials and a temporary certificate. It binds the services to loopback and removes them after the run. [Service test](../tools/services_smoke.py)
+The [verification workflow](../.github/workflows/verify.yml) runs a live service lane on Linux with disposable Dex, Mailpit, and RustFS containers. It drives OIDC sign-in and a second fresh sign-in followed by linking, reads a delivered SMTPS message in the Mailpit inbox, and verifies a signed PUT and GET against a private RustFS bucket. It also checks an SMTP invitation through the app worker over mandatory STARTTLS, follows that email through OIDC sign-in, and exercises scoped S3 uploads, downloads and durable deletion through app routes. The script generates test credentials and a temporary certificate. It binds the services to loopback and removes them after the run. [Service test](../tools/services_smoke.py)
 
 ```sh
 python3 tools/services_smoke.py build/network/team/app build/network/lib/network-probe \

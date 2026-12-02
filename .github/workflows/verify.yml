@@ -43,7 +43,7 @@ jobs:
           ./build/api/app version --json | jq -e '.html | not'
           ! nm ./build/api/app | grep -q ' bare_html'
           bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
-          cp features/issue_label/create.sql.draft migrations/0009_issue_label.sql
+          cp features/issue_label/create.sql.draft migrations/0010_issue_label.sql
           printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
           bare test
           bare test --profile api

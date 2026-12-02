@@ -4,8 +4,10 @@
 #include "bare_websocket.h"
 #include "data_jobs.h"
 #include "workspace_controls.h"
+#include "settings.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <openssl/crypto.h>
 #include <pthread.h>
@@ -16,22 +18,6 @@
 #include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-static const char *environment(const char *name, const char *fallback)
-{
-    const char *value = getenv(name);
-    return value && *value ? value : fallback;
-}
-
-static bool database_cache_kib(unsigned *cache_kib)
-{
-    const char *value = environment("BARE_DB_CACHE_KIB", "512");
-    if (strspn(value, "0123456789") != strlen(value)) return false;
-    unsigned long kib = strtoul(value, NULL, 10);
-    if (kib > 65536) return false;
-    *cache_kib = (unsigned)kib;
-    return true;
-}
 
 static bool user_id(const char *text, int64_t *user)
 {
@@ -134,48 +120,42 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
 
 enum { SERVER_WORKERS = 4 };
 
-static bare_status serve(app_state *state, const bare_app *app, sigset_t *signals)
+static bare_status serve(app_state *state, const bare_app *app, const app_settings *settings, sigset_t *signals)
 {
     bool pending = false;
     bare_status status = bare_db_migrate(state->db, app_migrations, app_migration_count,
                                          BARE_MIGRATE_STATUS, pending_migration, &pending);
     if (status != BARE_OK || pending) return status == BARE_OK ? BARE_CONFLICT : status;
-    const char *listen = environment("BARE_LISTEN", "127.0.0.1:8080");
-    const char *host = environment("BARE_HOST", NULL);
-    const char *origin = environment("BARE_ORIGIN", NULL);
-    const char *certificate = environment("BARE_TLS_CERT", NULL);
-    const char *private_key = environment("BARE_TLS_KEY", NULL);
-    bool standalone = !strcmp(environment("BARE_STANDALONE", "0"), "1");
-    if ((standalone && (!host || !origin)) ||
-        (!state->secure_cookie && (strncmp(listen, "127.", 4) || standalone))) return BARE_INVALID;
 #ifdef BARE_TESTING
-    if (standalone || strncmp(listen, "127.", 4)) return BARE_INVALID;
+    if (settings->standalone || strncmp(settings->listen, "127.", 4)) return BARE_INVALID;
 #endif
 #ifdef BARE_DEV
-    if (standalone || certificate || strncmp(listen, "127.", 4) || !state->dev_directory || !state->dev_secret ||
-        strlen(state->dev_secret) != 64) return BARE_INVALID;
+    if (settings->standalone || settings->certificate || strncmp(settings->listen, "127.", 4) ||
+        !state->dev_directory || !state->dev_secret || strlen(state->dev_secret) != 64) return BARE_INVALID;
 #endif
-    const char *file_directory = environment("BARE_FILE_DIR", NULL);
-    const char *upload_directory = environment("BARE_UPLOAD_DIR", file_directory);
-    if (file_directory) {
-        status = bare_local_blobs_open(file_directory, APP_UPLOAD_LIMIT, &state->files);
+    if (settings->file_directory) {
+        status = bare_local_blobs_open(settings->file_directory, APP_UPLOAD_LIMIT, &state->files);
         if (status != BARE_OK) return status;
     }
-    bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
+    if (state->s3.put) {
+        state->download_directory = open(settings->upload_directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+        if (state->download_directory < 0) {
+            bare_local_blobs_close(state->files);
+            state->files = NULL;
+            return BARE_IO;
+        }
+    }
+    bare_server_options options = {.listen_address = settings->listen, .host = settings->host, .origin = settings->origin,
         .workers = SERVER_WORKERS,
-        .tls_certificate = certificate, .tls_private_key = private_key,
-        .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
-        .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
-        .trace_capacity = state->admin_enabled ? 128 : 0,
-        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = APP_UPLOAD_LIMIT + 8192};
+        .tls_certificate = settings->certificate, .tls_private_key = settings->private_key,
+        .exposure = settings->standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
+        .log_requests = settings->log_requests, .trace_capacity = state->admin_enabled ? 128 : 0,
+        .upload_directory = (state->files || state->s3.put) ? settings->upload_directory : NULL,
+        .upload_bytes = APP_UPLOAD_LIMIT + 8192};
     bare_server *server;
     status = bare_server_start(app, &options, &server);
-    if (status != BARE_OK) {
-        bare_local_blobs_close(state->files);
-        state->files = NULL;
-        return status;
-    }
-    printf("listening %s://%s\n", certificate ? "https" : "http", bare_server_address(server));
+    if (status != BARE_OK) goto release_storage;
+    printf("listening %s://%s\n", settings->certificate ? "https" : "http", bare_server_address(server));
     fflush(stdout);
     int signal;
     sigwait(signals, &signal);
@@ -186,16 +166,18 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
     }
     if (status != BARE_OK) return status;
     status = bare_server_destroy(server);
-    if (status == BARE_OK) {
-        bare_local_blobs_close(state->files);
-        state->files = NULL;
-    }
+    if (status != BARE_OK) return status;
+release_storage:
+    if (state->download_directory >= 0) close(state->download_directory);
+    bare_local_blobs_close(state->files);
+    state->files = NULL;
     return status;
 }
 
-static bare_status operate(app_state *state, const bare_app *app, int argc, char **argv, sigset_t *signals)
+static bare_status operate(app_state *state, const bare_app *app, const app_settings *settings,
+                           int argc, char **argv, sigset_t *signals)
 {
-    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"))) return serve(state, app, signals);
+    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"))) return serve(state, app, settings, signals);
     if (argc == 3 && !strcmp(argv[1], "migrate")) {
         bare_migration_mode mode;
         if (!strcmp(argv[2], "status")) mode = BARE_MIGRATE_STATUS;
@@ -245,7 +227,7 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
     if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
         return app_workspace_controls(state, argc, argv);
-    const char *export_directory = environment("BARE_EXPORT_DIR", "exports");
+    const char *export_directory = settings->export_directory;
     if (!strcmp(argv[1], "export") || !strcmp(argv[1], "retention"))
         return app_data_command(state, export_directory, argc, argv);
 #ifndef BARE_API_ONLY
@@ -257,7 +239,7 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
     }
 #endif
     if ((argc == 2 || (argc == 3 && !strcmp(argv[2], "--once"))) && !strcmp(argv[1], "worker")) {
-        const char *directory = environment("BARE_MAIL_DIR", "mail");
+        const char *directory = settings->mail_directory;
         do {
             bare_status status = app_worker_once(state, directory, export_directory);
             if (status != BARE_OK && status != BARE_NOT_FOUND && status != BARE_BUSY) return status;
@@ -273,72 +255,63 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
 int main(int argc, char **argv)
 {
     if (argc >= 2 && !strcmp(argv[1], "version")) return version() != BARE_OK;
-    app_state state = {.clock = {bare_clock_system, NULL},
-        .broker_key = environment("BARE_BROKER_KEY", NULL), .issuer = environment("BARE_OIDC_ISSUER", NULL),
-        .metrics_key = environment("BARE_METRICS_KEY", NULL),
-        .default_locale = environment("BARE_LOCALE", "en"),
-#ifndef BARE_API_ONLY
-        .admin_enabled = !strcmp(environment("BARE_ADMIN", "0"), "1"),
-        .link_enabled = !strcmp(environment("BARE_ACCOUNT_LINK", "0"), "1"),
-#endif
-#ifdef BARE_DEV
-        .dev_directory = environment("BARE_DEV_ROOT", NULL),
-        .dev_secret = environment("BARE_RELOAD_SECRET", NULL),
-#endif
-        .secure_cookie = strcmp(environment("BARE_INSECURE_LOOPBACK", "0"), "1") != 0};
+    app_state state = {.clock = {bare_clock_system, NULL}, .download_directory = -1};
     bare_app app = app_routes(&state);
     if (argc >= 2 && (!strcmp(argv[1], "openapi") || !strcmp(argv[1], "explain")))
         return describe(&app, argc, argv) != BARE_OK;
     if (argc == 2 && !strcmp(argv[1], "check")) return bare_app_check(&app) != BARE_OK;
-    char metrics_digest[65];
-    if ((state.metrics_key && !app_digest(app_string(state.metrics_key), metrics_digest)) ||
-        (state.broker_key && strlen(state.broker_key) < 32) ||
-        (state.broker_key == NULL) != (state.issuer == NULL) ||
-        (strcmp(state.default_locale, "en") && strcmp(state.default_locale, "de"))) {
-        fputs("Invalid broker key, metrics key, issuer or locale.\n", stderr);
+    app_settings settings;
+    const char *invalid = app_settings_load(&settings);
+    if (invalid) {
+        fprintf(stderr, "%s.\n", invalid);
         return 2;
     }
+    state.broker_key = settings.broker_key;
+    state.issuer = settings.issuer;
+    state.metrics_key = settings.metrics_key;
+    state.default_locale = settings.locale;
+    state.secure_cookie = settings.secure_cookie;
+    state.mail_from = settings.mail_from;
+    state.invite_key = settings.mail_mode != MAIL_OFF ? settings.invite_key : NULL;
+    state.origin = settings.origin;
+    state.capture_invitations = settings.mail_mode == MAIL_CAPTURE;
+    state.webhook_key = app_string(settings.webhook_key);
+#ifndef BARE_API_ONLY
+    state.admin_enabled = settings.admin;
+    state.link_enabled = settings.link;
+#endif
+#ifdef BARE_DEV
+    state.dev_directory = app_environment("BARE_DEV_ROOT", NULL);
+    state.dev_secret = app_environment("BARE_RELOAD_SECRET", NULL);
+#endif
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGTERM);
     sigaddset(&signals, SIGINT);
     pthread_sigmask(SIG_BLOCK, &signals, NULL);
     umask(0077);
-    bool serving = argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"));
-    bare_db_options db = {.path = environment("BARE_DB", "bare.db"),
-                          .connections = serving ? SERVER_WORKERS : 1};
-    if (!database_cache_kib(&db.cache_kib)) {
-        fputs("BARE_DB_CACHE_KIB must be an integer from 0 to 65536.\n", stderr);
-        return 2;
-    }
-    const bare_curl_endpoint webhook = {.endpoint = environment("BARE_WEBHOOK_URL", NULL),
-        .ca_file = environment("BARE_WEBHOOK_CA", NULL), .timeout_ms = 5000};
-    state.webhook_key = app_string(environment("BARE_WEBHOOK_SECRET", NULL));
-    bool network = false;
-    if (webhook.endpoint || state.webhook_key.len) {
-        if (!webhook.endpoint || state.webhook_key.len < 32 || state.webhook_key.len > 128 ||
-            bare_curl_init() != BARE_OK) {
-            fputs("Configure the network profile, an HTTPS webhook URL and a 32–128 byte signing key.\n", stderr);
-            return 2;
+    bool network;
+    bare_status status = app_settings_drivers(&settings, &state, &network);
+    bool doctor = (argc == 2 || (argc == 3 && !strcmp(argv[2], "--probe"))) && !strcmp(argv[1], "doctor");
+    if (status == BARE_OK && doctor) {
+        status = app_doctor(&settings, &state, argc == 3);
+    } else if (status == BARE_OK) {
+        bool serving = argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"));
+        const bare_db_options db = {.path = settings.database, .connections = serving ? SERVER_WORKERS : 1,
+                                    .cache_kib = settings.cache_kib};
+        status = bare_db_open(&db, &state.db);
+        if (status == BARE_OK) {
+            status = operate(&state, &app, &settings, argc, argv, &signals);
+            bare_status closed = bare_db_close(state.db);
+            if (status == BARE_OK) status = closed;
         }
-        network = true;
-        if (bare_curl_webhook(&webhook, &state.webhooks) != BARE_OK) {
-            bare_curl_cleanup();
-            fputs("Invalid HTTPS webhook endpoint.\n", stderr);
-            return 2;
-        }
-    }
-    bare_status status = bare_db_open(&db, &state.db);
-    if (status == BARE_OK) {
-        status = operate(&state, &app, argc, argv, &signals);
-        bare_status closed = bare_db_close(state.db);
-        if (status == BARE_OK) status = closed;
     }
     if (network) bare_curl_cleanup();
+    if (doctor) return status == BARE_OK ? 0 : 1;
     if (status != BARE_OK) {
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
-            fputs("Commands: serve, check, version --json, openapi, explain route METHOD PATH --json,\n"
+            fputs("Commands: serve, check, doctor [--probe], version --json, openapi, explain route METHOD PATH --json,\n"
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs,\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"

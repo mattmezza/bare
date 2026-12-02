@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import sqlite3
 import ssl
 import subprocess
 from tempfile import TemporaryDirectory
@@ -101,7 +102,7 @@ def dex_login(browser, url, issuer, email, password):
         raise AssertionError(f"Dex login returned {error.code} at {urlsplit(error.url).path}: {detail[-300:]}") from None
 
 
-def oidc(app, broker, caddy, folder, cert, key, stack):
+def oidc(app, broker, caddy, folder, cert, key, stack, mail=None):
     dex_port, app_port, broker_port, link_port, edge_port = (port() for _ in range(5))
     issuer = f"https://127.0.0.1:{dex_port}/dex"
     base = f"https://127.0.0.1:{edge_port}"
@@ -126,12 +127,37 @@ def oidc(app, broker, caddy, folder, cert, key, stack):
                BARE_ORIGIN=base, BARE_LISTEN=f"127.0.0.1:{app_port}", BARE_BROKER_KEY=gateway_key,
                BARE_OIDC_ISSUER=issuer, BARE_ACCOUNT_LINK="1", BARE_LOG_REQUESTS="0")
 
+    if mail:
+        settings, _ = mail
+        env.update(settings, BARE_INVITE_MAIL_KEY=secrets.token_hex(32))
+
     def cli(*arguments):
         return subprocess.check_output([app, *arguments], env=env, text=True, timeout=10).strip()
 
     cli("migrate", "apply")
     cli("bootstrap", "acme", "Acme", issuer, "fixture-owner", "owner@example.test")
     invitation = cli("invite", "acme", invitee, "member")
+    if mail:
+        _, inbox = mail
+        failed = subprocess.run([app, "doctor", "--probe"], env=dict(env, BARE_SMTP_PASSWORD="wrong"),
+                                capture_output=True, text=True, timeout=10)
+        assert failed.returncode and "SMTP probe fail" in failed.stdout
+        assert "SMTP probe ok" in cli("doctor", "--probe")
+        cli("worker", "--once")
+        with urlopen(inbox, timeout=5) as response:
+            entries = json.load(response)["messages"]
+        assert len(entries) == 1 and entries[0]["Subject"] == "Your bare workspace invitation"
+        with urlopen(inbox.rsplit("/", 1)[0] + "/message/" + entries[0]["ID"], timeout=5) as response:
+            message = json.load(response)
+        assert message["To"][0]["Address"] == invitee
+        assert base + "/sign-in" in message["Text"]
+        received = re.search(r"Invitation code: ([0-9a-f]{64})", message["Text"])[1]
+        assert received == invitation
+        with sqlite3.connect(env["BARE_DB"]) as database:
+            archived = database.execute("SELECT payload FROM bare_jobs WHERE kind='send_invitation'").fetchone()[0]
+        assert received not in archived
+        invitation = received
+        print("Team starter: authenticated SMTP invitation arrives through mandatory STARTTLS")
     launch(stack, folder, "bare", [app, "serve"], env)
 
     for name, prefix, address in (("signin", "/oauth2", broker_port), ("link", "/oauth2-link", link_port)):
@@ -192,9 +218,9 @@ def oidc(app, broker, caddy, folder, cert, key, stack):
     print("Dex: real authorization-code sign-in, invitation, fresh account linking and re-sign-in pass")
 
 
-def drivers(probe, folder, cert, key, stack):
+def drivers(app, probe, folder, cert, key, stack):
     context = ssl.create_default_context(cafile=cert)
-    mail_smtp, mail_http, object_port = (port() for _ in range(3))
+    mail_smtp, mail_http, starttls_port, starttls_http, object_port = (port() for _ in range(5))
     user, password = "bare-probe", secrets.token_hex(24)
     (folder / "smtp.passwd").write_text(f"{user}:{bcrypt(password)}\n")
     mail = docker(stack, folder, MAILPIT, [], environment={
@@ -218,6 +244,17 @@ def drivers(probe, folder, cert, key, stack):
                             capture_output=True, timeout=10)
     assert denied.returncode != 0
     print("Mailpit: authenticated SMTPS delivery reached the inbox and rejected a bad password")
+
+    starttls = docker(stack, folder, MAILPIT, [], environment={
+        "MP_SMTP_BIND_ADDR": f"127.0.0.1:{starttls_port}", "MP_UI_BIND_ADDR": f"127.0.0.1:{starttls_http}",
+        "MP_SMTP_TLS_CERT": "/fixture/cert.pem", "MP_SMTP_TLS_KEY": "/fixture/key.pem",
+        "MP_SMTP_REQUIRE_STARTTLS": "true", "MP_SMTP_AUTH_FILE": "/fixture/smtp.passwd",
+    })
+    starttls_inbox = f"http://127.0.0.1:{starttls_http}/api/v1/messages"
+    wait_service(starttls, starttls_inbox)
+    mail_settings = {"BARE_MAIL_DRIVER": "smtp", "BARE_MAIL_FROM": "sender@example.test",
+                     "BARE_SMTP_ENDPOINT": f"smtp://127.0.0.1:{starttls_port}", "BARE_SMTP_CA": cert,
+                     "BARE_SMTP_USERNAME": user, "BARE_SMTP_PASSWORD": password}
 
     for path in ("certs", "objects"):
         (folder / path).mkdir()
@@ -244,6 +281,52 @@ def drivers(probe, folder, cert, key, stack):
     assert code(build_opener(HTTPSHandler(context=context)), bucket + "/verified-object") == 403
     print("RustFS: signed PUT and GET agree byte for byte, and private access denies other credentials")
 
+    uploads = folder / "uploads"
+    uploads.mkdir(mode=0o700)
+    app_port = port()
+    base = f"http://127.0.0.1:{app_port}"
+    app_env = dict(os.environ, BARE_DB=str(folder / "files.db"), BARE_LISTEN=f"127.0.0.1:{app_port}",
+                   BARE_UPLOAD_DIR=str(uploads), BARE_S3_ENDPOINT=bucket, BARE_S3_CA=cert,
+                   BARE_S3_ACCESS_KEY=user, BARE_S3_SECRET_KEY=password, BARE_LOG_REQUESTS="0")
+
+    def command(*args):
+        return subprocess.check_output([app, *args], env=app_env, text=True, timeout=10).strip()
+
+    command("migrate", "apply")
+    for workspace in ("one", "two"):
+        command("bootstrap", workspace, workspace, "https://example.test", workspace, workspace + "@example.test")
+    member = command("token", "one", "1")
+    outsider = command("token", "two", "2")
+    assert "S3 probe ok" in command("doctor", "--probe")
+    server, log = launch(stack, folder, "files", [app, "serve"], app_env)
+    wait_for(base + "/health/ready", server, log)
+    opener = build_opener()
+    path = base + "/api/workspaces/one/files/document"
+    content = bytes(range(256)) * 640
+    headers = {"Authorization": "Bearer " + member, "Content-Type": "application/octet-stream", "Origin": base}
+    with opener.open(Request(path, method="PUT", data=content, headers=headers), timeout=10) as response:
+        assert json.load(response)["bytes"] == len(content)
+    with sqlite3.connect(app_env["BARE_DB"]) as database:
+        name, backend = database.execute("SELECT storage_key,backend FROM workspace_files").fetchone()
+        assert backend == "s3" and not database.execute("SELECT 1 FROM bare_jobs").fetchone()
+    assert code(build_opener(HTTPSHandler(context=context)), bucket + "/" + name) == 403
+    with opener.open(Request(path + "/download", headers=headers | {"Range": "bytes=50-83"}), timeout=10) as response:
+        assert response.status == 206 and response.read() == content[50:84]
+    assert code(opener, Request(path + "/download", headers={"Authorization": "Bearer " + outsider})) == 404
+    assert code(opener, Request(path, method="DELETE", headers=headers)) == 200
+    assert code(opener, Request(path + "/download", headers=headers)) == 404
+    command("worker", "--once")
+    with sqlite3.connect(app_env["BARE_DB"]) as database:
+        assert database.execute("SELECT state FROM bare_jobs WHERE kind='workspace_s3_delete'").fetchone() == ("done",)
+    check = subprocess.run(["curl", "--silent", "--show-error", "--cacert", cert, "--aws-sigv4",
+                            "aws:amz:us-east-1:s3", "--config", "-", "--output", os.devnull,
+                            "--write-out", "%{http_code}", bucket + "/" + name],
+                           input=f'user = "{user}:{password}"\n', text=True, capture_output=True, check=True, timeout=10)
+    assert check.stdout == "404"
+    assert not list(uploads.iterdir())
+    print("Team starter: private RustFS upload, scoped range download and durable object removal pass")
+    return mail_settings, starttls_inbox
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -256,10 +339,10 @@ def main():
     with TemporaryDirectory(prefix="bare-service-") as directory, ExitStack() as stack:
         folder = Path(directory).resolve()
         cert, key = certificates(folder)
+        app = str(args.app.resolve())
+        mail = drivers(app, str(args.probe.resolve()), folder, cert, key, stack) if args.only != "oidc" else None
         if args.only != "drivers":
-            oidc(str(args.app.resolve()), str(args.broker.resolve()), str(args.caddy.resolve()), folder, cert, key, stack)
-        if args.only != "oidc":
-            drivers(str(args.probe.resolve()), folder, cert, key, stack)
+            oidc(app, str(args.broker.resolve()), str(args.caddy.resolve()), folder, cert, key, stack, mail)
 
 
 if __name__ == "__main__":

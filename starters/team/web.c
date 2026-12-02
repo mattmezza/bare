@@ -1,4 +1,5 @@
 #include "app.h"
+#include "storage_jobs.h"
 #include "embedded.h"
 #ifdef BARE_DEV
 #include "dev.h"
@@ -291,7 +292,7 @@ bare_response *web_list(bare_request *request)
     }
     bare_str title = app_string(app_translate(app->default_locale, "issues"));
     bare_str file_nav = {0};
-    if (app->files) {
+    if (app_files_enabled(app)) {
         const bare_html_field fields[] = {FIELD("workspace", input.workspace_id)};
         status = web_view(request, "file_nav", fields, COUNT(fields), &file_nav);
         if (status != BARE_OK) return web_error(request, status);
@@ -466,7 +467,11 @@ bare_response *web_invite(bare_request *request)
     status = app_invite(bare_request_app_context(request), request, identity, input.workspace_id,
                         input.email, input.role, token);
     if (status != BARE_OK) return web_error(request, status);
-    const bare_html_field fields[] = {FIELD("email", input.email), FIELD("token", app_string(token))};
+    const app_state *app = bare_request_app_context(request);
+    bare_str delivery = app->invite_key ? BARE_STR("Delivery is queued. You can also share the code below.")
+                                        : BARE_STR("Share the code below with the person you invited.");
+    const bare_html_field fields[] = {FIELD("email", input.email), FIELD("token", app_string(token)),
+        FIELD("delivery", delivery)};
     return full(request, 200, BARE_STR("Invitation created"), "invite_created", fields, COUNT(fields));
 }
 
