@@ -90,7 +90,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - run: sudo apt-get update && sudo apt-get install -y libssl-dev cmake patch
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev cmake patch whois
       - run: |
           make -j4 NETWORK=1 TLS=1 network-probe
           make -C starters/team -j4 BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build" NETWORK=1 TLS=1 test
@@ -104,6 +104,9 @@ jobs:
           docker cp "$edge:/usr/bin/caddy" build/edge/caddy
           docker rm "$broker" "$edge"
           python3 tools/oidc_smoke.py build/team/app build/edge/oauth2-proxy build/edge/caddy
+      - name: Live staging services
+        run: |
+          python3 tools/services_smoke.py build/team/app build/network-probe build/edge/oauth2-proxy build/edge/caddy
 
   static:
     strategy:

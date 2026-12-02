@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Verify bare with disposable Dex, Mailpit and MinIO services on Linux loopback."""
+
+import argparse
+import base64
+from contextlib import ExitStack
+from html.parser import HTMLParser
+from http.cookiejar import CookieJar
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import ssl
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.request import build_opener, HTTPCookieProcessor, HTTPSHandler, Request, urlopen
+
+from oidc_smoke import ROOT, code, launch, port, wait_for
+from tls_smoke import certificates
+
+DEX = "ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab"
+MAILPIT = "axllent/mailpit@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707"
+MINIO = "minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
+
+
+def docker(stack, folder, image, arguments, *, environment=None, entrypoint=None):
+    command = ["docker", "run", "--rm", "-d", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}",
+               "--mount", f"type=bind,src={folder},dst=/fixture", "--cap-drop=ALL"]
+    if entrypoint:
+        command.extend(["--entrypoint", entrypoint])
+    env = dict(os.environ, **(environment or {}))
+    for name in environment or {}:
+        command.extend(["-e", name])
+    container = subprocess.check_output(command + [image, *arguments], env=env, text=True, timeout=100).strip()
+    stack.callback(subprocess.run, ["docker", "rm", "-f", container],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    return container
+
+
+def wait_service(container, url, context=None):
+    opener = build_opener(HTTPSHandler(context=context))
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        try:
+            with opener.open(url, timeout=1) as response:
+                return response.read()
+        except (URLError, OSError):
+            time.sleep(0.25)
+    log = subprocess.run(["docker", "logs", "--tail", "20", container], capture_output=True, text=True)
+    raise AssertionError(f"service did not start at {url}: {log.stdout}\n{log.stderr}")
+
+
+def bcrypt(text):
+    return subprocess.check_output(["mkpasswd", "--method=bcrypt", "--rounds=10", "--stdin"], input=text + "\n",
+                                   text=True, timeout=5).strip()
+
+
+class LoginForm(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.action = None
+        self.fields = None
+        self.login = None
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "form" and values.get("method", "").lower() == "post":
+            self.action = values.get("action", "")
+            self.fields = {}
+        if tag == "input" and self.fields is not None and values.get("name"):
+            self.fields[values["name"]] = values.get("value", "")
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self.fields is not None:
+            if "login" in self.fields and "password" in self.fields:
+                self.login = self.action, self.fields
+            self.fields = None
+
+
+def dex_login(browser, url, issuer, email, password):
+    with browser.open(url, timeout=10) as response:
+        form_url = response.geturl()
+        assert form_url.startswith(issuer + "/"), form_url
+        document = LoginForm()
+        document.feed(response.read().decode())
+    assert document.login is not None, "Dex password form unavailable"
+    action, fields = document.login
+    target = urljoin(form_url, action)
+    assert target.startswith(issuer + "/"), target
+    fields.update(login=email, password=password)
+    try:
+        with browser.open(Request(target, data=urlencode(fields).encode()), timeout=10) as response:
+            return response.geturl(), response.read()
+    except HTTPError as error:
+        body = re.sub(r"<[^>]*>", " ", error.read(16384).decode(errors="replace"))
+        detail = " ".join(body.split())
+        raise AssertionError(f"Dex login returned {error.code} at {urlsplit(error.url).path}: {detail[-300:]}") from None
+
+
+def oidc(app, broker, caddy, folder, cert, key, stack):
+    dex_port, app_port, broker_port, link_port, edge_port = (port() for _ in range(5))
+    issuer = f"https://127.0.0.1:{dex_port}/dex"
+    base = f"https://127.0.0.1:{edge_port}"
+    client_secret, gateway_key, password = (secrets.token_hex(24) for _ in range(3))
+    invitee, secondary = "invitee@example.test", "additional@example.test"
+    context = ssl.create_default_context(cafile=cert)
+    config = {
+        "issuer": issuer, "storage": {"type": "memory"},
+        "web": {"https": f"127.0.0.1:{dex_port}", "tlsCert": "/fixture/cert.pem", "tlsKey": "/fixture/key.pem"},
+        "oauth2": {"skipApprovalScreen": True, "responseTypes": ["code"]},
+        "enablePasswordDB": True,
+        "staticClients": [{"id": "bare-dex", "name": "bare staging", "secret": client_secret,
+                           "redirectURIs": [base + prefix + "/callback" for prefix in ("/oauth2", "/oauth2-link")]}],
+        "staticPasswords": [{"email": email, "username": email.split("@")[0], "hash": bcrypt(password), "userID": uid}
+                            for email, uid in ((invitee, "bare-invited"), (secondary, "bare-secondary"))],
+    }
+    (folder / "dex.yaml").write_text(json.dumps(config))
+    dex = docker(stack, folder, DEX, ["dex", "serve", "/fixture/dex.yaml"])
+    wait_service(dex, issuer + "/.well-known/openid-configuration", context)
+
+    env = dict(os.environ, BARE_DB=str(folder / "oidc.db"), BARE_HOST=urlsplit(base).netloc,
+               BARE_ORIGIN=base, BARE_LISTEN=f"127.0.0.1:{app_port}", BARE_BROKER_KEY=gateway_key,
+               BARE_OIDC_ISSUER=issuer, BARE_ACCOUNT_LINK="1", BARE_LOG_REQUESTS="0")
+
+    def cli(*arguments):
+        return subprocess.check_output([app, *arguments], env=env, text=True, timeout=10).strip()
+
+    cli("migrate", "apply")
+    cli("bootstrap", "acme", "Acme", issuer, "fixture-owner", "owner@example.test")
+    invitation = cli("invite", "acme", invitee, "member")
+    launch(stack, folder, "bare", [app, "serve"], env)
+
+    for name, prefix, address in (("signin", "/oauth2", broker_port), ("link", "/oauth2-link", link_port)):
+        flags = ["--prompt=login", "--set-authorization-header"] if name == "link" else []
+        process, log = launch(stack, folder, name, [broker, "--provider=oidc", f"--oidc-issuer-url={issuer}",
+            "--client-id=bare-dex", f"--client-secret={client_secret}", f"--proxy-prefix={prefix}",
+            f"--redirect-url={base}{prefix}/callback", f"--http-address=127.0.0.1:{address}",
+            f"--cookie-name=_{name}", "--cookie-secret=" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+            "--cookie-secure", "--email-domain=*", "--upstream=static://202", "--set-xauthrequest",
+            "--reverse-proxy", "--skip-provider-button", "--insecure-oidc-skip-nonce=false",
+            "--approval-prompt=auto", "--code-challenge-method=S256", f"--provider-ca-file={cert}", *flags])
+        wait_for(f"http://127.0.0.1:{address}/ping", process, log)
+
+    config_file = folder / "Caddyfile"
+    config_file.write_text("{\n    admin off\n    auto_https disable_redirects\n}\n" +
+        (ROOT / "config/Caddyfile").read_text().replace(
+            "{$BARE_EDGE_HOST:issues.example.com} {", f"{base} {{\n    tls {cert} {key}"))
+    edge_env = dict(env, BARE_WEB_UPSTREAM=f"127.0.0.1:{app_port}",
+                    BARE_BROKER_UPSTREAM=f"127.0.0.1:{broker_port}", BARE_LINK_UPSTREAM=f"127.0.0.1:{link_port}")
+    edge, log = launch(stack, folder, "caddy", [caddy, "run", "--config", str(config_file),
+                                              "--adapter", "caddyfile"], edge_env)
+    wait_for(base + "/health/ready", edge, log, context)
+
+    def browser():
+        return build_opener(HTTPCookieProcessor(CookieJar()), HTTPSHandler(context=context))
+
+    def submit(client, path, **fields):
+        return client.open(Request(base + path, headers={"Origin": base},
+                                   data=urlencode(fields).encode()), timeout=10)
+
+    primary = browser()
+    start = base + "/oauth2/start?rd=%2Fauth%2Fconfirm"
+    try:
+        url, html = dex_login(primary, start, issuer, invitee, password)
+    except AssertionError:
+        subprocess.run(["docker", "logs", "--tail", "12", dex], check=False, timeout=5)
+        raise
+    assert url.endswith("/auth/confirm") and b"Continue as invitee@example.test" in html, (
+        urlsplit(url).path, re.search(rb"<title>(.*?)</title>", html, re.S)[1])
+    with submit(primary, "/auth/login", invitation=invitation) as response:
+        assert response.geturl().endswith("/workspaces/acme/issues")
+
+    link = base + "/oauth2-link/start?rd=%2Fauth%2Flink%2Fconfirm"
+    url, html = dex_login(primary, link, issuer, secondary, password)
+    assert url.endswith("/auth/link/confirm") and b"Link additional@example.test" in html, urlsplit(url).path
+    csrf = re.search(rb'name="csrf" value="([0-9a-f]{64})"', html)[1].decode()
+    subject = re.search(rb'name="subject" value="([A-Za-z0-9_-]+)"', html)[1].decode()
+    with submit(primary, "/auth/link", csrf=csrf, subject=subject) as response:
+        assert response.geturl().endswith("/account")
+    assert code(primary, Request(base + "/auth/link", headers={"Origin": base},
+        data=urlencode({"csrf": csrf, "subject": subject}).encode())) == 403
+
+    linked = browser()
+    _, html = dex_login(linked, start, issuer, secondary, password)
+    assert b"Continue as additional@example.test" in html
+    with submit(linked, "/auth/login") as response:
+        assert response.geturl().endswith("/workspaces/acme/issues")
+    print("Dex: real authorization-code sign-in, invitation, fresh account linking and re-sign-in pass")
+
+
+def drivers(probe, folder, cert, key, stack):
+    context = ssl.create_default_context(cafile=cert)
+    mail_smtp, mail_http, object_port, console = (port() for _ in range(4))
+    user, password = "bare-probe", secrets.token_hex(24)
+    (folder / "smtp.passwd").write_text(f"{user}:{bcrypt(password)}\n")
+    mail = docker(stack, folder, MAILPIT, [], environment={
+        "MP_SMTP_BIND_ADDR": f"127.0.0.1:{mail_smtp}", "MP_UI_BIND_ADDR": f"127.0.0.1:{mail_http}",
+        "MP_SMTP_TLS_CERT": "/fixture/cert.pem", "MP_SMTP_TLS_KEY": "/fixture/key.pem",
+        "MP_SMTP_REQUIRE_TLS": "true", "MP_SMTP_AUTH_FILE": "/fixture/smtp.passwd",
+    })
+    inbox = f"http://127.0.0.1:{mail_http}/api/v1/messages"
+    wait_service(mail, inbox)
+    env = dict(os.environ, BARE_TEST_SMTP=f"smtps://127.0.0.1:{mail_smtp}", BARE_TEST_CA=cert,
+               BARE_TEST_USER=user, BARE_TEST_PASSWORD=password,
+               BARE_TEST_FROM="sender@example.test", BARE_TEST_TO="recipient@example.test")
+    subprocess.run([probe, "smtp"], env=env, check=True, timeout=10)
+    with urlopen(inbox, timeout=5) as response:
+        messages = json.load(response)["messages"]
+    assert len(messages) == 1 and messages[0]["Subject"] == "bare driver fixture"
+    with urlopen(inbox.rsplit("/", 1)[0] + "/message/" + messages[0]["ID"], timeout=5) as response:
+        message = json.load(response)
+    assert "mail fixture content" in message["Text"] and message["To"][0]["Address"] == "recipient@example.test"
+    denied = subprocess.run([probe, "smtp"], env=dict(env, BARE_TEST_PASSWORD="wrong"),
+                            capture_output=True, timeout=10)
+    assert denied.returncode != 0
+    print("Mailpit: authenticated SMTPS delivery reached the inbox and rejected a bad password")
+
+    for path in ("certs", "objects"):
+        (folder / path).mkdir()
+    (folder / "certs" / "public.crt").write_bytes(Path(cert).read_bytes())
+    private_key = folder / "certs" / "private.key"
+    private_key.write_bytes(Path(key).read_bytes())
+    private_key.chmod(0o600)
+    object_service = docker(stack, folder, MINIO,
+        ["server", "/fixture/objects", "--address", f"127.0.0.1:{object_port}", "--console-address",
+         f"127.0.0.1:{console}", "--certs-dir", "/fixture/certs"],
+        environment={"MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": password})
+    object_url = f"https://127.0.0.1:{object_port}"
+    wait_service(object_service, object_url + "/minio/health/live", context)
+    bucket = object_url + "/bare-verification"
+    subprocess.run(["curl", "--silent", "--show-error", "--fail", "--cacert", cert,
+                    "--aws-sigv4", "aws:amz:us-east-1:s3", "--config", "-", "-X", "PUT", bucket],
+                   input=f'user = "{user}:{password}"\n', text=True, check=True, timeout=10)
+    test = dict(env, BARE_TEST_S3=bucket, BARE_TEST_S3_REGION="us-east-1", BARE_TEST_S3_KEY="verified-object")
+    subprocess.run([probe, "s3"], env=test, check=True, timeout=10)
+    denied = subprocess.run([probe, "s3"], env=dict(test, BARE_TEST_PASSWORD="wrong"),
+                            capture_output=True, timeout=10)
+    assert denied.returncode != 0
+    assert code(build_opener(HTTPSHandler(context=context)), bucket + "/verified-object") == 403
+    print("MinIO: signed PUT and GET agree byte for byte, and private access denies other credentials")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", type=Path)
+    parser.add_argument("probe", type=Path)
+    parser.add_argument("broker", type=Path)
+    parser.add_argument("caddy", type=Path)
+    parser.add_argument("--only", choices=("oidc", "drivers"))
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="bare-service-") as directory, ExitStack() as stack:
+        folder = Path(directory).resolve()
+        cert, key = certificates(folder)
+        if args.only != "drivers":
+            oidc(str(args.app.resolve()), str(args.broker.resolve()), str(args.caddy.resolve()), folder, cert, key, stack)
+        if args.only != "oidc":
+            drivers(str(args.probe.resolve()), folder, cert, key, stack)
+
+
+if __name__ == "__main__":
+    main()

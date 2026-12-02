@@ -196,7 +196,9 @@ Migrations run in order with checksummed ledger entries. Normal migrations and t
 
 Call `bare_job_enqueue()` with the business transaction to commit the record and job together. The separate `app worker` process claims jobs with leases and retries failed work. Delivery is at least once. Design handlers for duplicate execution and keep external I/O outside write transactions. The starter's mail worker captures messages when `BARE_MAIL_DIR` points to an existing private directory. Jobs persist their rendering locale. Local blobs, a bounded in-process cache, replaceable clocks and fake mail/network fixtures use explicit dependencies.
 
-[SQLite, migration and job guide](docs/storage.md) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
+The team starter ships workspace-scoped full-text issue search, storage and issue quotas, stable percentage rollouts, and private exports. Use `app quotas` and `app flags` to configure the controls, then `app export request WORKSPACE OWNER_ID` and `app worker` to produce an NDJSON snapshot. Schedule `app retention enqueue` to expire old archives and credentials. The network profile can also send signed webhooks from the durable SQLite outbox after the business commit.
+
+[SQLite, search and background jobs](docs/storage.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
 
 ## Embed bare in a native host
 
@@ -229,6 +231,8 @@ Use `/health/live` for liveness, `/health/ready` for database readiness and `/me
 | `bare check` | Generated app | Route contracts, generated output and OpenAPI |
 | `node tools/browser/team.mjs` | Framework | Chromium navigation, sign-in fixture, htmx and admin flows |
 | `node tools/browser/dev.mjs` | Framework | Template, CSS and C reload, including build failure and recovery |
+| `python3 tools/data_smoke.py PATH/TO/app` | Framework | Export ownership, worker recovery and retention |
+| `python3 tools/services_smoke.py APP PROBE OAUTH2_PROXY CADDY` | Framework | Real Dex sign-in and linking, Mailpit inbox delivery and private MinIO round trip |
 | `tools/static.sh starters/team` | Framework | Native musl binary |
 | `tools/scratch-smoke.sh` | Framework | Non-root scratch image with an authenticated SQLite write |
 | `python3 tools/benchmark.py starters/team/build/static/app` | Framework | Authenticated SQLite and mixed HTML/JSON benchmark |
@@ -236,7 +240,7 @@ Use `/health/live` for liveness, `/health/ready` for database readiness and `/me
 
 For browser tests, install the pinned Playwright package with `npm --prefix tools/browser ci`, run `tools/browser/node_modules/.bin/playwright install chromium`, then build the test-only app with `make -C starters/team BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1`. Fixture identity and asset reload are absent from static release builds.
 
-GitHub Actions defines compiler, sanitizer, browser, broker and static Linux lanes. The release page contains the platform archives and checksums. See the release notes for the tested environments, measured workload and open v1 gates, including the real Google or organization provider, external delivery credentials and features such as resumable or multipart uploads. [Verification workflow](.github/workflows/verify.yml) · [Release notes](docs/release.md) · [Publish the documentation](docs/publishing.md)
+GitHub Actions runs compiler, sanitizer, browser, live staging services and static Linux lanes. The release page contains platform archives and checksums. Production Google, SMTP relay and S3 verification use the operator's deployment credentials. [Verification workflow](.github/workflows/verify.yml) · [Deployment verification](docs/deployment.md#verify-live-integrations) · [Release notes](docs/release.md) · [Publish the documentation](docs/publishing.md)
 
 ## Repository map
 

@@ -54,6 +54,8 @@ Enable `BARE_ACCOUNT_LINK=1` after configuring a second OAuth2 Proxy instance on
 
 Caddy strips client identity assertions and forwards the verified identity and ID token from the private broker hop only on the linking routes. The app checks agreement with the signed claims and accepts a verified authentication no more than two minutes old. The confirmation form must match the verified subject, and carries the current session's CSRF token. Successful linking consumes the current local session and creates the replacement in the same SQLite transaction. Test those checks against the signed fixture using `python3 tools/oidc_smoke.py APP OAUTH2_PROXY CADDY`. Verify the additional provider's `auth_time` behavior in the credentialed lane before enabling the feature there.
 
+The `prompt=login` recipe is verified with Dex. Google documents `select_account` for account choice and requires a separate essential `auth_time` claim request and client-side enablement. Account selection alone does not establish fresh authentication. Keep linking disabled for a Google deployment until its broker passes the fresh-claim checks with the configured client. [Google OIDC reference](https://developers.google.com/identity/openid-connect/reference)
+
 For an app with its own user model, `bare_session.h` provides ticket generation, lookup, revocation and CSRF comparison in SQLite transactions. The session schema only requires a user ID. The app chooses its provisioning policy and optional workspace module. [Session API](../include/bare_session.h)
 
 ## Scratch image
@@ -86,7 +88,16 @@ Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer cred
 
 ## Verify live integrations
 
-Use a staging workspace, a dedicated test mailbox and a private test bucket. Record the app revision, profile, integration type, and result. Keep credentials, cookies and subject identifiers out of the evidence you publish.
+The [verification workflow](../.github/workflows/verify.yml) runs a live service lane on Linux with disposable Dex, Mailpit, and MinIO containers. It drives OIDC sign-in and a second fresh sign-in followed by linking, reads a delivered SMTPS message in the Mailpit inbox, and verifies a signed PUT and GET against a private MinIO bucket. The script generates test credentials and a temporary certificate. It binds the services to loopback and removes them after the run. [Service test](../tools/services_smoke.py)
+
+```sh
+python3 tools/services_smoke.py build/network/team/app build/network/lib/network-probe \
+  build/edge/oauth2-proxy build/edge/caddy
+```
+
+The local command uses Linux Docker, `mkpasswd` from the Debian/Ubuntu `whois` package, curl, OpenSSL, and the same Caddy and OAuth2 Proxy versions as CI. Build the optional network profile before running it.
+
+For deployment-specific verification, use a staging workspace, a dedicated test mailbox and a private test bucket. Record the app revision, profile, integration type, and result. Keep credentials, cookies and subject identifiers out of the evidence you publish.
 
 For a real OIDC provider, register both broker clients if you enable account linking. Use the normal callback and the separate fresh-verification callback described above. Sign in as a test user, accept one invitation, and make an authenticated workspace edit. Try using the consumed invitation from another account. In **Account → Verify another identity**, complete fresh verification with an unlinked test identity, then sign out and sign in using that new identity. Confirm that it opens the same account and that another workspace remains unavailable. Use the signed local fixture for replay and invalid callback cases.
 

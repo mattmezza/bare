@@ -10,3 +10,5 @@ mkdir -m 700 mail
 ```
 
 The starter writes a capture file named by job ID. View it under `mail/`.
+
+Use `bare_webhook_enqueue` in the same transaction when a job delivers an integration event. Check the [outbox guide](../../../docs/storage.md#deliver-signed-webhooks-from-the-outbox) for the network profile, signing protocol and retry fixture. See the [workspace export and retention recipe](../../../docs/storage.md#export-workspace-data-and-expire-artifacts) for a bounded worker that streams an authorized snapshot and prunes expired records.

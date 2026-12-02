@@ -5,3 +5,5 @@ Use [identity.c](../../../starters/team/identity.c) for broker identity handling
 Pass a verified identity to the provisioning transaction. Keep membership and resource checks in the application service. Pass the typed actor, action and current workspace role into `issues_policy`. Check field-level rules before the mutation, within the same write transaction. The [test fixture](../../../starters/team/tests.c) demonstrates an owner, an invitee and a second workspace. Exercise both direct access and scoped lists.
 
 Verify credential-free with `bare test`. Credentialed broker callbacks need the separate deployment lane.
+
+The framework's [live service lane](../../../tools/services_smoke.py) verifies sign-in, invitation, fresh linking and re-sign-in using Dex. Follow the [deployment setup](../../../docs/deployment.md#verify-live-integrations) to exercise a provider and the private integration endpoints you will deploy.

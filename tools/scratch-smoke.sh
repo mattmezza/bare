@@ -17,7 +17,8 @@ cleanup() {
     docker volume rm "$volume" >/dev/null
 }
 trap cleanup EXIT
-docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" bare-builder:alpine-3.23-0.1.0-dev chown 65532:65532 /data
+docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" bare-builder:alpine-3.23-0.1.0-dev \
+    sh -ec 'chown 65532:65532 /data && install -d -m 700 -o 65532 -g 65532 /data/exports /data/mail'
 docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" migrate apply
 docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" bootstrap acme Acme https://fixture.invalid owner owner@example.test
 token=$(docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" token acme 1)
@@ -31,8 +32,17 @@ curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
     "$url/api/workspaces/acme/issues"
 curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
     "$url/api/workspaces/acme/issues/scratch"
+curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
+    "$url/api/workspaces/acme/issues?q=SQLite" | grep -q '"issue_id":"scratch"'
+scratch_command() {
+    docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" "$@"
+}
+archive=$(scratch_command export request acme 1)
+scratch_command worker --once
+scratch_command worker --once
+scratch_command export read "$archive" 1 | grep -q '"issue_id":"scratch"'
 test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Host: bare.test' "$url/__bare/events")" = 404
 test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Host: bare.test' \
     -H 'X-Test-Identity: invitee' "$url/auth/confirm")" = 303
-docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" version --json
+scratch_command version --json
 printf '\nscratch %s smoke passed\n' "$label"
