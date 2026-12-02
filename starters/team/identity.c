@@ -1,4 +1,5 @@
 #include "app.h"
+#include "audit.h"
 #include "invite_mail.h"
 
 #include <openssl/crypto.h>
@@ -138,7 +139,11 @@ static bare_status join_invitation(bare_tx *tx, login *pending)
     status = bare_tx_exec(tx,
         "INSERT INTO memberships(workspace,user_id,role) VALUES(?1,?2,?3)"
         " ON CONFLICT(workspace,user_id) DO NOTHING", member, 3, NULL);
-    if (status == BARE_OK) memcpy(pending->workspace, invite.workspace, sizeof(invite.workspace));
+    if (status == BARE_OK) {
+        memcpy(pending->workspace, invite.workspace, sizeof(invite.workspace));
+        status = app_audit_id(tx, pending->now, pending->user, app_string(invite.workspace),
+                              AUDIT_INVITATION_ACCEPTED, pending->user);
+    }
     return status;
 }
 
@@ -207,8 +212,9 @@ static bare_status link_tx(bare_tx *tx, void *context)
         bare_text(link->identity->subject), bare_i64(link->actor->user_id)};
     status = bare_tx_exec(tx, "INSERT INTO accounts(issuer,subject,user_id) VALUES(?1,?2,?3)",
                           link_values, 3, NULL);
+    if (status == BARE_OK) status = bare_session_create(tx, link->ticket, link->actor->user_id, link->now + SESSION_SECONDS);
     if (status != BARE_OK) return status;
-    return bare_session_create(tx, link->ticket, link->actor->user_id, link->now + SESSION_SECONDS);
+    return app_audit_id(tx, link->now, link->actor->user_id, (bare_str){0}, AUDIT_IDENTITY_LINKED, link->actor->user_id);
 }
 
 bare_status app_link_account(app_state *app, bare_request *request, const actor *actor,
@@ -327,7 +333,7 @@ bare_status app_authorize(bare_request *request, bare_access access)
     return status;
 }
 
-typedef struct { bare_str slug, name; const verified_identity *identity; } bootstrap;
+typedef struct { bare_str slug, name; const verified_identity *identity; int64_t now; } bootstrap;
 
 static bare_status bootstrap_tx(bare_tx *tx, void *context)
 {
@@ -340,15 +346,15 @@ static bare_status bootstrap_tx(bare_tx *tx, void *context)
     status = bare_tx_exec(tx, "INSERT INTO workspaces(slug,name) VALUES(?1,?2)", workspace, 2, NULL);
     if (status != BARE_OK) return status;
     const bare_value member[] = {bare_text(input->slug), bare_i64(user)};
-    return bare_tx_exec(tx, "INSERT INTO memberships(workspace,user_id,role) VALUES(?1,?2,'owner')",
-                        member, 2, NULL);
+    status = bare_tx_exec(tx, "INSERT INTO memberships(workspace,user_id,role) VALUES(?1,?2,'owner')", member, 2, NULL);
+    return status == BARE_OK ? app_audit_id(tx, input->now, 0, input->slug, AUDIT_WORKSPACE_CREATED, user) : status;
 }
 
 bare_status app_bootstrap(app_state *app, bare_str slug, bare_str name, const verified_identity *identity)
 {
     if (!app_slug(slug) || !name.data || !name.len || name.len > 80 || !valid_identity(identity))
         return BARE_BAD_INPUT;
-    bootstrap input = {slug, name, identity};
+    bootstrap input = {slug, name, identity, app_now(app)};
     return bare_db_write(app->db, NULL, bootstrap_tx, &input);
 }
 
@@ -373,6 +379,8 @@ static bare_status invite_tx(bare_tx *tx, void *context)
         bare_text(input->email), bare_text(input->role), bare_i64(input->now + 86400)};
     bare_status status = bare_tx_exec(tx, "INSERT INTO invitations(digest,workspace,email,role,expires_at) VALUES(?1,?2,?3,?4,?5)",
                                       values, 5, NULL);
+    if (status == BARE_OK) status = app_audit(tx, input->now, input->actor ? input->actor->user_id : 0,
+                                          input->workspace, AUDIT_INVITATION_CREATED, input->workspace);
     if (status != BARE_OK || !input->nonce) return status;
     char payload[130];
     snprintf(payload, sizeof(payload), "%s.%.*s", input->nonce, (int)input->digest.len, input->digest.data);
@@ -401,7 +409,7 @@ bare_status app_invite(app_state *app, bare_request *request, const actor *ident
     return status;
 }
 
-typedef struct { bare_str workspace, digest; int64_t user, expires; } token_request;
+typedef struct { bare_str workspace, digest; int64_t user, now; } token_request;
 
 static bare_status token_tx(bare_tx *tx, void *context)
 {
@@ -410,9 +418,10 @@ static bare_status token_tx(bare_tx *tx, void *context)
     bare_status status = app_membership(tx, &(actor){.user_id = input->user}, input->workspace, &role);
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(input->digest), bare_i64(input->user),
-        bare_text(input->workspace), bare_i64(input->expires)};
-    return bare_tx_exec(tx, "INSERT INTO api_tokens(digest,user_id,workspace,expires_at) VALUES(?1,?2,?3,?4)",
-                        values, 4, NULL);
+        bare_text(input->workspace), bare_i64(input->now + 86400)};
+    status = bare_tx_exec(tx, "INSERT INTO api_tokens(digest,user_id,workspace,expires_at) VALUES(?1,?2,?3,?4)",
+                          values, 4, NULL);
+    return status == BARE_OK ? app_audit_id(tx, input->now, 0, input->workspace, AUDIT_TOKEN_ISSUED, input->user) : status;
 }
 
 bare_status app_token(app_state *app, bare_str workspace, int64_t user, char token[65])
@@ -420,7 +429,7 @@ bare_status app_token(app_state *app, bare_str workspace, int64_t user, char tok
     if (!app_slug(workspace) || user <= 0) return BARE_BAD_INPUT;
     char digest[65];
     if (app_secret(token) != BARE_OK || !app_digest(app_string(token), digest)) return BARE_INTERNAL;
-    token_request input = {workspace, app_string(digest), user, app_now(app) + 86400};
+    token_request input = {workspace, app_string(digest), user, app_now(app)};
     bare_status status = bare_db_write(app->db, NULL, token_tx, &input);
     if (status != BARE_OK) OPENSSL_cleanse(token, 65);
     return status;
@@ -471,18 +480,19 @@ static bare_status revoke_token(bare_tx *tx, void *argument)
     int64_t deleted = 0;
     bare_status status = bare_tx_exec(tx, "DELETE FROM api_tokens WHERE workspace=?1 AND user_id=?2 AND digest=?3",
                                      values, 3, &deleted);
-    if (status == BARE_OK && !deleted) return BARE_NOT_FOUND;
-    return status;
+    if (status != BARE_OK) return status;
+    if (!deleted) return BARE_NOT_FOUND;
+    return app_audit_id(tx, operation->now, 0, operation->workspace, AUDIT_TOKEN_REVOKED, operation->user);
 }
 
 bare_status app_token_revoke(app_state *app, bare_str workspace, int64_t user, bare_str id)
 {
     if (!app_slug(workspace) || user <= 0 || !token_id(id)) return BARE_BAD_INPUT;
-    token_operation operation = {.workspace = workspace, .user = user, .id = id};
+    token_operation operation = {.workspace = workspace, .user = user, .id = id, .now = app_now(app)};
     return bare_db_write(app->db, NULL, revoke_token, &operation);
 }
 
-typedef struct { const actor *actor; bare_str workspace; int64_t member; bool transfer; } member_change;
+typedef struct { const actor *actor; bare_str workspace; int64_t member, now; bool transfer; } member_change;
 
 static bare_status member_tx(bare_tx *tx, void *context)
 {
@@ -501,20 +511,23 @@ static bare_status member_tx(bare_tx *tx, void *context)
         status = bare_tx_exec(tx, "DELETE FROM api_tokens WHERE workspace=?1 AND user_id=?2",
                             values, 2, NULL);
         if (status != BARE_OK) return status;
-        return bare_tx_exec(tx, "DELETE FROM memberships WHERE workspace=?1 AND user_id=?2",
-                            values, 2, NULL);
+        status = bare_tx_exec(tx, "DELETE FROM memberships WHERE workspace=?1 AND user_id=?2", values, 2, NULL);
+    } else {
+        status = bare_tx_exec(tx, "UPDATE memberships SET role='admin' WHERE workspace=?1 AND user_id=?3",
+                              values, 3, NULL);
+        if (status == BARE_OK)
+            status = bare_tx_exec(tx, "UPDATE memberships SET role='owner' WHERE workspace=?1 AND user_id=?2",
+                                  values, 2, NULL);
     }
-    status = bare_tx_exec(tx, "UPDATE memberships SET role='admin' WHERE workspace=?1 AND user_id=?3",
-                          values, 3, NULL);
     if (status != BARE_OK) return status;
-    return bare_tx_exec(tx, "UPDATE memberships SET role='owner' WHERE workspace=?1 AND user_id=?2",
-                        values, 2, NULL);
+    return app_audit_id(tx, input->now, input->actor->user_id, input->workspace,
+                         input->transfer ? AUDIT_OWNER_TRANSFERRED : AUDIT_MEMBER_REMOVED, input->member);
 }
 
 bare_status app_change_member(app_state *app, bare_request *request, const actor *identity,
                               bare_str workspace, int64_t user, bool transfer)
 {
     if (!identity || !app_slug(workspace) || user <= 0 || user == identity->user_id) return BARE_BAD_INPUT;
-    member_change input = {identity, workspace, user, transfer};
+    member_change input = {.actor = identity, .workspace = workspace, .member = user, .now = app_now(app), .transfer = transfer};
     return bare_db_write(app->db, request, member_tx, &input);
 }

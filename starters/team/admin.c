@@ -1,4 +1,5 @@
 #include "app.h"
+#include "audit.h"
 #include "bare_debug.h"
 #include "schedules.h"
 
@@ -50,25 +51,30 @@ static bare_status operator_allowed(bare_tx *tx, int64_t user)
     return yes ? BARE_OK : BARE_NOT_FOUND;
 }
 
-typedef struct { int64_t user; bool grant; } operator_change;
+typedef struct { int64_t user, now; bool grant; } operator_change;
 
 static bare_status change_operator(bare_tx *tx, void *context)
 {
     const operator_change *change = context;
     const bare_value values[] = {bare_i64(change->user)};
-    if (!change->grant)
-        return bare_tx_exec(tx, "DELETE FROM bare_operators WHERE user_id=?1", values, 1, NULL);
-    bool exists = false;
-    bare_status status = bare_tx_query(tx, "SELECT 1 FROM users WHERE id=?1", values, 1, found, &exists);
-    if (status != BARE_OK || !exists) return status == BARE_OK ? BARE_NOT_FOUND : status;
-    return bare_tx_exec(tx, "INSERT INTO bare_operators(user_id) VALUES(?1) ON CONFLICT DO NOTHING",
-                        values, 1, NULL);
+    if (change->grant) {
+        bool exists = false;
+        bare_status status = bare_tx_query(tx, "SELECT 1 FROM users WHERE id=?1", values, 1, found, &exists);
+        if (status != BARE_OK || !exists) return status == BARE_OK ? BARE_NOT_FOUND : status;
+    }
+    const char *sql = change->grant ? "INSERT INTO bare_operators(user_id) VALUES(?1) ON CONFLICT DO NOTHING"
+                                    : "DELETE FROM bare_operators WHERE user_id=?1";
+    int64_t changed;
+    bare_status status = bare_tx_exec(tx, sql, values, 1, &changed);
+    if (status != BARE_OK || !changed) return status;
+    return app_audit_id(tx, change->now, 0, (bare_str){0},
+                         change->grant ? AUDIT_OPERATOR_GRANTED : AUDIT_OPERATOR_REVOKED, change->user);
 }
 
 bare_status app_admin_operator(app_state *app, int64_t user, bool grant)
 {
     if (user <= 0) return BARE_INVALID;
-    operator_change change = {user, grant};
+    operator_change change = {.user = user, .now = app_now(app), .grant = grant};
     return bare_db_write(app->db, NULL, change_operator, &change);
 }
 
@@ -287,13 +293,76 @@ bare_response *web_admin_schedules(bare_request *request)
     return admin_page(request, "admin_schedules", fields, COUNT(fields));
 }
 
+typedef struct {
+    rows output;
+    int64_t operator_id, last_id;
+    size_t count;
+    bare_audit_filter filter;
+} audit_view;
+
+static bare_status audit_row(int64_t id, const bare_audit_event *event, void *context)
+{
+    audit_view *view = context;
+    if (++view->count == view->filter.limit) return BARE_OK;
+    view->last_id = id;
+    char timestamp[24], user[24];
+    const bare_html_field fields[] = {
+        FIELD("time", utc_time(timestamp, bare_i64(event->at))),
+        FIELD("actor", app_string(bare_audit_actor_name(event->actor))),
+        FIELD("actor_id", event->actor_id ? number(user, (uint64_t)event->actor_id) : BARE_STR("—")),
+        FIELD("workspace", event->workspace.len ? event->workspace : BARE_STR("—")),
+        FIELD("action", event->action), FIELD("target", event->target),
+    };
+    return append_row(&view->output, "admin_audit_event", fields, COUNT(fields));
+}
+
+static bare_status load_audit(bare_tx *tx, void *context)
+{
+    audit_view *view = context;
+    bare_status status = operator_allowed(tx, view->operator_id);
+    return status == BARE_OK ? bare_audit_read(tx, &view->filter, audit_row, view) : status;
+}
+
+bare_response *web_admin_audit(bare_request *request)
+{
+    dashboard admin;
+    bare_status status = begin_view(request, &admin);
+    if (status != BARE_OK) return web_error(request, status);
+    admin_audit_input input;
+    status = admin_audit_input_bind(request, &input);
+    if (status != BARE_OK || (input.workspace.len && !app_slug(input.workspace)))
+        return web_error(request, BARE_BAD_INPUT);
+    audit_view view = {.output = make_rows(request), .operator_id = admin.operator_id,
+        .filter = {.workspace = input.workspace, .action = input.action, .before_id = input.before, .limit = 51}};
+    if (!view.output.data) return web_error(request, BARE_INTERNAL);
+    app_state *app = bare_request_app_context(request);
+    status = bare_db_read(app->db, request, load_audit, &view);
+    if (status != BARE_OK) return web_error(request, status == BARE_INVALID ? BARE_BAD_INPUT : status);
+    bare_str older = {0};
+    if (view.count == view.filter.limit) {
+        char cursor[24];
+        const bare_html_field query[] = {FIELD("before", number(cursor, (uint64_t)view.last_id)),
+            FIELD("workspace", input.workspace), FIELD("action", input.action)};
+        status = web_view(request, "admin_audit_next", query, COUNT(query), &older);
+        if (status != BARE_OK) return web_error(request, status);
+    }
+    const bare_html_field fields[] = {
+        FIELD("workspace", input.workspace), FIELD("action", input.action), MARKUP("older", older),
+        MARKUP("rows", ((bare_str){view.output.data, view.output.length})),
+        FIELD("empty", view.count ? BARE_STR("") : BARE_STR("No audit events match.")),
+    };
+    return admin_page(request, "admin_audit", fields, COUNT(fields));
+}
+
 typedef struct { int64_t operator_id, job_id, now; } retry_job;
 
 static bare_status retry_failed(bare_tx *tx, void *context)
 {
     const retry_job *job = context;
     bare_status status = operator_allowed(tx, job->operator_id);
-    return status == BARE_OK ? bare_job_retry(tx, job->job_id, job->now) : status;
+    if (status == BARE_OK) status = bare_job_retry(tx, job->job_id, job->now);
+    return status == BARE_OK ? app_audit_id(tx, job->now, job->operator_id, (bare_str){0},
+                                           AUDIT_JOB_RETRIED, job->job_id) : status;
 }
 
 bare_response *web_admin_retry(bare_request *request)

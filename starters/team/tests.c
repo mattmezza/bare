@@ -28,7 +28,20 @@ static int64_t number(bare_db *db, const char *sql)
 
 static bare_status old_rows(bare_tx *tx, void *context)
 {
-    (void)context;
+    const bare_str *digest = context;
+    const char *statements[] = {
+        "INSERT INTO users(id,email) VALUES(1,'owner@example.test'),(2,'other@example.test')",
+        "INSERT INTO accounts VALUES('https://fixture.invalid','owner',1),('https://fixture.invalid','elsewhere',2)",
+        "INSERT INTO workspaces VALUES('acme','Acme'),('other','Other')",
+        "INSERT INTO memberships VALUES('acme',1,'owner'),('other',2,'owner')",
+    };
+    for (size_t i = 0; i < sizeof(statements) / sizeof(*statements); ++i) {
+        bare_status status = bare_tx_exec(tx, statements[i], NULL, 0, NULL);
+        if (status != BARE_OK) return status;
+    }
+    const bare_value token[] = {bare_text(*digest)};
+    bare_status status = bare_tx_exec(tx, "INSERT INTO api_tokens VALUES(?1,1,'acme',87400)", token, 1, NULL);
+    if (status != BARE_OK) return status;
     return bare_tx_exec(tx, "INSERT INTO issues(workspace,slug,title,author_id,private,status) VALUES"
         "('acme','legacy','Legacy',1,0,'open'),"
         "('acme','private-draft','Confidential',1,1,'draft'),"
@@ -139,6 +152,15 @@ static void schedule_cases(bare_db *db)
     assert(number(db, "SELECT count(*) FROM bare_jobs WHERE kind='scheduled-fixture'") == 2);
 }
 
+static bare_status audit_abort(bare_tx *tx, void *context)
+{
+    const char *statement = *(bool *)context ?
+        "CREATE TRIGGER reject_transfer BEFORE INSERT ON bare_audit"
+        " WHEN NEW.action='owner.transferred' BEGIN SELECT RAISE(ABORT,'fixture'); END" :
+        "DROP TRIGGER reject_transfer";
+    return bare_tx_exec(tx, statement, NULL, 0, NULL);
+}
+
 static const verified_identity owner = {
     .issuer = {"https://fixture.invalid", sizeof("https://fixture.invalid") - 1},
     .subject = {"owner", 5}, .email = {"owner@example.test", 18},
@@ -208,6 +230,13 @@ static void browser_cases(app_state *state, const bare_app *app, const char *mem
     expect_body(request(app, BARE_GET, "/admin/jobs", owner_headers, 1, NULL, 200), "<h1 class=");
     expect_body(request(app, BARE_GET, "/admin/schedules", owner_headers, 1, NULL, 200), "Recurring jobs");
     expect_body(request(app, BARE_GET, "/admin/schedules", member_headers, 1, NULL, 404), NULL);
+    expect_body(request(app, BARE_GET, "/admin/audit", member_headers, 1, NULL, 404), NULL);
+    expect_body(request(app, BARE_GET, "/admin/audit?workspace=acme&action=invitation.accepted",
+                        owner_headers, 1, NULL, 200), "invitation.accepted</th>");
+    expect_body(request(app, BARE_GET, "/admin/audit?workspace=other&action=invitation.accepted",
+                        owner_headers, 1, NULL, 200), "No audit events match.");
+    expect_body(request(app, BARE_GET, "/admin/audit?workspace=&action=",
+                        owner_headers, 1, NULL, 200), "Audit trail");
     expect_body(request(app, BARE_GET, "/admin/activity", member_headers, 1, NULL, 404), NULL);
     assert(app_admin_operator(state, 1, false) == BARE_OK);
     expect_body(request(app, BARE_GET, "/admin", owner_headers, 1, NULL, 404), NULL);
@@ -258,12 +287,11 @@ int main(void)
     app_state state = {.clock = {fake_clock, &now}, .default_locale = "de", .secure_cookie = true};
     assert(bare_db_open(&(bare_db_options){.path = path, .cache_kib = 512}, &state.db) == BARE_OK);
     assert(bare_db_migrate(state.db, app_migrations, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
-    assert(app_bootstrap(&state, BARE_STR("acme"), BARE_STR("Acme"), &owner) == BARE_OK);
-    assert(app_bootstrap(&state, BARE_STR("other"), BARE_STR("Other"), &other) == BARE_OK);
-    assert(bare_db_write(state.db, NULL, old_rows, NULL) == BARE_OK);
     char legacy_token[65], legacy_id[65], listed[65] = {0};
-    assert(app_token(&state, BARE_STR("acme"), 1, legacy_token) == BARE_OK);
+    assert(app_secret(legacy_token) == BARE_OK);
     assert(app_digest(app_string(legacy_token), legacy_id));
+    bare_str old_digest = app_string(legacy_id);
+    assert(bare_db_write(state.db, NULL, old_rows, &old_digest) == BARE_OK);
     assert(bare_db_backup(state.db, backup) == BARE_OK);
     assert(bare_db_backup(state.db, backup) == BARE_CONFLICT);
     assert(bare_db_migrate(state.db, app_migrations, app_migration_count, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
@@ -397,8 +425,15 @@ int main(void)
 
     actor owning = {.user_id = 1}, belonging = {.user_id = 3};
     assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_FORBIDDEN);
+    assert(bare_db_write(state.db, NULL, audit_abort, &(bool){true}) == BARE_OK);
+    assert(app_change_member(&state, NULL, &owning, BARE_STR("acme"), 3, true) != BARE_OK);
+    assert(number(state.db, "SELECT user_id FROM memberships WHERE workspace='acme' AND role='owner'") == 1);
+    assert(number(state.db, "SELECT count(*) FROM bare_audit WHERE action='owner.transferred'") == 0);
+    assert(bare_db_write(state.db, NULL, audit_abort, &(bool){false}) == BARE_OK);
     assert(app_change_member(&state, NULL, &owning, BARE_STR("acme"), 3, true) == BARE_OK);
     assert(number(state.db, "SELECT user_id FROM memberships WHERE workspace='acme' AND role='owner'") == 3);
+    assert(number(state.db, "SELECT count(*) FROM bare_audit WHERE action='owner.transferred'"
+                            " AND workspace='acme' AND actor_id=1 AND target='3'") == 1);
     assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_OK);
     expect_body(request(&app, BARE_GET, private_path, authorized, 2, NULL, 401), NULL);
     assert(number(state.db, "SELECT count(*) FROM api_tokens WHERE workspace='acme' AND user_id=1") == 0);

@@ -82,6 +82,11 @@
     "job_id": {"type": "i64", "source": "path"},
     "csrf": {"type": "text", "max": 64}
   }},
+  "admin_audit_input": {"kind": "input", "fields": {
+    "workspace": {"type": "text", "max": 40, "source": "query", "required": false},
+    "action": {"type": "text", "max": 64, "source": "query", "required": false},
+    "before": {"type": "i64", "min": 1, "source": "query", "required": false}
+  }},
   "workspace_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"}
   }},

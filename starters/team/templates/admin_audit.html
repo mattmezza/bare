@@ -1,0 +1,24 @@
+<h1 class="text-3xl font-semibold">Audit trail</h1>
+<p class="mt-2 text-sm text-slate-600">Recent account, workspace, and operator changes.</p>
+<form action="/admin/audit" method="get" class="mt-6 flex flex-wrap items-end gap-3">
+  <label class="grid gap-1 text-sm font-medium">Workspace
+    <input class="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono" name="workspace" maxlength="40" value="{{workspace}}">
+  </label>
+  <label class="grid gap-1 text-sm font-medium">Action
+    <input class="rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono" name="action" maxlength="64" value="{{action}}" placeholder="member.removed">
+  </label>
+  <button class="rounded-lg bg-[#102d26] px-4 py-2 text-white">Filter</button>
+  <a class="px-3 py-2 text-sm underline" href="/admin/audit">Clear</a>
+</form>
+<div class="mt-6 overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+  <table class="w-full text-left">
+    <thead class="bg-slate-50 text-sm">
+      <tr><th class="p-3" scope="col">Time</th><th class="p-3" scope="col">Actor</th>
+      <th class="p-3" scope="col">Workspace</th><th class="p-3" scope="col">Action</th>
+      <th class="p-3" scope="col">Target</th></tr>
+    </thead>
+    <tbody>{{{rows}}}</tbody>
+  </table>
+  <p class="empty:hidden px-3 py-4 text-sm text-slate-600">{{empty}}</p>
+</div>
+{{{older}}}

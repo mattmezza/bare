@@ -25,3 +25,13 @@ Trace entries hold a request ID, configured route pattern, method, status and du
 Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check. Set `BARE_METRICS_KEY` to a separate 64-character key and send it as a bearer credential to `/metrics`. Restrict the metrics and operator routes to the intended deployment audience with the reverse proxy. SQLite job details are also available through `./build/app jobs`.
 
 For delivery semantics and recovery, see [SQLite and jobs](storage.md#enqueue-in-the-commit).
+
+## Review the audit trail
+
+The operator console's **Audit** page lists committed account, workspace and operator actions. Filter by exact workspace slug or action such as `member.removed`, `owner.transferred`, `token.revoked` or `quota.changed`. Local operators can also use `./app audit acme token.revoked` or `./app audit - identity.linked`.
+
+Each entry contains a UTC timestamp, the actor type and local user ID when applicable, the workspace, a stable action, and a public target identifier. The starter records invitations, accepted memberships, account links, removals and transfers, API token actions, quota and rollout changes, operator grants and revocations, and job retries. It stores no raw tokens, identity claims, email addresses, or record bodies in the audit table. Older data starts with an empty audit trail on upgrade.
+
+Call `bare_audit_record()` in the same write transaction as a business change. If the event insert fails, returning that status rolls the change back. `bare_audit_read()` is a bounded, cursor-based reader. Authorize the reader in your service. A person with unrestricted write access to the SQLite file can modify the audit data.
+
+[Audit API](../include/bare_audit.h) · [Typed starter actions](../starters/team/audit.c)

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "audit.h"
 #include "embedded.h"
 #include "bare_drivers.h"
 #include "bare_websocket.h"
@@ -226,6 +227,15 @@ static bare_status operate(app_state *state, const bare_app *app, const app_sett
         return BARE_INVALID;
     }
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
+    if (argc >= 2 && argc <= 4 && !strcmp(argv[1], "audit")) {
+        bare_audit_filter filter = {.limit = 100};
+        if (argc >= 3 && strcmp(argv[2], "-")) {
+            filter.workspace = app_string(argv[2]);
+            if (!app_slug(filter.workspace)) return BARE_INVALID;
+        }
+        if (argc == 4) filter.action = app_string(argv[3]);
+        return bare_db_read(state->db, NULL, app_audit_print, &filter);
+    }
     if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
         return app_workspace_controls(state, argc, argv);
     const char *export_directory = settings->export_directory;
@@ -333,7 +343,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
             fputs("Commands: serve, check, doctor [--probe], version --json, openapi, explain route METHOD PATH --json,\n"
-                  "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs, schedule status|tick,\n"
+                  "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs, schedule status|tick, audit [WORKSPACE|- [ACTION]],\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
                   "  quotas show WORKSPACE, quotas set WORKSPACE ISSUES FILES FILE_BYTES\n"

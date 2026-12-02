@@ -1,3 +1,4 @@
+#include "audit.h"
 #include "workspace_controls.h"
 
 #include <errno.h>
@@ -77,12 +78,18 @@ typedef struct {
     const char *sql;
     bare_value values[4];
     size_t count;
+    int64_t now;
+    bare_str workspace, target;
+    app_audit_action action;
 } control_change;
 
 static bare_status change_control(bare_tx *tx, void *context)
 {
     control_change *change = context;
-    return bare_tx_exec(tx, change->sql, change->values, change->count, NULL);
+    int64_t changed;
+    bare_status status = bare_tx_exec(tx, change->sql, change->values, change->count, &changed);
+    return status == BARE_OK && changed ?
+        app_audit(tx, change->now, 0, change->workspace, change->action, change->target) : status;
 }
 
 static bool limit_value(const char *text, int64_t max, int64_t *value)
@@ -136,6 +143,7 @@ static bare_status quota_command(app_state *app, int argc, char **argv)
         .sql = "INSERT INTO workspace_quotas VALUES(?1,?2,?3,?4) ON CONFLICT(workspace)"
                " DO UPDATE SET issues=excluded.issues,files=excluded.files,file_bytes=excluded.file_bytes",
         .values = {workspace, bare_i64(issues), bare_i64(files), bare_i64(bytes)}, .count = 4,
+        .now = app_now(app), .workspace = workspace.bytes, .target = workspace.bytes, .action = AUDIT_QUOTA_CHANGED,
     };
     return bare_db_write(app->db, NULL, change_control, &change);
 }
@@ -153,7 +161,8 @@ static bare_status flag_command(app_state *app, int argc, char **argv)
 {
     if (argc < 5 || !app_slug(app_string(argv[3]))) return BARE_INVALID;
     bare_str flag = app_string(argv[3]), workspace = app_string(argv[4]);
-    control_change change = {.values = {bare_text(flag), bare_text(workspace)}, .count = 2};
+    control_change change = {.values = {bare_text(flag), bare_text(workspace)}, .count = 2,
+        .now = app_now(app), .target = flag, .action = AUDIT_FLAG_CHANGED};
     if (argc == 5 && !strcmp(argv[2], "set")) {
         int64_t points;
         if (!limit_value(argv[4], 10000, &points)) return BARE_INVALID;
@@ -161,6 +170,8 @@ static bare_status flag_command(app_state *app, int argc, char **argv)
             " DO UPDATE SET basis_points=excluded.basis_points";
         change.values[1] = bare_i64(points);
     } else if (argc == 6 && !strcmp(argv[2], "override") && app_slug(workspace)) {
+        change.workspace = workspace;
+        change.action = AUDIT_FLAG_OVERRIDE_CHANGED;
         if (!strcmp(argv[5], "inherit")) {
             change.sql = "DELETE FROM workspace_flag_overrides WHERE flag=?1 AND workspace=?2";
         } else {
