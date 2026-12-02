@@ -366,7 +366,8 @@ int main(int argc, char **argv)
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
                   "  quotas show WORKSPACE, quotas set WORKSPACE ISSUES FILES FILE_BYTES\n"
-                  "  flags set FLAG BASIS_POINTS, flags override FLAG WORKSPACE on|off|inherit, flags check FLAG WORKSPACE\n"
+                  "  flags set FLAG BASIS_POINTS, flags override FLAG WORKSPACE on|off|inherit [SECONDS],\n"
+                  "  flags check|explain FLAG WORKSPACE, flags cohort FLAG [LIMIT [AFTER]]\n"
                   "  export request WORKSPACE OWNER_ID, export status|read EXPORT_ID OWNER_ID, retention enqueue\n"
                   "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);

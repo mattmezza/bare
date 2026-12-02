@@ -119,6 +119,7 @@ static const bare_route routes[] = {
     WEB(BARE_GET, "/admin/jobs", BARE_SESSION, NULL, web_admin_jobs),
     WEB(BARE_GET, "/admin/schedules", BARE_SESSION, NULL, web_admin_schedules),
     WEB(BARE_GET, "/admin/audit", BARE_SESSION, &admin_audit_input_spec, web_admin_audit),
+    WEB(BARE_GET, "/admin/rollouts", BARE_SESSION, &admin_rollout_input_spec, web_admin_rollout),
     WEB(BARE_POST, "/admin/jobs/{job_id}/retry", BARE_SESSION, &job_retry_input_spec, web_admin_retry),
     WEB(BARE_GET, "/auth/confirm", BARE_PUBLIC, NULL, web_confirm),
     WEB(BARE_POST, "/auth/login", BARE_PUBLIC, &sign_in_input_spec, web_login),

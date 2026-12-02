@@ -3,7 +3,6 @@
 
 #include <errno.h>
 #include <inttypes.h>
-#include <openssl/evp.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,46 +31,50 @@ bare_status app_quota_file(bare_tx *tx, bare_str workspace, int64_t bytes)
         " FROM workspace_quotas WHERE workspace=?1", values, 2, quota_row, NULL);
 }
 
-typedef struct {
-    int64_t basis_points;
-    int override;
-} flag_rule;
+static void set_rule(bare_rollout_rule *rule, const bare_row *row, unsigned start)
+{
+    bare_value points = bare_row_get(row, start);
+    if (points.type == BARE_NULL) return;
+    rule->configured = true;
+    rule->basis_points = (unsigned)points.i64;
+    bare_value override = bare_row_get(row, start + 1);
+    if (override.type != BARE_NULL) {
+        rule->override = override.i64 ? BARE_ROLLOUT_ON : BARE_ROLLOUT_OFF;
+        rule->expires_at = bare_row_get(row, start + 2).i64;
+    }
+}
 
 static bare_status read_rule(const bare_row *row, void *context)
 {
-    flag_rule *rule = context;
-    rule->basis_points = bare_row_get(row, 0).i64;
-    rule->override = (int)bare_row_get(row, 1).i64;
+    set_rule(context, row, 0);
     return BARE_OK;
 }
 
-bare_status app_flag_enabled(bare_tx *tx, bare_str workspace, bare_str flag,
+static bare_status load_rule(bare_tx *tx, bare_rollout_rule *rule)
+{
+    if (!app_slug(rule->subject) || !app_slug(rule->feature)) return BARE_INVALID;
+    const bare_value values[] = {bare_text(rule->subject), bare_text(rule->feature)};
+    return bare_tx_query(tx,
+        "SELECT f.basis_points,o.enabled,o.expires_at FROM rollout_flags f"
+        " LEFT JOIN workspace_flag_overrides o ON o.flag=f.name AND o.workspace=?1 WHERE f.name=?2",
+        values, 2, read_rule, rule);
+}
+
+bare_status app_flag_enabled(bare_tx *tx, bare_str workspace, bare_str flag, int64_t now,
                              bool default_enabled, bool *enabled)
 {
-    if (!enabled || !app_slug(workspace) || !app_slug(flag)) return BARE_INVALID;
-    const bare_value values[] = {bare_text(workspace), bare_text(flag)};
-    flag_rule rule = {.basis_points = default_enabled ? 10000 : 0, .override = -1};
-    bare_status status = bare_tx_query(tx,
-        "SELECT f.basis_points,COALESCE(o.enabled,-1) FROM rollout_flags f"
-        " LEFT JOIN workspace_flag_overrides o ON o.flag=f.name AND o.workspace=?1 WHERE f.name=?2",
-        values, 2, read_rule, &rule);
+    if (!enabled) return BARE_INVALID;
+    bare_rollout_rule rule = {.feature = flag, .subject = workspace, .now = now, .default_enabled = default_enabled};
+    bare_status status = load_rule(tx, &rule);
     if (status != BARE_OK) return status;
-    if (rule.override >= 0 || rule.basis_points == 0 || rule.basis_points == 10000) {
-        *enabled = rule.override >= 0 ? rule.override != 0 : rule.basis_points == 10000;
-        return BARE_OK;
+    if (!rule.configured) {
+        *enabled = rule.default_enabled;
+    } else {
+        bare_rollout_decision decision;
+        status = bare_rollout_evaluate(&rule, &decision);
+        if (status == BARE_OK) *enabled = decision.enabled;
     }
-    char key[81];
-    memcpy(key, flag.data, flag.len);
-    key[flag.len] = '/';
-    memcpy(key + flag.len + 1, workspace.data, workspace.len);
-    unsigned char hash[32];
-    size_t size;
-    if (EVP_Q_digest(NULL, "SHA256", NULL, key, flag.len + 1 + workspace.len, hash, &size) != 1 ||
-        size != sizeof(hash)) return BARE_INTERNAL;
-    uint32_t value = ((uint32_t)hash[0] << 24) | ((uint32_t)hash[1] << 16) |
-                     ((uint32_t)hash[2] << 8) | hash[3];
-    *enabled = (uint64_t)value * 10000 / (UINT64_C(1) << 32) < (uint64_t)rule.basis_points;
-    return BARE_OK;
+    return status;
 }
 
 typedef struct {
@@ -148,19 +151,94 @@ static bare_status quota_command(app_state *app, int argc, char **argv)
     return bare_db_write(app->db, NULL, change_control, &change);
 }
 
-typedef struct { bare_str flag, workspace; bool enabled; } flag_check;
+static bare_status print_rule(const bare_rollout_rule *rule)
+{
+    bare_rollout_decision decision;
+    bare_status status = bare_rollout_evaluate(rule, &decision);
+    if (status != BARE_OK) return status;
+    return printf("{\"workspace\":\"%.*s\",\"flag\":\"%.*s\",\"enabled\":%s,"
+                  "\"source\":\"%s\",\"bucket\":%u,\"basis_points\":%u,"
+                  "\"override_expires_at\":%" PRId64 ",\"override_expired\":%s}\n",
+                  (int)rule->subject.len, rule->subject.data, (int)rule->feature.len, rule->feature.data,
+                  decision.enabled ? "true" : "false", bare_rollout_source_name(decision.source),
+                  decision.bucket, rule->basis_points, rule->expires_at,
+                  decision.override_expired ? "true" : "false") < 0 ? BARE_IO : BARE_OK;
+}
+
+typedef struct { bare_rollout_rule rule; app_flag_observer observe; void *context; } cohort_observer;
+
+static bare_status observe_cohort(const bare_row *row, void *context)
+{
+    const cohort_observer *query = context;
+    bare_rollout_rule rule = query->rule;
+    rule.subject = bare_row_get(row, 0).bytes;
+    set_rule(&rule, row, 1);
+    return app_slug(rule.subject) ? query->observe(&rule, query->context) : BARE_INTERNAL;
+}
+
+bare_status app_flag_cohort(bare_tx *tx, bare_rollout_rule rule, bare_str after, size_t limit,
+                            app_flag_observer observe, void *context)
+{
+    if (!app_slug(rule.feature) || (after.len && !app_slug(after)) || !limit || limit > 100 || !observe)
+        return BARE_INVALID;
+    const bare_value values[] = {bare_text(rule.feature), bare_text(after), bare_i64((int64_t)limit)};
+    cohort_observer query = {rule, observe, context};
+    return bare_tx_query(tx,
+        "SELECT w.slug,f.basis_points,o.enabled,o.expires_at FROM workspaces w"
+        " LEFT JOIN rollout_flags f ON f.name=?1"
+        " LEFT JOIN workspace_flag_overrides o ON o.workspace=w.slug AND o.flag=f.name"
+        " WHERE w.slug>?2 ORDER BY w.slug LIMIT ?3", values, 3, observe_cohort, &query);
+}
+
+typedef struct { bare_rollout_rule rule; bare_str after; int64_t limit; } cohort_query;
+
+static bare_status print_cohort(const bare_rollout_rule *rule, void *unused)
+{
+    (void)unused;
+    return print_rule(rule);
+}
+
+static bare_status cohort_tx(bare_tx *tx, void *context)
+{
+    const cohort_query *query = context;
+    return app_flag_cohort(tx, query->rule, query->after, (size_t)query->limit, print_cohort, NULL);
+}
+
+static bare_status explain_flag(bare_tx *tx, void *context)
+{
+    bare_rollout_rule *rule = context;
+    bare_status status = load_rule(tx, rule);
+    return status == BARE_OK ? print_rule(rule) : status;
+}
 
 static bare_status check_flag(bare_tx *tx, void *context)
 {
-    flag_check *check = context;
-    return app_flag_enabled(tx, check->workspace, check->flag, app_equals(check->flag, "issue-search"),
-                            &check->enabled);
+    const bare_rollout_rule *rule = context;
+    bool enabled;
+    bare_status status = app_flag_enabled(tx, rule->subject, rule->feature, rule->now, rule->default_enabled, &enabled);
+    if (status == BARE_OK) puts(enabled ? "on" : "off");
+    return status;
 }
 
 static bare_status flag_command(app_state *app, int argc, char **argv)
 {
-    if (argc < 5 || !app_slug(app_string(argv[3]))) return BARE_INVALID;
-    bare_str flag = app_string(argv[3]), workspace = app_string(argv[4]);
+    if (argc < 4 || !app_slug(app_string(argv[3]))) return BARE_INVALID;
+    bare_str flag = app_string(argv[3]), workspace = argc > 4 ? app_string(argv[4]) : (bare_str){0};
+    bare_rollout_rule rule = {.feature = flag, .subject = workspace, .now = app_now(app),
+        .default_enabled = app_equals(flag, "issue-search")};
+    if (!strcmp(argv[2], "cohort") && argc <= 6) {
+        cohort_query query = {.rule = rule, .limit = 25, .after = BARE_STR("")};
+        if (argc >= 5 && (!limit_value(argv[4], 100, &query.limit) || !query.limit)) return BARE_INVALID;
+        if (argc == 6) {
+            query.after = app_string(argv[5]);
+            if (!app_slug(query.after)) return BARE_INVALID;
+        }
+        return bare_db_read(app->db, NULL, cohort_tx, &query);
+    }
+    if (argc == 5 && app_slug(workspace)) {
+        if (!strcmp(argv[2], "explain")) return bare_db_read(app->db, NULL, explain_flag, &rule);
+        if (!strcmp(argv[2], "check")) return bare_db_read(app->db, NULL, check_flag, &rule);
+    }
     control_change change = {.values = {bare_text(flag), bare_text(workspace)}, .count = 2,
         .now = app_now(app), .target = flag, .action = AUDIT_FLAG_CHANGED};
     if (argc == 5 && !strcmp(argv[2], "set")) {
@@ -169,24 +247,24 @@ static bare_status flag_command(app_state *app, int argc, char **argv)
         change.sql = "INSERT INTO rollout_flags VALUES(?1,?2) ON CONFLICT(name)"
             " DO UPDATE SET basis_points=excluded.basis_points";
         change.values[1] = bare_i64(points);
-    } else if (argc == 6 && !strcmp(argv[2], "override") && app_slug(workspace)) {
+    } else if ((argc == 6 || argc == 7) && !strcmp(argv[2], "override") && app_slug(workspace)) {
         change.workspace = workspace;
         change.action = AUDIT_FLAG_OVERRIDE_CHANGED;
         if (!strcmp(argv[5], "inherit")) {
+            if (argc != 6) return BARE_INVALID;
             change.sql = "DELETE FROM workspace_flag_overrides WHERE flag=?1 AND workspace=?2";
         } else {
             bool enabled = !strcmp(argv[5], "on");
             if (!enabled && strcmp(argv[5], "off")) return BARE_INVALID;
-            change.sql = "INSERT INTO workspace_flag_overrides(flag,workspace,enabled) VALUES(?1,?2,?3)"
-                " ON CONFLICT(workspace,flag) DO UPDATE SET enabled=excluded.enabled";
+            int64_t seconds = 3600;
+            if (argc == 7 && (!limit_value(argv[6], 604800, &seconds) || !seconds)) return BARE_INVALID;
+            if (change.now < 0 || change.now > INT64_MAX - seconds) return BARE_INVALID;
+            change.sql = "INSERT INTO workspace_flag_overrides(flag,workspace,enabled,expires_at) VALUES(?1,?2,?3,?4)"
+                " ON CONFLICT(workspace,flag) DO UPDATE SET enabled=excluded.enabled,expires_at=excluded.expires_at";
             change.values[2] = bare_i64(enabled);
-            change.count = 3;
+            change.values[3] = bare_i64(change.now + seconds);
+            change.count = 4;
         }
-    } else if (argc == 5 && !strcmp(argv[2], "check") && app_slug(workspace)) {
-        flag_check check = {.flag = flag, .workspace = workspace};
-        bare_status status = bare_db_read(app->db, NULL, check_flag, &check);
-        if (status == BARE_OK) puts(check.enabled ? "on" : "off");
-        return status;
     } else return BARE_INVALID;
     return bare_db_write(app->db, NULL, change_control, &change);
 }

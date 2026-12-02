@@ -124,6 +124,7 @@ bare_response *web_admin_activity(bare_request *);
 bare_response *web_admin_jobs(bare_request *);
 bare_response *web_admin_schedules(bare_request *);
 bare_response *web_admin_audit(bare_request *);
+bare_response *web_admin_rollout(bare_request *);
 bare_response *web_admin_retry(bare_request *);
 bare_status app_admin_operator(app_state *, int64_t user, bool grant);
 bare_response *web_error(bare_request *, bare_status);

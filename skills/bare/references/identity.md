@@ -7,3 +7,7 @@ Pass a verified identity to the provisioning transaction. Keep membership and re
 Verify credential-free with `bare test`. Credentialed broker callbacks need the separate deployment lane.
 
 The framework's [live service lane](../../../tools/services_smoke.py) verifies sign-in, invitation, fresh linking and re-sign-in using Dex. Follow the [deployment setup](../../../docs/deployment.md#verify-live-integrations) to exercise a provider and the private integration endpoints you will deploy.
+
+## Roll out a workspace feature
+
+Use `app flags set issue-search 2500` for a 25% stable cohort and `app flags override issue-search demo on 1800` for a 30-minute exception. Use `flags explain` for one workspace and `flags cohort` to review membership. The operator audit links to cohort inspection. Keep access checks in the service before evaluating the flag. See the [workspace policy and rollout implementation](../../../starters/team/workspace_controls.c) and verify with `bare test`.

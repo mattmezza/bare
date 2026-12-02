@@ -86,6 +86,7 @@ typedef struct {
     issue_record *issues;
     size_t count, limit;
     bool *search_enabled;
+    int64_t now;
 } issue_list;
 
 static bare_status read_list_row(const bare_row *row, void *context)
@@ -130,7 +131,7 @@ static bare_status list_tx(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     if (input->has_q || list->search_enabled) {
         bool enabled;
-        status = app_flag_enabled(tx, input->workspace_id, BARE_STR("issue-search"), true, &enabled);
+        status = app_flag_enabled(tx, input->workspace_id, BARE_STR("issue-search"), list->now, true, &enabled);
         if (status != BARE_OK) return status;
         if (list->search_enabled) *list->search_enabled = enabled;
         if (input->has_q && !enabled) return BARE_NOT_FOUND;
@@ -159,7 +160,7 @@ bare_status issues_list_visible(app_state *app, bare_request *request, const act
         (input->has_limit && input->limit > (int64_t)capacity))
         return BARE_BAD_INPUT;
     issue_list list = {.identity = identity, .input = input, .issues = issues,
-        .limit = input->has_limit ? (size_t)input->limit : capacity, .search_enabled = search_enabled};
+        .limit = input->has_limit ? (size_t)input->limit : capacity, .search_enabled = search_enabled, .now = app_now(app)};
     bare_status status = bare_db_read(app->db, request, list_tx, &list);
     if (status == BARE_OK) *count = list.count;
     return status;

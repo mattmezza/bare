@@ -2,6 +2,7 @@
 #include "audit.h"
 #include "bare_debug.h"
 #include "schedules.h"
+#include "workspace_controls.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -306,12 +307,19 @@ static bare_status audit_row(int64_t id, const bare_audit_event *event, void *co
     if (++view->count == view->filter.limit) return BARE_OK;
     view->last_id = id;
     char timestamp[24], user[24];
+    bare_str link = {0};
+    if (app_slug(event->target) && (app_equals(event->action, "flag.changed") ||
+        app_equals(event->action, "flag.override-changed"))) {
+        const bare_html_field target[] = {FIELD("flag", event->target)};
+        bare_status status = web_view(view->output.request, "admin_rollout_link", target, COUNT(target), &link);
+        if (status != BARE_OK) return status;
+    }
     const bare_html_field fields[] = {
         FIELD("time", utc_time(timestamp, bare_i64(event->at))),
         FIELD("actor", app_string(bare_audit_actor_name(event->actor))),
         FIELD("actor_id", event->actor_id ? number(user, (uint64_t)event->actor_id) : BARE_STR("—")),
         FIELD("workspace", event->workspace.len ? event->workspace : BARE_STR("—")),
-        FIELD("action", event->action), FIELD("target", event->target),
+        FIELD("action", event->action), FIELD("target", link.len ? BARE_STR("") : event->target), MARKUP("link", link),
     };
     return append_row(&view->output, "admin_audit_event", fields, COUNT(fields));
 }
@@ -352,6 +360,67 @@ bare_response *web_admin_audit(bare_request *request)
         FIELD("empty", view.count ? BARE_STR("") : BARE_STR("No audit events match.")),
     };
     return admin_page(request, "admin_audit", fields, COUNT(fields));
+}
+
+typedef struct {
+    int64_t operator_id;
+    rows output;
+    bare_rollout_rule rule;
+    bare_str after;
+    char last[41];
+    size_t count;
+} rollout_view;
+
+static bare_status rollout_row(const bare_rollout_rule *rule, void *context)
+{
+    rollout_view *view = context;
+    if (++view->count == 26) return BARE_OK;
+    memcpy(view->last, rule->subject.data, rule->subject.len);
+    view->last[rule->subject.len] = 0;
+    bare_rollout_decision decision;
+    bare_status status = bare_rollout_evaluate(rule, &decision);
+    if (status != BARE_OK) return status;
+    char bucket[24], points[24], expiry[24];
+    const bare_html_field fields[] = {FIELD("workspace", rule->subject),
+        FIELD("enabled", app_string(decision.enabled ? "On" : "Off")),
+        FIELD("bucket", number(bucket, decision.bucket)), FIELD("points", number(points, rule->basis_points)),
+        FIELD("source", app_string(bare_rollout_source_name(decision.source))),
+        FIELD("expires", rule->expires_at ? utc_time(expiry, bare_i64(rule->expires_at)) : BARE_STR("—")),
+        FIELD("expired", decision.override_expired ? BARE_STR("Expired") : BARE_STR(""))};
+    return append_row(&view->output, "admin_rollout_row", fields, COUNT(fields));
+}
+
+static bare_status load_rollout(bare_tx *tx, void *context)
+{
+    rollout_view *view = context;
+    bare_status status = operator_allowed(tx, view->operator_id);
+    return status == BARE_OK ? app_flag_cohort(tx, view->rule, view->after, 26, rollout_row, view) : status;
+}
+
+bare_response *web_admin_rollout(bare_request *request)
+{
+    dashboard admin;
+    bare_status status = begin_view(request, &admin);
+    if (status != BARE_OK) return web_error(request, status);
+    admin_rollout_input input;
+    status = admin_rollout_input_bind(request, &input);
+    if (status != BARE_OK) return web_error(request, status);
+    app_state *app = bare_request_app_context(request);
+    rollout_view view = {.operator_id = admin.operator_id, .output = make_rows(request), .after = input.after,
+        .rule = {.feature = input.flag, .now = app_now(app), .default_enabled = app_equals(input.flag, "issue-search")}};
+    if (!view.output.data) return web_error(request, BARE_INTERNAL);
+    status = bare_db_read(app->db, request, load_rollout, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_str next = {0};
+    if (view.count == 26) {
+        const bare_html_field fields[] = {FIELD("flag", input.flag), FIELD("after", app_string(view.last))};
+        status = web_view(request, "admin_rollout_next", fields, COUNT(fields), &next);
+        if (status != BARE_OK) return web_error(request, status);
+    }
+    const bare_html_field fields[] = {FIELD("flag", input.flag), MARKUP("next", next),
+        FIELD("empty", view.count ? BARE_STR("") : BARE_STR("No workspaces on this page.")),
+        MARKUP("rows", ((bare_str){view.output.data, view.output.length}))};
+    return admin_page(request, "admin_rollout", fields, COUNT(fields));
 }
 
 typedef struct { int64_t operator_id, job_id, now; } retry_job;

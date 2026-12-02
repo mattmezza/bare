@@ -136,6 +136,49 @@ static void actor_rate_cases(void)
     app_test_close(&test);
 }
 
+static void rollout_cases(void)
+{
+    app_test test;
+    assert(app_test_open(&test, 100000) == BARE_OK);
+    char *set[] = {"app", "flags", "set", "issue-search", "0"};
+    char *override[] = {"app", "flags", "override", "issue-search", "acme", "on", "2"};
+    assert(app_workspace_controls(&test.app, 5, set) == BARE_OK);
+    assert(app_workspace_controls(&test.app, 7, override) == BARE_OK);
+    assert(app_test_as(&test, TEST_OWNER, TEST_API) == BARE_OK);
+    const char *path = "/api/workspaces/acme/issues?q=Welcome";
+    bare_test_response response;
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 200);
+    expect_body(response, "public-draft");
+    assert(app_test_advance(&test, 2) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 404);
+    expect_body(response, NULL);
+    bare_rollout_rule rule = {.feature = BARE_STR("issue-search"), .subject = BARE_STR("acme"),
+        .now = test.now, .configured = true, .basis_points = 10000,
+        .override = BARE_ROLLOUT_OFF, .expires_at = test.now};
+    bare_rollout_decision decision;
+    assert(bare_rollout_evaluate(&rule, &decision) == BARE_OK && decision.override_expired &&
+        decision.enabled && decision.source == BARE_ROLLOUT_COHORT);
+    rule.basis_points = decision.bucket;
+    assert(bare_rollout_evaluate(&rule, &decision) == BARE_OK && !decision.enabled);
+    ++rule.basis_points;
+    assert(bare_rollout_evaluate(&rule, &decision) == BARE_OK && decision.enabled);
+#ifndef BARE_API_ONLY
+    test.app.admin_enabled = true;
+    assert(app_admin_operator(&test.app, 1, true) == BARE_OK);
+    assert(app_test_as(&test, TEST_OWNER, TEST_BROWSER) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, "/admin/audit", (bare_str){0}, &response) == BARE_OK && response.code == 200);
+    expect_body(response, "/admin/rollouts?flag=issue-search");
+    assert(app_test_send(&test, BARE_GET, "/admin/rollouts?flag=issue-search", (bare_str){0}, &response) ==
+        BARE_OK && response.code == 200);
+    expect_body(response, "Expired");
+    assert(app_test_as(&test, TEST_MEMBER, TEST_BROWSER) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, "/admin/rollouts?flag=issue-search", (bare_str){0}, &response) ==
+        BARE_OK && response.code == 404);
+    expect_body(response, NULL);
+#endif
+    app_test_close(&test);
+}
+
 static bare_status record_token(const bare_row *row, void *context)
 {
     assert(bare_row_get(row, 1).i64 > 0);
@@ -415,6 +458,7 @@ int main(int argc, char **argv)
     }
     app_testkit_cases();
     actor_rate_cases();
+    rollout_cases();
     const char *tmp = getenv("TMPDIR");
     char directory[PATH_MAX];
     int bytes = snprintf(directory, sizeof(directory), "%s/bare-app-test-XXXXXX", tmp && *tmp ? tmp : "/tmp");

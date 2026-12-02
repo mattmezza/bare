@@ -1,0 +1,17 @@
+<section class="space-y-4">
+  <div>
+    <a class="text-indigo-700 underline" href="/admin/audit">Audit trail</a>
+    <h1 class="text-2xl font-semibold">Rollout for <span class="font-mono">{{flag}}</span></h1>
+  </div>
+  <p>{{empty}}</p>
+  <div class="overflow-auto rounded border border-slate-200 bg-white">
+    <table class="w-full text-left">
+      <thead><tr>
+        <th class="p-3">Workspace</th><th class="p-3">Enabled</th><th class="p-3">Bucket</th>
+        <th class="p-3">Basis points</th><th class="p-3">Decision</th><th class="p-3">Override expiry (UTC)</th>
+      </tr></thead>
+      <tbody>{{{rows}}}</tbody>
+    </table>
+  </div>
+  {{{next}}}
+</section>
