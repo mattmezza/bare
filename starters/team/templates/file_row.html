@@ -1,7 +1,10 @@
 <li class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-  <div>
-    <a class="font-medium text-indigo-700" href="/workspaces/{{workspace}}/files/{{file}}/download">Download {{file}}</a>
-    <span class="ml-2 text-sm text-slate-600">{{bytes}} bytes</span>
+  <div class="flex items-center gap-3">
+    {{{preview}}}
+    <div>
+      {{{download}}}<span class="font-medium">{{state}}</span>
+      <div class="text-sm text-slate-600">{{bytes}} bytes <span class="text-amber-800">{{label}}</span></div>
+    </div>
   </div>
   {{{controls}}}
 </li>

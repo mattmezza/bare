@@ -15,6 +15,7 @@ bare_status app_audit(bare_tx *tx, int64_t now, int64_t actor, bare_str workspac
         [AUDIT_QUOTA_CHANGED] = "quota.changed", [AUDIT_FLAG_CHANGED] = "flag.changed",
         [AUDIT_FLAG_OVERRIDE_CHANGED] = "flag.override-changed", [AUDIT_OPERATOR_GRANTED] = "operator.granted",
         [AUDIT_OPERATOR_REVOKED] = "operator.revoked", [AUDIT_JOB_RETRIED] = "job.retried",
+        [AUDIT_ATTACHMENT_APPROVED] = "attachment.approved", [AUDIT_ATTACHMENT_REJECTED] = "attachment.rejected",
     };
     if ((unsigned)action >= sizeof(names) / sizeof(*names)) return BARE_INVALID;
     const bare_audit_event event = {.at = now, .actor_id = actor,

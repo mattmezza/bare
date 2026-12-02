@@ -1,5 +1,6 @@
 #include "settings.h"
 #include "embedded.h"
+#include "bare_image.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -119,6 +120,12 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_TRUST_TRACEPARENT", false, &out->trusted_traceparent)) return "BARE_TRUST_TRACEPARENT must be 0 or 1";
     if ((out->trusted_traceparent || out->otlp.ca_file || out->otlp.bearer_token) && !out->otlp.endpoint)
         return "Set BARE_OTEL_TRACES_ENDPOINT before configuring trace trust or credentials";
+    if (!flag("BARE_ATTACHMENT_REVIEW", false, &out->attachment_review))
+        return "BARE_ATTACHMENT_REVIEW must be 0 or 1";
+    if (!flag("BARE_ATTACHMENT_THUMBNAILS", false, &out->attachment_thumbnails))
+        return "BARE_ATTACHMENT_THUMBNAILS must be 0 or 1";
+    if (out->attachment_thumbnails && (!out->attachment_review || !bare_png_version()))
+        return "Attachment previews require IMAGES=1 and BARE_ATTACHMENT_REVIEW=1";
     if (strcmp(out->locale, "en") && strcmp(out->locale, "de")) return "BARE_LOCALE must be en or de";
     bool loopback;
     if (!listen_valid(out->listen, &loopback)) return "BARE_LISTEN must be an IPv4 address and port";

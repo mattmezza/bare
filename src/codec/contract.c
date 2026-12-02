@@ -449,17 +449,18 @@ bare_response *bare_validation_error(bare_request *request, const bare_validatio
     return response ? response : bare_error(request, BARE_INTERNAL);
 }
 
-static bool binary_content(yyjson_mut_doc *doc, yyjson_mut_val *parent)
+static bool binary_content(yyjson_mut_doc *doc, yyjson_mut_val *parent, const char *media)
 {
     yyjson_mut_val *content = object_child(doc, parent, "content");
-    yyjson_mut_val *binary = object_child(doc, content, "application/octet-stream");
+    yyjson_mut_val *binary = object_child(doc, content, media ? media : "application/octet-stream");
     return binary != NULL;
 }
 
-static bool binary_responses(yyjson_mut_doc *doc, yyjson_mut_val *responses, yyjson_mut_val *success)
+static bool binary_responses(yyjson_mut_doc *doc, yyjson_mut_val *responses, yyjson_mut_val *success,
+                             const char *media)
 {
     yyjson_mut_val *partial = object_child(doc, responses, "206");
-    return binary_content(doc, success) && binary_content(doc, partial) &&
+    return binary_content(doc, success, media) && binary_content(doc, partial, media) &&
         yyjson_mut_obj_add_str(doc, partial, "description", "Partial content") &&
         yyjson_mut_obj_add_str(doc, object_child(doc, responses, "304"), "description", "Not modified") &&
         yyjson_mut_obj_add_str(doc, object_child(doc, responses, "416"), "description", "Range not satisfiable");
@@ -569,7 +570,7 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
     if (route->spool_body) {
         yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
         if (body || !yyjson_mut_obj_add_bool(doc, request_body, "required", true) ||
-            !binary_content(doc, request_body)) return NULL;
+            !binary_content(doc, request_body, NULL)) return NULL;
     } else if (body) {
         yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
         yyjson_mut_val *input_content = object_child(doc, request_body, "content");
@@ -582,7 +583,7 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
     yyjson_mut_val *success = object_child(doc, responses, "200");
     yyjson_mut_val *error = object_child(doc, responses, "default");
     if (!yyjson_mut_obj_add_str(doc, success, "description", "Success") ||
-        !(route->binary_output ? binary_responses(doc, responses, success) : json_response(doc, success, route)) ||
+        !(route->binary_output ? binary_responses(doc, responses, success, route->binary_media_type) : json_response(doc, success, route)) ||
         !error_response(doc, error)) return NULL;
     if (route->input->count && !error_response(doc, object_child(doc, responses, "422"))) return NULL;
     if (route->conditional_write && (!error_response(doc, object_child(doc, responses, "412")) ||

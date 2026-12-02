@@ -20,3 +20,7 @@ Apply migrations and configure `BARE_ACTOR_REQUESTS=120 BARE_ACTOR_WINDOW=60 BAR
 ## Export a trace across the web process and worker
 
 Build with `bare build --network` and configure `BARE_OTEL_TRACES_ENDPOINT=http://127.0.0.1:4318/v1/traces` on both processes. In an issue write, follow the [job enqueue example](../../../starters/team/issues.c) to pass `bare_request_trace(request)` as the parent. Run `python3 tools/trace_smoke.py build/team/app` on a network-enabled reference build to verify parentage, timings, redaction and collector failure handling.
+
+## Review files and generate thumbnails
+
+Build with `bare build --images`, apply migrations, and set `BARE_ATTACHMENT_REVIEW=1` and `BARE_ATTACHMENT_THUMBNAILS=1`. Use `app attachments list WORKSPACE`, then `inspect` and `approve` or `reject` with the workspace, file ID and immutable review ID. Approving enqueues the preview in the same transaction. Run `app worker --once` and fetch the authorized preview. See the [attachment service](../../../starters/team/attachments.c) and verify with `python3 tools/attachment_smoke.py build/team/app` using an image-enabled reference build.

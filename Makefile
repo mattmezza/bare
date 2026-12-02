@@ -19,8 +19,12 @@ endif
 ifneq ($(filter 1,$(TLS) $(NETWORK)),)
 TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
 endif
-override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
-LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o telemetry/trace.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o codec/rollout.o yyjson.o io/drivers.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o auth/secrets.o)
+ifeq ($(IMAGES),1)
+override CPPFLAGS += -DBARE_ENABLE_IMAGES $(shell $(PKG_CONFIG) --cflags libpng libjpeg)
+IMAGE_LIBS ?= $(shell $(PKG_CONFIG) --libs $(if $(filter -static,$(LDFLAGS)),--static) libpng libjpeg)
+endif
+override LDLIBS += $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
+LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o telemetry/trace.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o codec/rollout.o yyjson.o io/drivers.o io/image.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o auth/secrets.o)
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
@@ -72,7 +76,7 @@ $(BUILD)/http/websocket.o: private override CPPFLAGS += -I$(BUILD)/deps/wslay -I
 
 .PHONY: FORCE
 $(BUILD)/configuration: FORCE | $(BUILD)
-	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' > $@.tmp
+	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(IMAGES)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(LIB_OBJECTS): $(BUILD)/configuration

@@ -14,6 +14,7 @@ typedef struct {
     bare_s3_options s3;
     bare_otlp_options otlp;
     bool trusted_traceparent;
+    bool attachment_review, attachment_thumbnails;
     unsigned cache_kib;
     unsigned actor_requests, actor_window;
     app_rate_scope actor_scope;

@@ -67,7 +67,9 @@
   "file_output": {"kind": "output", "fields": {
     "workspace_id": {"type": "text", "max": 40},
     "file_id": {"type": "text", "max": 40},
-    "bytes": {"type": "i64"}
+    "bytes": {"type": "i64"},
+    "review": {"type": "text", "max": 8, "choices": ["ready", "pending", "rejected"]},
+    "preview": {"type": "text", "max": 11, "choices": ["none", "queued", "ready", "unsupported", "capacity"]}
   }},
   "sign_in_input": {"kind": "input", "fields": {
     "invitation": {"type": "text", "max": 64, "required": false}

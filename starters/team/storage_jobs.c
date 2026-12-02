@@ -6,6 +6,38 @@
 #include <stdio.h>
 #include <unistd.h>
 
+bare_status app_storage_open(app_state *app, const char *directory, const char *scratch)
+{
+    app->download_directory = -1;
+    if (directory) {
+        bare_status status = bare_local_blobs_open(directory, APP_UPLOAD_LIMIT, &app->files);
+        if (status != BARE_OK) return status;
+    }
+    if (app->s3.get) {
+        app->download_directory = scratch ? open(scratch, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW) : -1;
+        if (app->download_directory < 0) {
+            app_storage_close(app);
+            return BARE_IO;
+        }
+    }
+    return BARE_OK;
+}
+
+void app_storage_close(app_state *app)
+{
+    if (app->download_directory >= 0) close(app->download_directory);
+    app->download_directory = -1;
+    bare_local_blobs_close(app->files);
+    app->files = NULL;
+}
+
+bare_status app_storage_file(app_state *app, const bare_request *request, bool remote, bare_str key,
+                             size_t bytes, int *fd)
+{
+    if (remote) return app_storage_download(app, request, key, bytes, fd);
+    return app->files ? bare_local_blob_open(app->files, key, fd) : BARE_IO;
+}
+
 bool app_files_enabled(const app_state *app)
 {
     return app->files || app->s3.put;

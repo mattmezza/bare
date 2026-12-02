@@ -25,6 +25,7 @@ typedef struct {
     const char *default_locale;
     bool secure_cookie;
     bool admin_enabled, link_enabled;
+    bool attachment_review, attachment_thumbnails;
     bare_local_blobs *files;
     bare_blob_driver s3;
     int download_directory;

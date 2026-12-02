@@ -9,7 +9,8 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 | SQLite 3.54.1 | Amalgamation, multi-thread mode, built-in FTS5, dynamic extension loading and double-quoted string literals disabled, WAL with FULL synchronization. |
 | yyjson 0.12.0 | Native C archive, scalar-only typed inputs with a 64 KiB bound. |
 | OpenSSL | Distro-provided headers and libraries for native builds. Static Alpine `openssl-dev` and `openssl-libs-static` pinned to 3.5.10-r0. |
-| libcurl 8.23.0 | Optional static archive. OpenSSL backend, HTTP(S), SMTP(S), MIME and SigV4. The adapter restricts transfers to HTTPS and SMTPS. |
+| libcurl 8.23.0 | Optional static archive. OpenSSL backend, HTTP(S), SMTP(S), MIME and SigV4. Egress uses verified HTTPS and SMTP TLS, with explicit loopback HTTP for an OTLP collector. |
+| libpng, libjpeg-turbo and zlib | Optional image profile. Native builds use patched host libraries. The optional Alpine static builder pins libpng to 1.6.59-r0, libjpeg-turbo to 3.1.2-r0 and zlib to 1.4-r0. Their upstream notices are in [licenses](licenses). This software is based in part on the work of the Independent JPEG Group. |
 | htmx 4.0.2 | Embedded ESM browser asset. |
 | Tailwind 4.1.18 | Build-time CLI. Its pinned transitive npm dependencies are in the [lockfile](../tools/frontend/package-lock.json). |
 | Playwright 1.56.1 | Browser test lane only, including its own [lockfile](../tools/browser/package-lock.json). |
@@ -18,3 +19,5 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 | Dex, Mailpit and RustFS | Loopback staging services used only by verification. Container digests are pinned in the [live service test](../tools/services_smoke.py). |
 
 To update a source dependency, review upstream release notes, update the archive URL and hash, verify its license, and rebuild from a fresh build directory. Re-run the network, browser, sanitizer and static build gates for affected profiles. For Tailwind or Playwright, update the exact npm version and regenerate the lockfile. Update the pinned Alpine image digest and OpenSSL package revisions together and re-run both architecture checks. The core application reports its compiled versions through `app version --json`.
+
+Refresh the optional image profile by updating the Alpine package pins in the [builder](../tools/Dockerfile.builder), checking the upstream notices, and running `tools/attachment_smoke.py` against the native and static image builds. Monitor the host distribution for patches when building against native libraries.

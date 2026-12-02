@@ -49,7 +49,7 @@ jobs:
           ./build/api/app version --json | jq -e '.html | not'
           ! nm ./build/api/app | grep -q ' bare_html'
           bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
-          cp features/issue_label/create.sql.draft migrations/0012_issue_label.sql
+          cp features/issue_label/create.sql.draft migrations/0017_issue_label.sql
           printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
           bare test
           bare test --profile api
@@ -114,6 +114,18 @@ jobs:
       - name: Live staging services
         run: |
           python3 tools/services_smoke.py build/team/app build/network-probe build/edge/oauth2-proxy build/edge/caddy
+
+  attachments:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: sudo apt-get update && sudo apt-get install -y libssl-dev libpng-dev libjpeg-turbo8-dev cmake patch
+      - run: |
+          make -C starters/team -j4 BUILD="$PWD/build/team" IMAGES=1 test
+          python3 tools/attachment_smoke.py build/team/app
 
   static:
     strategy:

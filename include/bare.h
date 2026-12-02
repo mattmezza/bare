@@ -70,7 +70,8 @@ typedef struct {
     bool spool_body; /* POST, PUT or PATCH with an explicitly sized body. */
     size_t spool_max_bytes; /* Optional smaller route limit, including any multipart envelope. */
     bool conditional_write, idempotent_write; /* Advertise write headers in OpenAPI. */
-    bool binary_output; /* API route with an application/octet-stream response. */
+    bool binary_output; /* API route with a file response. */
+    const char *binary_media_type; /* Defaults to application/octet-stream. */
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n

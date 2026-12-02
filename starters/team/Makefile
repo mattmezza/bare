@@ -12,11 +12,14 @@ CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
 
 override CPPFLAGS += -D_GNU_SOURCE -I$(BARE_HOME)/include -I$(BUILD) -I.
 override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
-override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
+ifeq ($(IMAGES),1)
+IMAGE_LIBS ?= $(shell $(PKG_CONFIG) --libs $(if $(filter -static,$(LDFLAGS)),--static) libpng libjpeg)
+endif
+override LDLIBS += $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
-SOURCES = common.c settings.c rate.c audit.c identity.c invite_mail.c mail_templates.c mail_capture.c issues.c api.c files.c storage_jobs.c routes.c worker.c schedules.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
+SOURCES = common.c settings.c rate.c audit.c identity.c invite_mail.c mail_templates.c mail_capture.c issues.c api.c files.c attachments.c storage_jobs.c routes.c worker.c schedules.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
 GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c $(BUILD)/mail.gen.c
 MIGRATIONS = $(wildcard migrations/*.sql migrations/steps.json)
 TEMPLATES = $(wildcard templates/*.html features/*/*.html)
@@ -49,7 +52,7 @@ $(BUILD):
 	mkdir -p $@
 
 $(BUILD)/configuration: FORCE | $(BUILD)
-	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(DEV)' '$(TESTING)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(LDFLAGS)' '$(LDLIBS)' > $@.tmp
+	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(IMAGES)' '$(DEV)' '$(TESTING)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' '$(LDFLAGS)' '$(LDLIBS)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(BUILD)/templates.list: FORCE | $(BUILD)
@@ -99,7 +102,7 @@ $(BUILD)/%.gen.o: $(BUILD)/%.gen.c $(BUILD)/configuration
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BARE_LIB): FORCE
-	$(MAKE) -C $(BARE_HOME) BUILD=$(BARE_LIB_DIR) PROFILE=$(PROFILE) TLS=$(TLS) NETWORK=$(NETWORK) CC="$(CC)" CFLAGS="$(filter-out -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread,$(CFLAGS))" $@
+	$(MAKE) -C $(BARE_HOME) BUILD=$(BARE_LIB_DIR) PROFILE=$(PROFILE) TLS=$(TLS) NETWORK=$(NETWORK) IMAGES=$(IMAGES) CC="$(CC)" CFLAGS="$(filter-out -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread,$(CFLAGS))" $@
 
 $(BUILD)/app: $(BUILD)/main.o $(OBJECTS) $(BARE_LIB) $(BUILD)/objects.list
 	$(CC) $(CFLAGS) $(LDFLAGS) $(filter-out $(BUILD)/objects.list,$^) $(LDLIBS) -o $@

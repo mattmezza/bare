@@ -1,4 +1,5 @@
 #include "app.h"
+#include "attachments.h"
 #define BARE_DECLARE_FEATURE_HANDLERS
 #include "features/routes.inc"
 #undef BARE_DECLARE_FEATURE_HANDLERS
@@ -114,6 +115,9 @@ static const bare_route routes[] = {
         file_input_spec, health_output_spec, false, files_delete),
     {.method = BARE_GET, .path = "/api/workspaces/{workspace_id}/files/{file_id}/download", .access = BARE_API_TOKEN,
      .api = true, .binary_output = true, .input = &file_input_spec, .handler = files_download, .source = BARE_SOURCE},
+    {.method = BARE_GET, .path = "/api/workspaces/{workspace_id}/files/{file_id}/preview", .access = BARE_API_TOKEN,
+     .api = true, .binary_output = true, .binary_media_type = "image/png", .input = &file_input_spec,
+     .handler = files_preview, .source = BARE_SOURCE},
 #include "features/routes.inc"
 #ifndef BARE_API_ONLY
     WEB(BARE_GET, "/", BARE_SESSION, NULL, web_home),
@@ -146,6 +150,7 @@ static const bare_route routes[] = {
      .spool_body = true, .spool_max_bytes = APP_UPLOAD_LIMIT,
      .input = &file_input_spec, .handler = web_file_upload, .source = BARE_SOURCE},
     WEB(BARE_GET, "/workspaces/{workspace_id}/files/{file_id}/download", BARE_WORKSPACE_MEMBER, &file_input_spec, files_download),
+    WEB(BARE_GET, "/workspaces/{workspace_id}/files/{file_id}/preview", BARE_WORKSPACE_MEMBER, &file_input_spec, files_preview),
     WEB(BARE_POST, "/workspaces/{workspace_id}/files/{file_id}/delete", BARE_WORKSPACE_MEMBER, &file_delete_input_spec, web_file_delete),
     WEB(BARE_GET, "/assets/app.css", BARE_PUBLIC, NULL, web_css),
     WEB(BARE_GET, "/assets/htmx.js", BARE_PUBLIC, NULL, web_htmx),

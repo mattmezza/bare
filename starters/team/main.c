@@ -1,4 +1,7 @@
 #include "app.h"
+#include "attachments.h"
+#include "bare_image.h"
+#include "storage_jobs.h"
 #include "invite_mail.h"
 #include "audit.h"
 #include "embedded.h"
@@ -66,8 +69,11 @@ static void pending_migration(void *context, const char *id, const char *sum, bo
 
 static bare_status version(void)
 {
-    const char *curl = bare_curl_version();
-    printf("{\"otel_traces\":%s,", curl ? "true" : "false");
+    const char *curl = bare_curl_version(), *png = bare_png_version(), *jpeg = bare_jpeg_version();
+    printf("{\"libpng\":%s%s%s,\"libjpeg\":%s%s%s,\"attachment_review\":true,\"otel_traces\":%s,",
+        png ? "\"" : "", png ? png : "null", png ? "\"" : "",
+        jpeg ? "\"" : "", jpeg ? jpeg : "null", jpeg ? "\"" : "",
+        curl ? "true" : "false");
     printf("\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"sqlite_fts5\":true,\"multipart\":true,"
@@ -141,18 +147,6 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
     if (settings->standalone || settings->certificate || strncmp(settings->listen, "127.", 4) ||
         !state->dev_directory || !state->dev_secret || strlen(state->dev_secret) != 64) return BARE_INVALID;
 #endif
-    if (settings->file_directory) {
-        status = bare_local_blobs_open(settings->file_directory, APP_UPLOAD_LIMIT, &state->files);
-        if (status != BARE_OK) return status;
-    }
-    if (state->s3.put) {
-        state->download_directory = open(settings->upload_directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-        if (state->download_directory < 0) {
-            bare_local_blobs_close(state->files);
-            state->files = NULL;
-            return BARE_IO;
-        }
-    }
     bare_server_options options = {.listen_address = settings->listen, .host = settings->host, .origin = settings->origin,
         .workers = SERVER_WORKERS,
         .tls_certificate = settings->certificate, .tls_private_key = settings->private_key,
@@ -164,11 +158,11 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
     bare_rate_limiter *limit;
     status = app_rate_open(state, settings->actor_requests, settings->actor_window,
                            settings->actor_scope, settings->actor_shared, &limit);
-    if (status != BARE_OK) goto release_storage;
+    if (status != BARE_OK) goto release_limit;
     const bare_app app = app_routes(state);
     bare_server *server;
     status = bare_server_start(&app, &options, &server);
-    if (status != BARE_OK) goto release_storage;
+    if (status != BARE_OK) goto release_limit;
     printf("listening %s://%s\n", settings->certificate ? "https" : "http", bare_server_address(server));
     fflush(stdout);
     int signal;
@@ -181,11 +175,8 @@ static bare_status serve(app_state *state, const app_settings *settings, sigset_
     if (status != BARE_OK) return status;
     status = bare_server_destroy(server);
     if (status != BARE_OK) return status;
-release_storage:
+release_limit:
     bare_rate_close(limit);
-    if (state->download_directory >= 0) close(state->download_directory);
-    bare_local_blobs_close(state->files);
-    state->files = NULL;
     return status;
 }
 
@@ -249,6 +240,7 @@ static bare_status operate(app_state *state, const app_settings *settings,
         if (argc == 4) filter.action = app_string(argv[3]);
         return bare_db_read(state->db, NULL, app_audit_print, &filter);
     }
+    if (!strcmp(argv[1], "attachments")) return app_attachments_command(state, argc, argv);
     if (argc == 3 && !strcmp(argv[1], "secrets") && !strcmp(argv[2], "status"))
         return app_secret_status(state);
     if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
@@ -330,6 +322,8 @@ int main(int argc, char **argv)
         state.invite_keys = (bare_secret_ring){.active = settings.invite_active, .previous = &settings.invite_previous,
             .previous_count = settings.invite_previous.material.data ? 1 : 0};
     state.origin = settings.origin;
+    state.attachment_review = settings.attachment_review;
+    state.attachment_thumbnails = settings.attachment_thumbnails;
     state.capture_invitations = settings.mail_mode == MAIL_CAPTURE;
     state.webhook_key = app_string(settings.webhook_key);
 #ifndef BARE_API_ONLY
@@ -358,7 +352,10 @@ int main(int argc, char **argv)
         status = bare_db_open(&db, &state.db);
         if (status == BARE_OK) {
             bool working = argc >= 2 && !strcmp(argv[1], "worker");
-            if (settings.otlp.endpoint && (serving || working)) {
+            bool inspecting = argc == 6 && !strcmp(argv[1], "attachments") && !strcmp(argv[2], "inspect");
+            if (serving || working || inspecting)
+                status = app_storage_open(&state, settings.file_directory, settings.upload_directory);
+            if (status == BARE_OK && settings.otlp.endpoint && (serving || working)) {
                 status = bare_otlp_open(&settings.otlp, &state.tracer);
                 if (status != BARE_OK) fputs("Check the OTLP endpoint, service name and credentials.\n", stderr);
             }
@@ -368,6 +365,7 @@ int main(int argc, char **argv)
                     fputs("Trace export flush expired. Discarding queued spans.\n", stderr);
                 bare_tracer_close(state.tracer);
             }
+            app_storage_close(&state);
             bare_status closed = bare_db_close(state.db);
             if (status == BARE_OK) status = closed;
         }
@@ -386,6 +384,7 @@ int main(int argc, char **argv)
                   "  flags set FLAG BASIS_POINTS, flags override FLAG WORKSPACE on|off|inherit [SECONDS],\n"
                   "  flags check|explain FLAG WORKSPACE, flags cohort FLAG [LIMIT [AFTER]]\n"
                   "  export request WORKSPACE OWNER_ID, export status|read EXPORT_ID OWNER_ID, retention enqueue\n"
+                  "  attachments list WORKSPACE [AFTER], attachments inspect|approve|reject WORKSPACE FILE REVIEW_ID\n"
                   "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);
     }

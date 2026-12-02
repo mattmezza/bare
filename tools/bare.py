@@ -243,10 +243,12 @@ def main():
     new.add_argument("--starter", default="team", choices=("team",))
     build = subs.add_parser("build")
     build.add_argument("--profile", default="native", choices=("native", "api", "static"))
-    build.add_argument("--network", action="store_true", help="include SMTP, S3 and HTTPS webhook drivers")
+    build.add_argument("--network", action="store_true", help="include SMTP, S3, HTTPS webhooks and OTLP trace export")
+    build.add_argument("--images", action="store_true", help="include PNG and JPEG thumbnail decoding")
     for verb in ("check", "test"):
         command = subs.add_parser(verb)
         command.add_argument("--profile", default="native", choices=("native", "api"))
+        command.add_argument("--images", action="store_true", help="include PNG and JPEG thumbnail decoding")
     explain = subs.add_parser("explain")
     explain.add_argument("kind", choices=("route",))
     explain.add_argument("method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"))
@@ -309,11 +311,16 @@ def main():
         invoke(str(app), "doctor", *(("--probe",) if args.probe else ()), cwd=folder)
         return
     if profile == "static":
-        env = dict(os.environ, BARE_STATIC_NETWORK="1") if getattr(args, "network", False) else None
+        env = dict(os.environ)
+        if args.network:
+            env["BARE_STATIC_NETWORK"] = "1"
+        if args.images:
+            env["BARE_STATIC_IMAGES"] = "1"
         invoke("bash", str(ROOT / "tools/static.sh"), str(folder), env=env)
         return
     target = args.verb if args.verb in ("check", "test") else "all"
-    drivers = ("NETWORK=1",) if getattr(args, "network", False) else ()
+    drivers = tuple(option for flag, option in (("network", "NETWORK=1"), ("images", "IMAGES=1"))
+                    if getattr(args, flag, False))
     make(folder, out, target, profile=profile, extra=("DEV=0", "TESTING=0", *drivers),
          stdout=sys.stderr if args.verb == "explain" else None)
     if args.verb == "explain":

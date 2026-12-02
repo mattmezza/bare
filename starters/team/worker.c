@@ -1,4 +1,5 @@
 #include "app.h"
+#include "attachments.h"
 #include "data_jobs.h"
 #include "invite_mail.h"
 #include "mail_templates.h"
@@ -35,6 +36,8 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
             status = app_data_job(app, export_directory, &job);
         } else if (!strcmp(job.kind, APP_INVITE_MAIL_JOB)) {
             status = app_invite_mail_deliver(app, directory, &job);
+        } else if (!strcmp(job.kind, APP_THUMBNAIL_JOB)) {
+            status = app_attachment_thumbnail(app, &job);
         } else if (!strcmp(job.kind, APP_S3_DELETE_JOB)) {
             status = app_storage_cleanup(app, &job);
         } else if (!strcmp(job.kind, "issue_changed")) {

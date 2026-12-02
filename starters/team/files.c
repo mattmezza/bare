@@ -1,16 +1,20 @@
 #include "app.h"
+#include "attachments.h"
 #include "bare_files.h"
 #include "embedded.h"
 #include "storage_jobs.h"
 #include "workspace_controls.h"
 
+#include <errno.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 typedef struct {
-    char slug[41], key[65];
+    char slug[41], key[65], review[9], preview[12];
     int64_t author, bytes;
     bool remote;
 } file_record;
@@ -29,13 +33,15 @@ static bare_status record_row(const bare_row *row, void *context)
     record->author = bare_row_get(row, 1).i64;
     record->bytes = bare_row_get(row, 2).i64;
     record->remote = app_equals(bare_row_get(row, 3).bytes, "s3");
+    if (status == BARE_OK) status = app_copy_column(row, 4, record->review, sizeof(record->review));
+    if (status == BARE_OK) status = app_copy_column(row, 5, record->preview, sizeof(record->preview));
     return status;
 }
 
 static bare_status find_record(bare_tx *tx, file_query *query)
 {
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug)};
-    bare_status status = bare_tx_query(tx, "SELECT storage_key,author_id,bytes,backend FROM workspace_files"
+    bare_status status = bare_tx_query(tx, "SELECT storage_key,author_id,bytes,backend,review_state,preview_state FROM workspace_files"
                                      " WHERE workspace=?1 AND slug=?2", values, 2, record_row, &query->record);
     return status == BARE_OK && !query->record.author ? BARE_NOT_FOUND : status;
 }
@@ -57,9 +63,9 @@ static bare_status create_record(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug),
         bare_text(app_string(query->record.key)), bare_i64(query->identity->user_id), bare_i64(query->record.bytes),
-        bare_text(app_string(query->record.remote ? "s3" : "local"))};
-    status = bare_tx_exec(tx, "INSERT INTO workspace_files(workspace,slug,storage_key,author_id,bytes,backend)"
-                          " VALUES(?1,?2,?3,?4,?5,?6)", values, 6, NULL);
+        bare_text(app_string(query->record.remote ? "s3" : "local")), bare_text(app_string(query->record.review))};
+    status = bare_tx_exec(tx, "INSERT INTO workspace_files(workspace,slug,storage_key,author_id,bytes,backend,review_state)"
+                          " VALUES(?1,?2,?3,?4,?5,?6,?7)", values, 7, NULL);
     if (status == BARE_OK && query->record.remote)
         status = app_storage_cancel_cleanup(tx, app_string(query->record.key));
     return status;
@@ -109,7 +115,8 @@ static bare_status file_request(bare_request *request, const app_state *app, fil
 
 static bare_response *metadata(bare_request *request, const file_query *query)
 {
-    file_output result = {.workspace_id = query->workspace, .file_id = query->slug, .bytes = query->record.bytes};
+    file_output result = {.workspace_id = query->workspace, .file_id = query->slug, .bytes = query->record.bytes,
+        .review = app_string(query->record.review), .preview = app_string(query->record.preview)};
     return bare_json(request, &file_output_spec, &result);
 }
 
@@ -166,6 +173,8 @@ static bare_status publish_upload(bare_request *request, app_state *app, file_qu
     bare_status status = bare_db_read(app->db, request, check_create, query);
     if (status == BARE_OK) status = app_secret(query->record.key);
     if (status != BARE_OK) return status;
+    snprintf(query->record.review, sizeof(query->record.review), "%s", app->attachment_review ? "pending" : "ready");
+    memcpy(query->record.preview, "none", 5);
     if (app->s3.put) {
         query->record.remote = true;
         return upload_remote(request, app, query, part);
@@ -194,18 +203,69 @@ bare_response *files_download(bare_request *request)
     bare_status status = file_request(request, app, &query);
     if (status == BARE_OK) status = bare_db_read(app->db, request, load_record, &query);
     int fd;
+    if (status == BARE_OK && strcmp(query.record.review, "ready")) status = BARE_NOT_FOUND;
     if (status == BARE_OK) {
-        bare_str key = app_string(query.record.key);
-        if (query.record.remote) {
-            status = app_storage_download(app, request, key, (size_t)query.record.bytes, &fd);
-            if (status == BARE_FORBIDDEN || status == BARE_NOT_FOUND) status = BARE_IO;
-        } else status = app->files ? bare_local_blob_open(app->files, key, &fd) : BARE_IO;
+        status = app_storage_file(app, request, query.record.remote, app_string(query.record.key),
+                                  (size_t)query.record.bytes, &fd);
+        if (query.record.remote && (status == BARE_FORBIDDEN || status == BARE_NOT_FOUND)) status = BARE_IO;
     }
     if (status != BARE_OK) return bare_error(request, status);
     char name[45], etag[67];
     snprintf(name, sizeof(name), "%.*s.bin", (int)query.slug.len, query.slug.data);
     snprintf(etag, sizeof(etag), "\"%s\"", query.record.key);
     return bare_file_reply(request, fd, &(bare_file_options){.attachment = name, .etag = etag});
+}
+
+typedef struct { file_query file; int fd; } preview_query;
+
+static bare_status copy_preview(const bare_row *row, void *context)
+{
+    preview_query *query = context;
+    bare_str png = bare_row_get(row, 0).bytes;
+    bare_status status = app_copy_column(row, 1, query->file.record.key, sizeof(query->file.record.key));
+    if (status != BARE_OK) return status;
+    if (!png.len || png.len > APP_THUMBNAIL_LIMIT) return BARE_INTERNAL;
+    query->fd = memfd_create("bare-preview", MFD_CLOEXEC);
+    if (query->fd < 0) return BARE_IO;
+    while (png.len) {
+        ssize_t written = write(query->fd, png.data, png.len);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return BARE_IO;
+        png.len -= (size_t)written;
+        png.data += written;
+    }
+    return BARE_OK;
+}
+
+static bare_status load_preview(bare_tx *tx, void *context)
+{
+    preview_query *query = context;
+    const file_query *file = &query->file;
+    workspace_role role;
+    bare_status status = app_membership(tx, file->identity, file->workspace, &role);
+    if (status != BARE_OK) return status;
+    const bare_value values[] = {bare_text(file->workspace), bare_text(file->slug)};
+    return bare_tx_query(tx,
+        "SELECT p.png,f.storage_key FROM workspace_file_previews p"
+        " JOIN workspace_files f ON f.workspace=p.workspace AND f.slug=p.slug"
+        " WHERE p.workspace=?1 AND p.slug=?2 AND f.review_state='ready' AND f.preview_state='ready'",
+        values, 2, copy_preview, query);
+}
+
+bare_response *files_preview(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    preview_query query = {.fd = -1};
+    bare_status status = file_request(request, app, &query.file);
+    if (status == BARE_OK) status = bare_db_read(app->db, request, load_preview, &query);
+    if (status == BARE_OK && query.fd < 0) status = BARE_NOT_FOUND;
+    if (status != BARE_OK) {
+        if (query.fd >= 0) close(query.fd);
+        return bare_error(request, status);
+    }
+    char etag[76];
+    snprintf(etag, sizeof(etag), "\"png-%s\"", query.file.record.key);
+    return bare_file_reply(request, query.fd, &(bare_file_options){.content_type = "image/png", .etag = etag});
 }
 
 static bare_status delete_blob(bare_request *request, app_state *app, file_query *query)
@@ -241,7 +301,10 @@ static bare_status list_row(const bare_row *row, void *context)
     file_record *record = &list->records[list->count++];
     record->bytes = bare_row_get(row, 1).i64;
     record->author = bare_row_get(row, 2).i64;
-    return app_copy_column(row, 0, record->slug, sizeof(record->slug));
+    bare_status status = app_copy_column(row, 0, record->slug, sizeof(record->slug));
+    if (status == BARE_OK) status = app_copy_column(row, 3, record->review, sizeof(record->review));
+    if (status == BARE_OK) status = app_copy_column(row, 4, record->preview, sizeof(record->preview));
+    return status;
 }
 
 static bare_status load_list(bare_tx *tx, void *context)
@@ -251,7 +314,7 @@ static bare_status load_list(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(list->input.workspace_id),
         bare_text(list->input.has_after ? list->input.after : BARE_STR("")), bare_i64(list->input.limit)};
-    return bare_tx_query(tx, "SELECT slug,bytes,author_id FROM workspace_files WHERE workspace=?1 AND slug>?2"
+    return bare_tx_query(tx, "SELECT slug,bytes,author_id,review_state,preview_state FROM workspace_files WHERE workspace=?1 AND slug>?2"
                          " ORDER BY slug LIMIT ?3", values, 3, list_row, list);
 }
 
@@ -274,7 +337,8 @@ bare_response *files_list(bare_request *request)
     file_output output[50];
     for (size_t i = 0; i < list.count; ++i) {
         output[i] = (file_output){.workspace_id = list.input.workspace_id,
-            .file_id = app_string(list.records[i].slug), .bytes = list.records[i].bytes};
+            .file_id = app_string(list.records[i].slug), .bytes = list.records[i].bytes,
+            .review = app_string(list.records[i].review), .preview = app_string(list.records[i].preview)};
     }
     return bare_json_list(request, &file_output_spec, output, list.count);
 }
@@ -297,10 +361,22 @@ static bare_status file_row(bare_request *request, const listing *list, const fi
         bare_status status = web_view(request, "file_delete", fields, COUNT(fields), &controls);
         if (status != BARE_OK) return status;
     }
+    bare_str download = {0}, preview = {0};
+    if (!strcmp(record->review, "ready")) {
+        const bare_html_field links[] = {FIELD("workspace", workspace), FIELD("file", slug)};
+        bare_status status = web_view(request, "file_download_link", links, COUNT(links), &download);
+        if (status == BARE_OK && !strcmp(record->preview, "ready"))
+            status = web_view(request, "file_preview", links, COUNT(links), &preview);
+        if (status != BARE_OK) return status;
+    }
     char bytes[24];
     snprintf(bytes, sizeof(bytes), "%" PRId64, record->bytes);
     const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("file", slug),
-        FIELD("bytes", app_string(bytes)), MARKUP("controls", controls)};
+        FIELD("bytes", app_string(bytes)), MARKUP("controls", controls),
+        MARKUP("download", download), MARKUP("preview", preview),
+        FIELD("state", download.len ? BARE_STR("") : slug),
+        FIELD("label", download.len ? BARE_STR("") :
+            app_string(!strcmp(record->review, "pending") ? "Pending review" : "Rejected"))};
     return web_view(request, "file_row", fields, COUNT(fields), out);
 }
 
