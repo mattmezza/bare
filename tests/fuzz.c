@@ -3,6 +3,8 @@
 #include "bare_html.h"
 #include "bare_identity.h"
 #include "bare_mail.h"
+#include "bare_session.h"
+#include "bare_url.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -77,6 +79,13 @@ static void email(bare_str input, bool subject_input)
     }
 }
 
+static bare_status authorize_form(bare_request *request, bare_access access)
+{
+    (void)access;
+    return bare_request_set_csrf(request,
+        BARE_STR("4444444444444444444444444444444444444444444444444444444444444444"));
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!size || size > 16384) return 0;
@@ -93,10 +102,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static const bare_route routes[] = {
         {.method = BARE_POST, .path = "/bind", .access = BARE_PUBLIC, .handler = bind_input},
         {.method = BARE_POST, .path = "/render", .access = BARE_PUBLIC, .handler = render_template},
-        {.method = BARE_POST, .path = "/target/{segment}", .access = BARE_PUBLIC, .handler = bind_input},
+        {.method = BARE_POST, .path = "/target/{segment}", .name = "target",
+            .access = BARE_PUBLIC, .handler = bind_input},
         {.method = BARE_POST, .path = "/multipart", .access = BARE_PUBLIC, .handler = parse_form},
+        {.method = BARE_POST, .path = "/csrf", .access = BARE_SESSION, .handler = bind_input},
     };
-    const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes)};
+    const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes),
+        .protect_session_writes = true, .authorize = authorize_form};
     const char *type = data[0] & 16 ? "multipart/form-data; boundary=example" :
         data[0] & 1 ? "application/json" : "application/x-www-form-urlencoded";
     char target[256] = "/target/";
@@ -104,7 +116,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     memcpy(target + 8, data + 1, length);
     target[8 + length] = 0;
     const bare_header header[] = {{"Content-Type", type}};
-    const char *path = data[0] & 16 ? "/multipart" : data[0] & 4 ? target : data[0] & 2 ? "/render" : "/bind";
+    const char *path = data[0] & 128 ? "/csrf" : data[0] & 16 ? "/multipart" :
+        data[0] & 4 ? target : data[0] & 2 ? "/render" : "/bind";
+    if (data[0] & 64) {
+        const bare_url_param segment = {"segment", {(const char *)data + 1, size - 1}};
+        const bare_url_options options = {.path = &segment, .path_count = 1};
+        if (bare_url_for(&app, "target", &options, target, sizeof(target), NULL) != BARE_OK) return 0;
+        path = target;
+    }
     bare_test_input request = {.method = BARE_POST, .target = path, .headers = header,
                                .header_count = 1, .body = {(const char *)data + 1, size - 1}};
     bare_test_response response;

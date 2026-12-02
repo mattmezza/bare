@@ -270,7 +270,13 @@ bare_status app_membership(bare_tx *tx, const actor *identity, bare_str workspac
     return status;
 }
 
-typedef struct { actor *actor; bare_str workspace; int64_t now; bool membership; } auth_query;
+typedef struct {
+    actor *actor;
+    bare_str workspace;
+    int64_t now;
+    bool membership;
+    char csrf[BARE_SECRET_BUFFER];
+} auth_query;
 
 static bare_status read_actor(const bare_row *row, void *context)
 {
@@ -293,7 +299,7 @@ static bare_status authorize_tx(bare_tx *tx, void *context)
         status = bare_session_read(tx, digest, query->now, &session);
         if (status == BARE_OK) {
             query->actor->user_id = session.user_id;
-            memcpy(query->actor->csrf, session.csrf, sizeof(session.csrf));
+            memcpy(query->csrf, session.csrf, sizeof(session.csrf));
         }
     }
     if (status != BARE_OK) return status;
@@ -329,6 +335,8 @@ bare_status app_authorize(bare_request *request, bare_access access)
     auth_query query = {.actor = identity, .workspace = bare_request_param(request, "workspace_id"),
                         .now = app_now(app), .membership = access == BARE_WORKSPACE_MEMBER};
     bare_status status = bare_db_read(app->db, request, authorize_tx, &query);
+    if (status == BARE_OK && !api)
+        status = bare_request_set_csrf(request, (bare_str){query.csrf, BARE_SECRET_LENGTH});
     if (status == BARE_OK) bare_request_set_actor(request, identity);
     return status;
 }

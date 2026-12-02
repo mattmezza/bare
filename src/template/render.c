@@ -49,6 +49,14 @@ static bare_status escape(document *doc, bare_str text)
     return BARE_OK;
 }
 
+static bare_status csrf_field(document *doc, bare_str token)
+{
+    bare_status status = append(doc, BARE_STR("<input type=\"hidden\" name=\"csrf\" value=\""));
+    if (status == BARE_OK) status = escape(doc, token);
+    if (status == BARE_OK) status = append(doc, BARE_STR("\">"));
+    return status;
+}
+
 static bool equals(bare_str value, const char *name)
 {
     return name && value.data && strlen(name) == value.len && !memcmp(value.data, name, value.len);
@@ -94,8 +102,13 @@ static bare_status render(document *doc, bare_str rest, const bare_render_option
         } else {
             size_t i = 0;
             while (i < count && !equals(name, fields[i].name)) ++i;
-            if (i == count || (trusted && !fields[i].trusted_html)) return BARE_INVALID;
-            status = options->html && !trusted ? escape(doc, fields[i].value) : append(doc, fields[i].value);
+            if (i == count) {
+                if (!trusted || !options->csrf_token.data || !equals(name, "csrf_field")) return BARE_INVALID;
+                status = csrf_field(doc, options->csrf_token);
+            } else {
+                if (trusted && !fields[i].trusted_html) return BARE_INVALID;
+                status = options->html && !trusted ? escape(doc, fields[i].value) : append(doc, fields[i].value);
+            }
         }
         if (status != BARE_OK) return status;
         rest.len -= name.len + delimiter;

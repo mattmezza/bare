@@ -114,6 +114,10 @@ bare explain route GET '/api/workspaces/{workspace_id}/issues/{issue_id}' --json
 
 Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Route source](starters/team/routes.c) · [Middleware and HTTP](docs/http.md) · [Per-actor rate limits](docs/rate-limits.md)
 
+Name a route and call `bare_url_for()` to build escaped links, redirects or absolute URLs for mail. The team starter checks CSRF on session and workspace writes before handlers run. Use `{{{csrf_field}}}` inside an HTML form. [Named routes](docs/http.md#link-to-a-named-route) · [Protect a browser write](docs/sessions.md#protect-a-browser-write)
+
+Use `bare_http_send()` to call a configured HTTPS provider, then inspect the upstream status separately from transport errors. The optional network profile provides the libcurl driver, and app tests can inject a local fixture. Run `make http-client-example` to try the API. [HTTPS client guide](docs/http-client.md)
+
 ## Validate input with contracts
 
 An input contract says what a caller can send and where each field comes from. For example, take the workspace ID from the URL, accept an optional list limit from the query string, and ensure the limit is between 1 and 50. You write that once in `contracts.json`, then build. The generated binder reads these values into a C struct or reports the invalid fields. A separate response contract lists the fields clients may see.

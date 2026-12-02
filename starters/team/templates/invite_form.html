@@ -1,6 +1,6 @@
 <h2 class="mb-4 mt-8 text-xl font-semibold">Invite a member</h2>
 <form class="grid max-w-lg gap-3" method="post" action="/workspaces/{{workspace}}/invitations">
-  <input type="hidden" name="csrf" value="{{csrf}}">
+  {{{csrf_field}}}
   <label class="grid gap-1 font-medium">Email
     <input class="rounded border border-slate-300 px-3 py-2" type="email" name="email" maxlength="254" required>
   </label>

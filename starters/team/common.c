@@ -62,11 +62,6 @@ bool app_digest(bare_str secret, char output[65])
     return bare_secret_digest(secret, output);
 }
 
-bool app_csrf(const actor *identity, bare_str csrf)
-{
-    return identity && !identity->api && bare_session_csrf(identity->csrf, csrf);
-}
-
 const char *app_translate(const char *locale, const char *key)
 {
     bool german = locale && !strcmp(locale, "de");

@@ -22,13 +22,30 @@ After sign-in, the starter gives the browser an opaque random token and stores i
 
 ## Protect a browser write
 
-The browser attaches its session cookie automatically. Require a valid CSRF token as well before allowing a browser write. Render the current session's token in a hidden field and declare `csrf` in the form input contract. The starter uses this field in the issue editor.
+The browser attaches the session cookie automatically. The team starter also requires proof that the write came from a page that knew the session's CSRF token. Put `{{{csrf_field}}}` inside an HTML or htmx form.
 
 ```html
-<input type="hidden" name="csrf" value="{{csrf}}">
+<form method="post">
+  {{{csrf_field}}}
+  <label>Title <input name="title" value="{{title}}" required></label>
+  <button type="submit">Save</button>
+</form>
 ```
 
-Bind the form and compare the submitted value with the current session's token before calling the write service. In the starter this is `app_csrf(identity, input.csrf)`, which calls `bare_session_csrf()`. The server checks the origin on cookie-authenticated form writes, and the app handler owns the token check. Keep the workspace and resource authorization checks in the service, where browser and API requests can share them. [Issue form](../starters/team/templates/edit_fields.html) · [Form handler](../starters/team/web.c)
+The HTML renderer inserts a hidden input named `csrf`. On POST, PUT, PATCH or DELETE, bare checks it against the verified session before the route layers and handler run. A missing or incorrect token returns 403. The server also checks the origin of cookie-authenticated writes. Form contracts can declare just the fields the service needs, such as `title`. Keep resource authorization in the shared service. [Issue form](../starters/team/templates/edit_fields.html) · [Form handler](../starters/team/web.c)
+
+URL-encoded and multipart forms can submit the hidden input. For JSON or raw uploads from a session-authenticated page, send `X-CSRF-Token` using the verified token from `bare_request_csrf()`. If the header is present, bare verifies that value. Bearer-token routes, public routes and safe methods use their normal access rules. [Multipart and raw upload guide](connections.md)
+
+### Enable the check in your own app
+
+Set `.protect_session_writes = true` on `bare_app`. In your authorization callback, call the following after successfully loading the session, then propagate the returned status.
+
+```c
+bare_status status = bare_request_set_csrf(request,
+    (bare_str){session.csrf, BARE_SECRET_LENGTH});
+```
+
+This is already enabled in the team starter. If you're upgrading an existing app with manual checks, wire the guard and switch templates first. Then remove the redundant token checks and `csrf` fields from form contracts. Keep the provider's own sign-in correlation and login controls on public sign-in routes. [Starter guard](../starters/team/identity.c) · [Session API](../include/bare_session.h)
 
 ## Use sessions in a different app
 

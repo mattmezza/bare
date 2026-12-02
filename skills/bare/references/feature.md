@@ -4,12 +4,14 @@ Use the issue feature as the compiling reference. Find route metadata in [routes
 
 1. Declare each route's method, path and access. In API routes, specify the named input and output and mark array responses.
 2. Declare accepted fields in the form and JSON contracts. Match `source: "path"` field names to route parameter names. Keep database columns and response allowlists separate. An optional field generates `has_field`; preserve the current value when a partial update omits it.
-3. Declare field rules in the contract. Text supports byte bounds, `nonblank`, `format` and `choices`. Signed integers support inclusive bounds. Use the generated `*_bind_checked()` for field-level 422 feedback, or `*_bind()` for a status only. Use `*_validate()` when a native caller constructs the typed input. Pass typed input to the same service from both transports. Keep CSRF in the browser contract. [Validation guide](../../../docs/validation.md)
+3. Declare field rules in the contract. Text supports byte bounds, `nonblank`, `format` and `choices`. Signed integers support inclusive bounds. Use the generated `*_bind_checked()` for field-level 422 feedback, or `*_bind()` for a status only. Use `*_validate()` when a native caller constructs the typed input. Pass typed input to the same service from both transports. [Validation guide](../../../docs/validation.md)
 4. Validate privileges in the write transaction after loading scoped state. Filter SQL queries by workspace before applying a limit. Maintain matching visibility rules for singular reads and list queries.
-5. Add form fields to the issue form and pass their values through escaped template slots. Full views use the layout. Preserve the `#issue-editor` wrapper on a successful htmx edit or a 422 validation response.
+5. Add form fields to the issue form and pass their values through escaped template slots. Put `{{{csrf_field}}}` inside a session form. The starter verifies it before the handler. Full views use the layout. Preserve the `#issue-editor` wrapper on a successful htmx edit or a 422 validation response. [Session forms](../../../docs/sessions.md#protect-a-browser-write)
 6. For an owner-only field, preserve it on omitted input and reject supplied changes by other roles. If only owners may see it, use an optional output field and leave its presence flag clear for other actors. Keep the value out of their HTML as well. Cover both transports and a cross-workspace attempt in [tests.c](../../../starters/team/tests.c).
 
 Verify with `bare test`, `bare check`, and `bare test --profile api`. Re-run OpenAPI and check its contract after changing public fields. Read the [schema recipe](schema.md) when a field needs persisted storage.
+
+For a redirect to a registered route, give the destination a `.name` and use `bare_url_for()`. Pass raw parameters and set the public origin for absolute links. Verify the name with `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json`. [Named routes](../../../docs/http.md#link-to-a-named-route)
 
 Generate an editable workspace resource with `bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool`. Review the generated policy and drafts. For a fresh project, run:
 

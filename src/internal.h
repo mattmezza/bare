@@ -16,6 +16,7 @@ struct bare_websocket_options;
 struct bare_spool;
 struct bare_file_body;
 struct bare_cleanup;
+struct bare_multipart;
 
 struct bare_response {
     int code;
@@ -40,9 +41,11 @@ struct bare_request {
     void *local;
     bare_method method;
     bare_str path, query, body, peer;
+    const char *csrf_token;
     unsigned allowed_methods;
-    bool cross_origin_write, cross_origin_allowed;
+    bool cross_origin_write, cross_origin_allowed, csrf_verified;
     struct bare_spool *spool;
+    const struct bare_multipart *multipart;
     size_t upload_size;
     bare_header headers[BARE_LIMIT_HEADERS];
     bare_str params[BARE_LIMIT_PARAMS];

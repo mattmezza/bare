@@ -7,7 +7,7 @@
 <section class="mt-8 rounded border border-slate-200 bg-white p-5">
   <h2 class="mb-4 text-xl font-semibold">Upload a file</h2>
   <form id="file-upload" class="grid gap-3" action="/workspaces/{{workspace}}/files" method="post" enctype="multipart/form-data">
-    <input type="hidden" name="csrf" value="{{csrf}}">
+    {{{csrf_field}}}
     <label class="grid gap-1 font-medium">File identifier
       <input class="rounded border border-slate-300 px-3 py-2" name="file_id" maxlength="40" pattern="[a-z0-9][a-z0-9-]*" required>
     </label>

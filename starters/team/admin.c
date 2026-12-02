@@ -115,8 +115,7 @@ static bare_status job_row(const bare_row *row, void *context)
     bare_str retry = {0};
     bare_str job_id = number(id, (uint64_t)bare_row_get(row, 0).i64);
     if (app_equals(state, "failed") && count < 30) {
-        const actor *identity = bare_request_actor(jobs->request);
-        const bare_html_field form[] = {FIELD("id", job_id), FIELD("csrf", app_string(identity->csrf))};
+        const bare_html_field form[] = {FIELD("id", job_id)};
         bare_status status = web_view(jobs->request, "admin_job_retry", form, COUNT(form), &retry);
         if (status != BARE_OK) return status;
     }
@@ -444,7 +443,6 @@ bare_response *web_admin_retry(bare_request *request)
     job_retry_input input;
     status = job_retry_input_bind(request, &input);
     if (status != BARE_OK || input.job_id <= 0) return web_error(request, BARE_BAD_INPUT);
-    if (!app_csrf(bare_request_actor(request), input.csrf)) return web_error(request, BARE_FORBIDDEN);
     app_state *app = bare_request_app_context(request);
     retry_job job = {.operator_id = view.operator_id, .job_id = input.job_id, .now = app_now(app)};
     status = bare_db_write(app->db, request, retry_failed, &job);

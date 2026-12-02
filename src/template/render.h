@@ -6,6 +6,7 @@ typedef struct {
     const bare_templates *includes;
     size_t limit;
     bool html;
+    bare_str csrf_token;
 } bare_render_options;
 
 const bare_template *bare_template_lookup(const bare_templates *, bare_str name);

@@ -37,6 +37,26 @@ Add this entry to the `routes` array.
 
 Patterns use named segments such as `/workspaces/{workspace_id}/issues/{issue_id}`. A generated binder can read those values directly into a record. Startup rejects ambiguous same-method patterns and missing access modes. An explicit HEAD route takes precedence over the corresponding GET. A fallback HEAD runs the GET handler and sends headers only. OPTIONS and 405 responses advertise the valid methods with `Allow`.
 
+## Link to a named route
+
+Give a route a unique `.name`, then use that name to link or redirect to it. Changing the route's path then updates every caller that builds the URL from its name. The team starter names its issue page `issues.show`. With that app's `bare_app` configuration, build a URL like this.
+
+```c
+const bare_url_param path[] = {
+    {"workspace_id", BARE_STR("acme")},
+    {"issue_id", BARE_STR("first-draft")},
+};
+const bare_url_param query[] = {{"from", BARE_STR("my issues")}};
+char url[128];
+bare_status status = bare_url_for(&app, "issues.show", &(bare_url_options){
+    .path = path, .path_count = 2, .query = query, .query_count = 1,
+}, url, sizeof(url), NULL);
+```
+
+Include `bare_url.h`. This returns `/workspaces/acme/issues/first-draft?from=my%20issues`. Pass raw values and let bare escape them. The router decodes a path parameter once, then the input contract still decides which values are valid. Use the URL in an escaped HTML attribute or pass it to `bare_redirect()` after checking the status.
+
+For an email or job, set `.absolute = true` and configure `bare_app.public_origin`. The starter sets it from `BARE_ORIGIN`. The same call can run from a worker without a request or a `Host` header. `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` reports the route's name. [Starter redirect](../starters/team/web.c) · [Public API](../include/bare_url.h) · [Round-trip tests](../tests/runtime.c)
+
 ## Inspect a JSON endpoint
 
 An API route sets `.api = true` and refers to named input and output contracts. The input contract lists accepted fields. The output contract governs JSON serialization and what appears in OpenAPI. In the team starter, inspect the declared API route by passing its pattern, including the braces.

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "bare_url.h"
 #include "storage_jobs.h"
 #include "embedded.h"
 #ifdef BARE_DEV
@@ -34,8 +35,7 @@ bare_response *web_frame(bare_request *request, int code, bare_str title, bare_s
     const actor *identity = bare_request_actor(request);
     bare_str controls = {0};
     if (identity) {
-        const bare_html_field fields[] = {FIELD("csrf", app_string(identity->csrf))};
-        if (web_view(request, "session_controls", fields, COUNT(fields), &controls) != BARE_OK)
+        if (web_view(request, "session_controls", NULL, 0, &controls) != BARE_OK)
             return bare_error(request, BARE_INTERNAL);
     }
     bare_str reload = {0};
@@ -89,12 +89,15 @@ bare_response *web_error(bare_request *request, bare_status status)
     return full(request, code, BARE_STR("Request failed"), "error", fields, COUNT(fields));
 }
 
-static bare_response *workspace_redirect(bare_request *request, bare_str workspace, const char *target)
+static bare_response *workspace_redirect(bare_request *request, const char *route, bare_str workspace, bare_str issue)
 {
     if (!app_slug(workspace)) return bare_htmx_redirect(request, "/");
-    char path[96];
-    snprintf(path, sizeof(path), "/workspaces/%.*s/%s", (int)workspace.len, workspace.data, target);
-    return bare_htmx_redirect(request, path);
+    const bare_app app = app_routes(bare_request_app_context(request));
+    const bare_url_param params[] = {{"workspace_id", workspace}, {"issue_id", issue}};
+    const bare_url_options options = {.path = params, .path_count = issue.len ? 2 : 1};
+    char url[128];
+    bare_status status = bare_url_for(&app, route, &options, url, sizeof(url), NULL);
+    return status == BARE_OK ? bare_htmx_redirect(request, url) : web_error(request, status);
 }
 
 bare_response *web_sign_in(bare_request *request)
@@ -123,7 +126,7 @@ bare_response *web_login(bare_request *request)
     app_state *app = bare_request_app_context(request);
     status = app_sign_in(app, request, &identity, input.invitation, token, workspace);
     if (status != BARE_OK) return web_error(request, status);
-    bare_response *response = workspace_redirect(request, app_string(workspace), "issues");
+    bare_response *response = workspace_redirect(request, "issues.index", app_string(workspace), (bare_str){0});
     if (bare_response_cookie(response, "bare_session", token, 8 * 60 * 60, app->secure_cookie) != BARE_OK)
         return bare_error(request, BARE_INTERNAL);
     return response;
@@ -131,10 +134,10 @@ bare_response *web_login(bare_request *request)
 
 bare_response *web_logout(bare_request *request)
 {
-    csrf_input input;
-    bare_status status = csrf_input_bind(request, &input);
+    empty_input input;
+    bare_status status = empty_input_bind(request, &input);
     const actor *identity = bare_request_actor(request);
-    if (status != BARE_OK || !app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
+    if (status != BARE_OK) return web_error(request, status);
     app_state *app = bare_request_app_context(request);
     status = app_logout(app, request, identity);
     if (status != BARE_OK) return web_error(request, status);
@@ -159,9 +162,7 @@ bare_response *web_link_confirm(bare_request *request)
     verified_identity external;
     bare_status status = app_identity_verify_fresh(request, &external);
     if (status != BARE_OK) return web_error(request, status);
-    const actor *identity = bare_request_actor(request);
-    const bare_html_field fields[] = {FIELD("email", external.email), FIELD("subject", external.subject),
-        FIELD("csrf", app_string(identity->csrf))};
+    const bare_html_field fields[] = {FIELD("email", external.email), FIELD("subject", external.subject)};
     return full(request, 200, BARE_STR("Link identity"), "link_confirm", fields, COUNT(fields));
 }
 
@@ -170,7 +171,7 @@ bare_response *web_link(bare_request *request)
     account_link_input input;
     bare_status status = account_link_input_bind(request, &input);
     const actor *identity = bare_request_actor(request);
-    if (status != BARE_OK || !app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
+    if (status != BARE_OK) return web_error(request, BARE_FORBIDDEN);
     verified_identity external;
     status = app_identity_verify_fresh(request, &external);
     if (status != BARE_OK) return web_error(request, status);
@@ -305,7 +306,7 @@ bare_response *web_list(bare_request *request)
     }
     const bare_html_field fields[] = {FIELD("heading", title), FIELD("workspace", input.workspace_id),
         MARKUP("search_form", search),
-        FIELD("csrf", app_string(identity->csrf)), MARKUP("items", ((bare_str){rendered.data, rendered.length})),
+        MARKUP("items", ((bare_str){rendered.data, rendered.length})),
         MARKUP("next_page", next), MARKUP("file_nav", file_nav)};
     return full(request, 200, title, "list", fields, COUNT(fields));
 }
@@ -330,7 +331,7 @@ static bare_response *render_issue(bare_request *request, issue_record *issue, i
                            .role = query.role, .action = ISSUE_WRITE};
     if (issues_policy(&policy, issue)) {
         const bare_html_field fields[] = {FIELD("workspace", issue->value.workspace_id),
-            FIELD("issue", issue->value.issue_id), FIELD("csrf", app_string(identity->csrf)),
+            FIELD("issue", issue->value.issue_id),
             FIELD("title", issue->value.title), FIELD("revision", app_string(issue->revision))};
         status = web_view(request, "edit_fields", fields, COUNT(fields), &editor);
         if (status != BARE_OK) return web_error(request, status);
@@ -361,14 +362,11 @@ bare_response *web_edit(bare_request *request)
     app_state *app = bare_request_app_context(request);
     issue_record issue;
     if (status == BARE_OK) {
-        if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
         status = issues_update(app, request, identity, &input, &issue, NULL);
     }
     if (status == BARE_OK) {
         if (bare_htmx_fragment(request)) return render_issue(request, &issue, 200, "");
-        char path[128];
-        snprintf(path, sizeof(path), "/workspaces/%s/issues/%s", issue.workspace, issue.slug);
-        return bare_htmx_redirect(request, path);
+        return workspace_redirect(request, "issues.show", app_string(issue.workspace), app_string(issue.slug));
     }
     if (status == BARE_BAD_INPUT || status == BARE_PRECONDITION_REQUIRED ||
         status == BARE_PRECONDITION_FAILED) {
@@ -387,13 +385,10 @@ bare_response *web_create(bare_request *request)
     bare_status status = issue_create_input_bind(request, &input);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
-    if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
     issue_record issue;
     status = issues_create(bare_request_app_context(request), request, identity, &input, &issue, NULL);
     if (status != BARE_OK) return web_error(request, status);
-    char path[128];
-    snprintf(path, sizeof(path), "/workspaces/%s/issues/%s", issue.workspace, issue.slug);
-    return bare_htmx_redirect(request, path);
+    return workspace_redirect(request, "issues.show", app_string(issue.workspace), app_string(issue.slug));
 }
 
 typedef struct { markup *markup; role_query query; } member_list;
@@ -411,12 +406,12 @@ static bare_status member_row(const bare_row *row, void *context)
     if (list->query.role >= ROLE_ADMIN && id != list->query.actor->user_id && strcmp(role, "owner") &&
         (list->query.role == ROLE_OWNER || !strcmp(role, "member"))) {
         const bare_html_field fields[] = {FIELD("workspace", list->query.workspace),
-            FIELD("user", app_string(user)), FIELD("csrf", app_string(list->query.actor->csrf))};
+            FIELD("user", app_string(user))};
         if (list->query.role == ROLE_OWNER) {
             status = web_view(list->markup->request, "transfer", fields, COUNT(fields), &transfer);
             if (status != BARE_OK) return status;
         }
-        const bare_html_field combined[] = {fields[0], fields[1], fields[2], MARKUP("transfer", transfer)};
+        const bare_html_field combined[] = {fields[0], fields[1], MARKUP("transfer", transfer)};
         status = web_view(list->markup->request, "member_actions", combined, COUNT(combined), &actions);
         if (status != BARE_OK) return status;
     }
@@ -450,7 +445,7 @@ bare_response *web_workspace(bare_request *request)
     bare_str form = {0};
     if (list.query.role >= ROLE_ADMIN) {
         const bare_html_field fields[] = {FIELD("workspace", input.workspace_id),
-            FIELD("csrf", app_string(identity->csrf))};
+        };
         status = web_view(request, "invite_form", fields, COUNT(fields), &form);
         if (status != BARE_OK) return web_error(request, status);
     }
@@ -465,7 +460,6 @@ bare_response *web_invite(bare_request *request)
     bare_status status = invite_input_bind(request, &input);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
-    if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
     char token[65];
     status = app_invite(bare_request_app_context(request), request, identity, input.workspace_id,
                         input.email, input.role, token);
@@ -484,10 +478,9 @@ static bare_response *change_member(bare_request *request, bool transfer)
     bare_status status = member_input_bind(request, &input);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
-    if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
     status = app_change_member(bare_request_app_context(request), request, identity,
                                input.workspace_id, input.user_id, transfer);
-    return status == BARE_OK ? workspace_redirect(request, input.workspace_id, "settings")
+    return status == BARE_OK ? workspace_redirect(request, "workspace.settings", input.workspace_id, (bare_str){0})
                              : web_error(request, status);
 }
 

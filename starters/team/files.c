@@ -356,8 +356,7 @@ static bare_status file_row(bare_request *request, const listing *list, const fi
     bare_str workspace = list->input.workspace_id;
     bare_str controls = {0};
     if (can_remove(list->identity, list->role, record->author)) {
-        const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("file", slug),
-            FIELD("csrf", app_string(list->identity->csrf))};
+        const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("file", slug)};
         bare_status status = web_view(request, "file_delete", fields, COUNT(fields), &controls);
         if (status != BARE_OK) return status;
     }
@@ -419,7 +418,7 @@ bare_response *web_files(bare_request *request)
         if (status != BARE_OK) return web_error(request, status);
     }
     const bare_html_field fields[] = {FIELD("workspace", workspace),
-        FIELD("csrf", app_string(list.identity->csrf)), MARKUP("files", rows), MARKUP("next", next)};
+        MARKUP("files", rows), MARKUP("next", next)};
     bare_str content;
     status = web_view(request, "files", fields, COUNT(fields), &content);
     return status == BARE_OK ? web_frame(request, 200, BARE_STR("Files"), content, "layout")
@@ -431,8 +430,6 @@ bare_response *web_file_upload(bare_request *request)
     app_state *app = bare_request_app_context(request);
     file_query query;
     bare_status status = file_request(request, app, &query);
-    if (status == BARE_OK && !app_csrf(query.identity, bare_request_header(request, "X-CSRF-Token")))
-        status = BARE_FORBIDDEN;
     if (status == BARE_OK) status = publish_upload(request, app, &query, NULL);
     return status == BARE_OK ? metadata(request, &query) : bare_error(request, status);
 }
@@ -459,15 +456,15 @@ bare_response *web_file_form(bare_request *request)
     const bare_multipart *form = NULL;
     if (status == BARE_OK) status = bare_multipart_parse(request, 3, &form);
     const bare_part *upload = bare_multipart_field(form, "upload");
-    if (status == BARE_OK && (bare_multipart_count(form) != 3 || !bare_part_filename(upload).len))
+    size_t expected_parts = bare_multipart_field(form, "csrf") ? 3 : 2;
+    if (status == BARE_OK &&
+        (bare_multipart_count(form) != expected_parts || !bare_part_filename(upload).len))
         status = BARE_BAD_INPUT;
-    char file_id[40], csrf[64];
-    bare_str slug, token;
+    char file_id[40];
+    bare_str slug;
     if (status == BARE_OK) status = text_part(form, "file_id", file_id, sizeof(file_id), &slug);
-    if (status == BARE_OK) status = text_part(form, "csrf", csrf, sizeof(csrf), &token);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
-    if (!app_csrf(identity, token)) return web_error(request, BARE_FORBIDDEN);
     if (!app_slug(slug)) return web_error(request, BARE_BAD_INPUT);
     file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = slug, .now = app_now(app)};
     status = publish_upload(request, app, &query, upload);
@@ -481,11 +478,10 @@ bare_response *web_file_delete(bare_request *request)
 {
     app_state *app = bare_request_app_context(request);
     if (!app_files_enabled(app)) return web_error(request, BARE_NOT_FOUND);
-    file_delete_input input;
-    bare_status status = file_delete_input_bind(request, &input);
+    file_input input;
+    bare_status status = file_input_bind(request, &input);
     if (status != BARE_OK) return web_error(request, status);
     const actor *identity = bare_request_actor(request);
-    if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
     file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = input.file_id, .now = app_now(app)};
     status = delete_blob(request, app, &query);
     if (status != BARE_OK) return web_error(request, status);

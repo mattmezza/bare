@@ -68,6 +68,10 @@ static bare_response *openapi(bare_request *request)
     {.method = (verb), .path = (path_text), .access = (guard), .input = (input_spec), \
      .handler = (callback), .source = BARE_SOURCE}
 
+#define NAMED_WEB(route_name, path_text, guard, input_spec, callback) \
+    {.method = BARE_GET, .name = (route_name), .path = (path_text), .access = (guard), \
+     .input = (input_spec), .handler = (callback), .source = BARE_SOURCE}
+
 #define ISSUE_WRITE(verb, path_text, input_spec, output_spec, check_revision, callback) \
     {.method = (verb), .path = (path_text), .access = BARE_API_TOKEN, .api = true, \
      .conditional_write = (check_revision), .idempotent_write = true, \
@@ -116,15 +120,15 @@ static const bare_route routes[] = {
     WEB(BARE_POST, "/admin/jobs/{job_id}/retry", BARE_SESSION, &job_retry_input_spec, web_admin_retry),
     WEB(BARE_GET, "/auth/confirm", BARE_PUBLIC, NULL, web_confirm),
     WEB(BARE_POST, "/auth/login", BARE_PUBLIC, &sign_in_input_spec, web_login),
-    WEB(BARE_POST, "/sign-out", BARE_SESSION, &csrf_input_spec, web_logout),
+    WEB(BARE_POST, "/sign-out", BARE_SESSION, &empty_input_spec, web_logout),
     WEB(BARE_GET, "/account", BARE_SESSION, NULL, web_account),
     WEB(BARE_GET, "/auth/link/confirm", BARE_SESSION, NULL, web_link_confirm),
     WEB(BARE_POST, "/auth/link", BARE_SESSION, &account_link_input_spec, web_link),
-    WEB(BARE_GET, "/workspaces/{workspace_id}/issues", BARE_WORKSPACE_MEMBER, &issue_list_input_spec, web_list),
+    NAMED_WEB("issues.index", "/workspaces/{workspace_id}/issues", BARE_WORKSPACE_MEMBER, &issue_list_input_spec, web_list),
     WEB(BARE_POST, "/workspaces/{workspace_id}/issues", BARE_WORKSPACE_MEMBER, &issue_create_input_spec, web_create),
-    WEB(BARE_GET, "/workspaces/{workspace_id}/issues/{issue_id}", BARE_WORKSPACE_MEMBER, &issue_show_input_spec, web_show),
+    NAMED_WEB("issues.show", "/workspaces/{workspace_id}/issues/{issue_id}", BARE_WORKSPACE_MEMBER, &issue_show_input_spec, web_show),
     WEB(BARE_POST, "/workspaces/{workspace_id}/issues/{issue_id}", BARE_WORKSPACE_MEMBER, &issue_update_input_spec, web_edit),
-    WEB(BARE_GET, "/workspaces/{workspace_id}/settings", BARE_WORKSPACE_MEMBER, &workspace_input_spec, web_workspace),
+    NAMED_WEB("workspace.settings", "/workspaces/{workspace_id}/settings", BARE_WORKSPACE_MEMBER, &workspace_input_spec, web_workspace),
     WEB(BARE_POST, "/workspaces/{workspace_id}/invitations", BARE_WORKSPACE_MEMBER, &invite_input_spec, web_invite),
     WEB(BARE_POST, "/workspaces/{workspace_id}/members/{user_id}/remove", BARE_WORKSPACE_MEMBER, &member_input_spec, web_remove),
     WEB(BARE_POST, "/workspaces/{workspace_id}/members/{user_id}/transfer", BARE_WORKSPACE_MEMBER, &member_input_spec, web_transfer),
@@ -136,7 +140,7 @@ static const bare_route routes[] = {
      .input = &file_input_spec, .handler = web_file_upload, .source = BARE_SOURCE},
     WEB(BARE_GET, "/workspaces/{workspace_id}/files/{file_id}/download", BARE_WORKSPACE_MEMBER, &file_input_spec, files_download),
     WEB(BARE_GET, "/workspaces/{workspace_id}/files/{file_id}/preview", BARE_WORKSPACE_MEMBER, &file_input_spec, files_preview),
-    WEB(BARE_POST, "/workspaces/{workspace_id}/files/{file_id}/delete", BARE_WORKSPACE_MEMBER, &file_delete_input_spec, web_file_delete),
+    WEB(BARE_POST, "/workspaces/{workspace_id}/files/{file_id}/delete", BARE_WORKSPACE_MEMBER, &file_input_spec, web_file_delete),
     WEB(BARE_GET, "/assets/app.css", BARE_PUBLIC, NULL, web_css),
     WEB(BARE_GET, "/assets/htmx.js", BARE_PUBLIC, NULL, web_htmx),
 #ifdef BARE_DEV
@@ -149,7 +153,8 @@ static const bare_route routes[] = {
 bare_app app_routes(app_state *state)
 {
     return (bare_app){.routes = routes, .route_count = COUNT(routes), .context = state,
-        .authorize = app_authorize, .authorized = state->actor_limit,
+        .authorize = app_authorize, .authorized = state->actor_limit, .public_origin = state->origin,
+        .protect_session_writes = true,
 #ifdef BARE_DEV
         .before = app_dev_prepare,
 #endif

@@ -13,6 +13,7 @@ import sqlite3
 import ssl
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.request import urlopen
@@ -118,6 +119,61 @@ class MailFixture(socketserver.StreamRequestHandler):
                 return
             else:
                 self.reply(b"250 ok")
+
+
+class ClientFixture(BaseHTTPRequestHandler):
+    followed = False
+
+    def log_message(self, *_):
+        pass
+
+    def do_PATCH(self):
+        assert self.path == "/v1/data?q=a%2Bb"
+        assert self.headers["X-Fixture"] == "yes"
+        assert self.headers["Content-Type"] == "application/octet-stream"
+        assert self.headers["Content-Length"] == "3"
+        data = self.rfile.read(3)
+        self.send_response(429)
+        self.send_header("Retry-After", "2")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_HEAD(self):
+        assert self.path == "/large"
+        self.send_response(200)
+        self.send_header("Content-Length", "32")
+        self.end_headers()
+
+    def do_GET(self):
+        if self.path == "/slow":
+            time.sleep(0.5)
+        self.send_response(302 if self.path == "/redirect" else 200)
+        if self.path == "/redirect":
+            self.send_header("Location", "/followed")
+        if self.path == "/followed":
+            ClientFixture.followed = True
+        if self.path == "/headers":
+            for i in range(35):
+                self.send_header(f"X-Fill-{i}", "a" * 1024)
+        self.send_header("Content-Length", "32" if self.path == "/large" else "0")
+        self.end_headers()
+        if self.path == "/large":
+            self.wfile.write(b"A" * 32)
+
+
+def probe_http_client(probe, cert, key):
+    server = fixture(FixtureHTTPServer, ClientFixture, cert, key)
+    try:
+        environment = dict(os.environ, BARE_TEST_CA=cert, BARE_TEST_HTTP=f"https://127.0.0.1:{server.server_port}")
+        subprocess.run([probe, "http"], env=environment, check=True, timeout=8)
+        assert not ClientFixture.followed
+        environment.pop("BARE_TEST_CA")
+        result = subprocess.run([probe, "http"], env=environment, timeout=8, capture_output=True)
+        assert result.returncode != 0
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 class WebhookFixture(BaseHTTPRequestHandler):
@@ -241,9 +297,11 @@ def main():
         probe_server(app, environment, cert)
         print("Direct HTTPS with explicitly trusted certificate, untrusted certificate rejected")
         if len(sys.argv) > 2:
-            probe_drivers(str(Path(sys.argv[2]).resolve()), cert, key)
+            probe = str(Path(sys.argv[2]).resolve())
+            probe_drivers(probe, cert, key)
+            probe_http_client(probe, cert, key)
             probe_outbox(app, folder, cert, key)
-            print("S3 and SMTP TLS fixtures, signed webhook retry with a stable delivery ID, unknown CA rejected")
+            print("HTTPS client, S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
 
 
 if __name__ == "__main__":

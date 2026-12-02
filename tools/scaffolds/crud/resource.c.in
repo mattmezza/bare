@@ -241,7 +241,7 @@ static bare_status render_fields(bare_request *request, const char *name, const 
 {
 ${format_fields}
     bare_html_field fields[] = {FIELD("workspace_id", item->key.workspace_id),
-        FIELD("resource_id", item->key.resource_id), FIELD("csrf", app_string(item->identity->csrf)),
+        FIELD("resource_id", item->key.resource_id),
 ${html_fields}
     };
     return web_view(request, name, fields, COUNT(fields), content);
@@ -299,9 +299,8 @@ bare_response *${name}_web_show(bare_request *request)
                              : web_error(request, status);
 }
 
-static bare_response *submit(bare_request *request, resource *item, change action, bare_str csrf)
+static bare_response *submit(bare_request *request, resource *item, change action)
 {
-    if (!app_csrf(item->identity, csrf)) return web_error(request, BARE_FORBIDDEN);
     bare_status status = save(item, action);
     if (status != BARE_OK) return web_error(request, status);
     char path[144];
@@ -324,7 +323,7 @@ bare_response *${name}_web_create(bare_request *request)
     item.changes = (${name}_update_json){
 ${from_form}
     };
-    return submit(request, &item, CREATE, input.csrf);
+    return submit(request, &item, CREATE);
 }
 
 bare_response *${name}_web_update(bare_request *request)
@@ -337,7 +336,7 @@ bare_response *${name}_web_update(bare_request *request)
     item.changes = (${name}_update_json){
 ${from_form}
     };
-    return submit(request, &item, UPDATE, input.csrf);
+    return submit(request, &item, UPDATE);
 }
 
 bare_response *${name}_web_delete(bare_request *request)
@@ -347,6 +346,6 @@ bare_response *${name}_web_delete(bare_request *request)
     if (status != BARE_OK) return web_error(request, status);
     resource item = from_request(request);
     item.key = (${name}_show_input){.workspace_id = input.workspace_id, .resource_id = input.resource_id};
-    return submit(request, &item, REMOVE, input.csrf);
+    return submit(request, &item, REMOVE);
 }
 #endif

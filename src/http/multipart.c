@@ -230,6 +230,11 @@ bare_status bare_multipart_parse(bare_request *request, size_t max_parts, const 
     if (!out) return BARE_INVALID;
     *out = NULL;
     if (!request || !max_parts || max_parts > 32) return BARE_INVALID;
+    if (request->multipart) {
+        if (request->multipart->count > max_parts) return BARE_TOO_LARGE;
+        *out = request->multipart;
+        return BARE_OK;
+    }
     bare_str delimiter = {0};
     if (!boundary(bare_request_header(request, "Content-Type"), &delimiter)) return BARE_BAD_INPUT;
     multipart_reader reader = {.request = request, .total = bare_upload_size(request)};
@@ -257,6 +262,7 @@ bare_status bare_multipart_parse(bare_request *request, size_t max_parts, const 
         if (status != BARE_OK) return status;
         ++form->count;
     }
+    request->multipart = form;
     *out = form;
     return BARE_OK;
 }

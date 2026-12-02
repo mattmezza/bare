@@ -27,16 +27,17 @@ override LDLIBS += $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o telemetry/trace.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o codec/rollout.o yyjson.o io/drivers.o io/image.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o auth/secrets.o)
 LIB_OBJECTS += $(BUILD)/telemetry/log.o $(BUILD)/telemetry/prometheus.o
 LIB_OBJECTS += $(BUILD)/io/cache.o
+LIB_OBJECTS += $(BUILD)/http/url.o $(BUILD)/http/form.o $(BUILD)/io/http_client.o
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
-LIB_OBJECTS += $(BUILD)/io/curl.o $(BUILD)/telemetry/otlp.o
+LIB_OBJECTS += $(BUILD)/io/curl.o $(BUILD)/io/curl_http.o $(BUILD)/telemetry/otlp.o
 endif
 ifneq ($(PROFILE),api)
 LIB_OBJECTS += $(BUILD)/html/render.o
 endif
 
-.PHONY: all check test clean cache-example
+.PHONY: all check test clean cache-example http-client-example
 all: $(BUILD)/libbare.a $(BUILD)/embedded $(BUILD)/bare
 
 $(BUILD):
@@ -87,6 +88,7 @@ ifeq ($(NETWORK),1)
 $(CURL_ARCHIVE): tools/curl_build.py tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/curl_build.py $(BUILD)/deps/curl "$(CC)"
 $(BUILD)/io/curl.o: $(CURL_ARCHIVE) $(EVENT_ARCHIVE)
+$(BUILD)/io/curl_http.o: $(CURL_ARCHIVE)
 endif
 
 $(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(WSLAY_ARCHIVE) $(CURL_ARCHIVE)
@@ -106,6 +108,12 @@ $(BUILD)/cache-example: examples/cache/main.c $(BUILD)/libbare.a
 
 cache-example: $(BUILD)/cache-example
 	$(BUILD)/cache-example
+
+$(BUILD)/http-client-example: examples/http-client/main.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+http-client-example: $(BUILD)/http-client-example
+	$(BUILD)/http-client-example
 
 $(BUILD)/runtime-test: tests/runtime.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
@@ -130,7 +138,7 @@ $(BUILD)/network-probe: tests/network_probe.c $(BUILD)/libbare.a
 endif
 
 check: all
-test: check $(BUILD)/runtime-test $(BUILD)/drivers-test cache-example
+test: check $(BUILD)/runtime-test $(BUILD)/drivers-test cache-example http-client-example
 	$(BUILD)/runtime-test
 	$(BUILD)/drivers-test
 clean:

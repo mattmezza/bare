@@ -1,4 +1,5 @@
 #include "bare_html.h"
+#include "bare_session.h"
 #include "internal.h"
 #include "template/render.h"
 
@@ -15,7 +16,8 @@ bare_status bare_html_render(bare_request *request, const bare_templates *templa
 {
     if (!name || !templates || !out || (count && !fields)) return BARE_INVALID;
     const bare_template *view = bare_template_lookup(templates, (bare_str){name, strlen(name)});
-    const bare_render_options options = {.includes = templates, .limit = 1024 * 1024, .html = true};
+    const bare_render_options options = {.includes = templates, .limit = 1024 * 1024, .html = true,
+        .csrf_token = bare_request_csrf(request)};
     bare_str document;
     if (!view || bare_render_template(view->content, &options, fields, count, &document) != BARE_OK)
         return BARE_INTERNAL;

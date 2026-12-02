@@ -1,5 +1,6 @@
 #include "bare_contract.h"
 #include "internal.h"
+#include "http/form.h"
 #include "validation.h"
 
 #include <errno.h>
@@ -111,41 +112,12 @@ static bare_status assign(binding *bind, const bare_field *field, size_t index,
     return BARE_OK;
 }
 
-static int hex(unsigned char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    return -1;
-}
-
-static bool decode(bare_str input, char *output, size_t *length)
-{
-    *length = 0;
-    for (size_t i = 0; i < input.len; ++i) {
-        char c = input.data[i];
-        if (c == '%') {
-            if (input.len - i < 3) return false;
-            int high = hex((unsigned char)input.data[i + 1]);
-            int low = hex((unsigned char)input.data[i + 2]);
-            if (high < 0 || low < 0) return false;
-            c = (char)((high << 4) | low);
-            i += 2;
-        } else if (c == '+') {
-            c = ' ';
-        }
-        if (!c) return false;
-        output[(*length)++] = c;
-    }
-    output[*length] = '\0';
-    return true;
-}
-
 static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str input)
 {
     if (!input.len) return BARE_OK;
-    if (input.len > 64 * 1024) return BARE_TOO_LARGE;
-    char *buffer = bare_request_alloc(bind->request, input.len + 1);
+    if (input.len > BARE_FORM_LIMIT) return BARE_TOO_LARGE;
+    size_t capacity = input.len;
+    char *buffer = bare_request_alloc(bind->request, capacity);
     if (!buffer) return BARE_INTERNAL;
     while (input.len) {
         const char *separator = memchr(input.data, '&', input.len);
@@ -155,14 +127,16 @@ static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str 
             return rejected(bind, NULL, source, BARE_FIELD_MALFORMED);
         size_t name_len = (size_t)(assignment - input.data);
         size_t decoded;
-        if (!decode((bare_str){input.data, name_len}, buffer, &decoded))
+        if (!bare_form_decode((bare_str){input.data, name_len}, buffer, capacity, &decoded))
             return rejected(bind, NULL, source, BARE_FIELD_MALFORMED);
         size_t index = 0;
-        const bare_field *field = find_field(bind->contract, source, (bare_str){buffer, decoded}, &index);
-        if (!decode((bare_str){assignment + 1, pair - name_len - 1}, buffer, &decoded))
+        bare_str name = {buffer, decoded};
+        const bare_field *field = find_field(bind->contract, source, name, &index);
+        bool csrf = !field && source == BARE_BODY_FIELD && bind->request->csrf_verified && equal(name, "csrf");
+        if (!bare_form_decode((bare_str){assignment + 1, pair - name_len - 1}, buffer, capacity, &decoded))
             return rejected(bind, field, source, BARE_FIELD_MALFORMED);
         bare_status status = field ? assign(bind, field, index, (bare_str){buffer, decoded}, NULL)
-                                   : rejected(bind, NULL, source, BARE_FIELD_UNKNOWN);
+                                   : csrf ? BARE_OK : rejected(bind, NULL, source, BARE_FIELD_UNKNOWN);
         if (status != BARE_OK) return status;
         if (!separator) break;
         input.len -= pair + 1;
@@ -220,13 +194,6 @@ static bare_status bind_json(binding *bind, bare_str input)
     return status;
 }
 
-static bool content_type(bare_str header, const char *type)
-{
-    size_t length = strlen(type);
-    return header.len >= length && !strncasecmp(header.data, type, length) &&
-           (header.len == length || header.data[length] == ';');
-}
-
 bare_status bare_bind_checked(bare_request *request, const bare_contract *contract, void *output,
                               bare_validation *errors)
 {
@@ -245,9 +212,9 @@ bare_status bare_bind_checked(bare_request *request, const bare_contract *contra
     bare_str body = bare_request_body(request);
     if (status == BARE_OK && body.len) {
         bare_str type = bare_request_header(request, "Content-Type");
-        if (content_type(type, "application/json")) status = bind_json(&bind, body);
+        if (bare_media_type(type, "application/json")) status = bind_json(&bind, body);
         else if ((!request->route || !request->route->api) &&
-                 content_type(type, "application/x-www-form-urlencoded"))
+                 bare_media_type(type, "application/x-www-form-urlencoded"))
             status = bind_pairs(&bind, BARE_BODY_FIELD, body);
         else status = rejected(&bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MEDIA_TYPE);
     }
@@ -641,6 +608,7 @@ char *bare_explain_route(const bare_app *app, bare_method method, const char *pa
             yyjson_mut_obj_add_str(doc, root, "access", access_name(route->access)) &&
             yyjson_mut_obj_add_bool(doc, root, "api", route->api) &&
             yyjson_mut_obj_add_str(doc, root, "source", route->source ? route->source : "");
+        if (ok && route->name) ok = yyjson_mut_obj_add_str(doc, root, "name", route->name);
         if (ok && route->input)
             ok = yyjson_mut_obj_add_str(doc, root, "input", route->input->name) &&
                  yyjson_mut_obj_add_str(doc, root, "input_source", route->input->source);

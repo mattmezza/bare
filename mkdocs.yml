@@ -41,6 +41,7 @@ nav:
       - Embed in a native app: embedding.md
   - Build:
       - Routes, middleware and errors: http.md
+      - Call an HTTPS service: http-client.md
       - Validate input: validation.md
       - Sessions and CSRF: sessions.md
       - Build an issue editor: issue-editor.md

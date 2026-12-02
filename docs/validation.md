@@ -14,7 +14,7 @@ An input contract says what a caller can send. The team starter's issue edit tak
 
 ## Declare a contract
 
-This is the JSON edit contract from the starter. The same browser form collects a CSRF token through its own input contract.
+This is the JSON edit contract from the starter. The browser form uses its own input contract for editable fields and the loaded revision. The [session write check](sessions.md#protect-a-browser-write) handles the CSRF token before the binder runs.
 
 ```json
 {

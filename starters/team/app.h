@@ -48,7 +48,7 @@ typedef struct {
 typedef struct {
     int64_t user_id;
     bool api;
-    char digest[65], csrf[65], workspace[41];
+    char digest[65], workspace[41];
 } actor;
 
 typedef enum { ROLE_NONE, ROLE_MEMBER, ROLE_ADMIN, ROLE_OWNER } workspace_role;
@@ -79,7 +79,6 @@ bool app_email(bare_str);
 bare_status app_copy_column(const bare_row *, unsigned, char *, size_t);
 bare_status app_secret(char output[65]);
 bool app_digest(bare_str secret, char output[65]);
-bool app_csrf(const actor *, bare_str);
 const char *app_translate(const char *locale, const char *key);
 bare_status app_worker_once(app_state *, const char *mail_directory, const char *export_directory);
 bare_status app_jobs_list(bare_tx *, void *);

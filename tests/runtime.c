@@ -5,6 +5,7 @@
 #include "bare_files.h"
 #include "bare_debug.h"
 #include "bare_session.h"
+#include "bare_url.h"
 #include "bare_trace.h"
 #include "bare_metrics.h"
 
@@ -503,6 +504,101 @@ static void session_store(void)
     assert(ticket.token[0] == '\0' && bare_db_close(db) == BARE_OK);
 }
 
+static bare_response *echo_id(bare_request *request)
+{
+    return bare_reply(request, 200, "text/plain", bare_request_param(request, "id"));
+}
+
+static void named_urls(void)
+{
+    const bare_route route = {.method = BARE_GET, .path = "/item/{id}", .name = "item.show",
+        .access = BARE_PUBLIC, .handler = echo_id};
+    const bare_app app = {.routes = &route, .route_count = 1, .public_origin = "https://example.test:8443"};
+    bare_url_param path = {"id", BARE_STR("München %#?")};
+    const bare_url_param query[] = {{"q", BARE_STR("one+two &")}, {"q", BARE_STR("")}};
+    bare_url_options options = {.path = &path, .path_count = 1, .query = query, .query_count = 2};
+    char url[128];
+    bare_str view;
+    assert(bare_url_for(&app, "item.show", &options, url, sizeof(url), &view) == BARE_OK);
+    assert(view.data == url && view.len == strlen(url));
+    assert(!strcmp(url, "/item/M%C3%BCnchen%20%25%23%3F?q=one%2Btwo%20%26&q="));
+    bare_test_response response;
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = url}, &response) == BARE_OK);
+    assert(response.code == 200 && response.body.len == path.value.len &&
+           !memcmp(response.body.data, path.value.data, path.value.len));
+    bare_test_response_destroy(&response);
+    options.absolute = true;
+    assert(bare_url_for(&app, "item.show", &options, url, sizeof(url), NULL) == BARE_OK);
+    assert(!strcmp(url, "https://example.test:8443/item/M%C3%BCnchen%20%25%23%3F?q=one%2Btwo%20%26&q="));
+    assert(bare_url_for(&app, "item.show", &options, url, 32, &view) == BARE_TOO_LARGE);
+    assert(!url[0] && !view.data);
+    assert(bare_url_for(&app, "item.show", NULL, url, sizeof(url), NULL) == BARE_BAD_INPUT);
+    assert(bare_url_for(&app, "missing", NULL, url, sizeof(url), NULL) == BARE_NOT_FOUND);
+    path.value = BARE_STR("next/page");
+    assert(bare_url_for(&app, "item.show", &options, url, sizeof(url), NULL) == BARE_BAD_INPUT);
+    const char *bad[] = {"/item/%2F", "/item/%5c", "/item/%2e.", "/item/%00", "/item/%2"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = bad[i]}, &response) == BARE_OK);
+        assert(response.code == 404);
+        bare_test_response_destroy(&response);
+    }
+    bare_route duplicate[] = {route, route};
+    duplicate[1].method = BARE_POST;
+    assert(bare_app_check(&(bare_app){.routes = duplicate, .route_count = 2}) == BARE_CONFLICT);
+    assert(bare_app_check(&(bare_app){.routes = &route, .route_count = 1,
+        .public_origin = "https://example.test/path"}) == BARE_INVALID);
+}
+
+#define FIXTURE_CSRF "4444444444444444444444444444444444444444444444444444444444444444"
+
+static bare_status csrf_guard(bare_request *request, bare_access access)
+{
+    bare_str cookie = bare_request_cookie(request, "session");
+    if (access == BARE_API_TOKEN || cookie.len != 5 || memcmp(cookie.data, "valid", 5))
+        return BARE_UNAUTHENTICATED;
+    return bare_request_set_csrf(request, BARE_STR(FIXTURE_CSRF));
+}
+
+static void session_write_protection(void)
+{
+    const bare_route routes[] = {
+        {.method = BARE_POST, .path = "/write", .access = BARE_SESSION, .handler = ping},
+        {.method = BARE_GET, .path = "/write", .access = BARE_SESSION, .handler = ping},
+        {.method = BARE_POST, .path = "/public", .access = BARE_PUBLIC, .handler = ping},
+    };
+    const bare_app app = {.routes = routes, .route_count = 3, .authorize = csrf_guard,
+        .protect_session_writes = true};
+    bare_header headers[] = {{"Cookie", "session=valid"}, {"Content-Type", "application/x-www-form-urlencoded"},
+        {"X-CSRF-Token", FIXTURE_CSRF}, {"x-csrf-token", FIXTURE_CSRF}};
+    const struct { bare_str body; size_t headers; int code; } cases[] = {
+        {BARE_STR(""), 0, 401},
+        {BARE_STR("title=Example"), 2, 403},
+        {BARE_STR("csrf=wrong"), 2, 403},
+        {BARE_STR("csrf=" FIXTURE_CSRF "&%63srf=" FIXTURE_CSRF), 2, 403},
+        {BARE_STR("%63srf=" FIXTURE_CSRF "&title=Example"), 2, 200},
+        {BARE_STR(""), 3, 200},
+    };
+    bare_test_response response;
+    bare_test_input input = {.method = BARE_POST, .target = "/write", .headers = headers};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        input.header_count = cases[i].headers;
+        input.body = cases[i].body;
+        assert(bare_test_request(&app, &input, &response) == BARE_OK);
+        assert(response.code == cases[i].code);
+        bare_test_response_destroy(&response);
+    }
+    input.header_count = 4;
+    assert(bare_test_request(&app, &input, &response) == BARE_BAD_INPUT);
+    input.header_count = 1;
+    input.method = BARE_GET;
+    assert(bare_test_request(&app, &input, &response) == BARE_OK && response.code == 200);
+    bare_test_response_destroy(&response);
+    input.method = BARE_POST;
+    input.target = "/public";
+    assert(bare_test_request(&app, &input, &response) == BARE_OK && response.code == 200);
+    bare_test_response_destroy(&response);
+}
+
 int main(void)
 {
     trace_backpressure();
@@ -511,6 +607,8 @@ int main(void)
     middleware();
     shared_writers();
     session_store();
+    session_write_protection();
+    named_urls();
     websocket_transport();
     file_transport();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
@@ -521,6 +619,7 @@ int main(void)
         {.method = BARE_GET, .path = "/host", .access = BARE_PUBLIC, .handler = host},
         {.method = BARE_POST, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
         {.method = BARE_PATCH, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+        {.method = BARE_GET, .path = "/item/{id}", .access = BARE_PUBLIC, .handler = echo_id},
     };
     bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes), .context = &state};
     const bare_route conflicting[] = {
@@ -543,6 +642,7 @@ int main(void)
     const char *address = bare_server_address(first);
     assert(strcmp(address, bare_server_address(second)));
     expect(send_request(bare_server_address(second), "GET", "/ping", "\r\n"), "pong", true);
+    expect(send_request(address, "GET", "/item/M%C3%BCnchen%20%25", "\r\n"), "München %", true);
     expect(send_request(address, "GET", "/ping", "Host: fake\r\n\r\n"), " 400 ", true);
     expect(send_request(address, "POST", "/ping", "Content-Length: 0\r\n\r\n"), " 403 ", true);
     expect(send_request(address, "POST", "/ping", "Content-Length: 999\r\n\r\n"), " 413 ", true);

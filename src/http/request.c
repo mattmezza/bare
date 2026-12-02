@@ -1,5 +1,7 @@
 #include "internal.h"
 #include "../codec/validation.h"
+#include "form.h"
+#include "url.h"
 
 #include <ctype.h>
 #include <limits.h>
@@ -168,7 +170,8 @@ bool bare_add_request_header(bare_request *request, const char *name, const char
     if (!strcasecmp(name, "Host") || !strcasecmp(name, "Origin") ||
         !strcasecmp(name, "Authorization") || !strcasecmp(name, "Content-Type") ||
         !strcasecmp(name, "Cookie") || !strcasecmp(name, "If-Match") ||
-        !strcasecmp(name, "Idempotency-Key") || !strcasecmp(name, "traceparent")) {
+        !strcasecmp(name, "Idempotency-Key") || !strcasecmp(name, "traceparent") ||
+        !strcasecmp(name, "X-CSRF-Token")) {
         if (bare_request_header(request, name).data) {
             return false;
         }
@@ -284,7 +287,8 @@ static bool match(const char *pattern, const char *path, bool overlap, bare_str 
         size_t p_len = (size_t)(p_end - pattern);
         size_t s_len = (size_t)(s_end - path);
         if (placeholder(pattern) || (overlap && placeholder(path))) {
-            if (!overlap && !simple_segment(path, s_len)) {
+            if (!overlap && !simple_segment(path, s_len) &&
+                !bare_path_segment_decode((bare_str){path, s_len}, NULL, NULL)) {
                 return false;
             }
             if (parameters && placeholder(pattern)) {
@@ -334,12 +338,14 @@ static bool valid_layers(const bare_layer *layers, size_t count)
 bare_status bare_app_check(const bare_app *app)
 {
     if (!app || !app->routes || !app->route_count || app->route_count > 4096 ||
-        !valid_layers(app->layers, app->layer_count)) {
+        !valid_layers(app->layers, app->layer_count) ||
+        (app->public_origin && !bare_origin_valid(app->public_origin))) {
         return BARE_INVALID;
     }
     for (size_t i = 0; i < app->route_count; ++i) {
         const bare_route *route = &app->routes[i];
         if (!*bare_method_name(route->method) || !route_pattern(route->path) || !route->handler ||
+            (route->name && (strlen(route->name) > 64 || !simple_segment(route->name, strlen(route->name)))) ||
             route->access < BARE_PUBLIC || route->access > BARE_WORKSPACE_MEMBER ||
             (route->access != BARE_PUBLIC && !app->authorize) ||
             (route->input && !bare_contract_valid(route->input, false)) ||
@@ -353,6 +359,7 @@ bare_status bare_app_check(const bare_app *app)
         }
         for (size_t previous = 0; previous < i; ++previous) {
             const bare_route *other = &app->routes[previous];
+            if (route->name && other->name && !strcmp(route->name, other->name)) return BARE_CONFLICT;
             if (route->method == other->method && match(route->path, other->path, true, NULL)) {
                 return BARE_CONFLICT;
             }
@@ -502,7 +509,7 @@ bare_response *bare_stream(bare_request *request, const char *type, unsigned tic
     return response;
 }
 
-static void match_route(bare_request *request)
+static bool match_route(bare_request *request)
 {
     const bare_route *head_fallback = NULL;
     for (size_t i = 0; i < request->app->route_count; ++i) {
@@ -516,9 +523,19 @@ static void match_route(bare_request *request)
         }
     }
     if (!request->route) request->route = head_fallback;
-    if (request->route)
+    if (request->route) {
         match(request->route->path, request->path.data, false, request->params);
+        for (size_t i = 0; i < BARE_LIMIT_PARAMS && request->params[i].data; ++i) {
+            bare_str raw = request->params[i];
+            if (!memchr(raw.data, '%', raw.len)) continue;
+            char *decoded = bare_request_alloc(request, raw.len + 1);
+            size_t length;
+            if (!decoded || !bare_path_segment_decode(raw, decoded, &length)) return false;
+            request->params[i] = (bare_str){decoded, length};
+        }
+    }
     if (request->allowed_methods) request->allowed_methods |= 1U << BARE_OPTIONS;
+    return true;
 }
 
 static bare_response *method_response(bare_request *request)
@@ -579,6 +596,7 @@ static bare_response *dispatch_route(bare_request *request)
     if (status == BARE_OK && request->route->access != BARE_PUBLIC) {
         status = request->app->authorize(request, request->route->access);
     }
+    if (status == BARE_OK) status = bare_verify_csrf(request);
     if (status != BARE_OK) {
         if (request->app->on_error) {
             bare_response *response = request->app->on_error(request, status);
@@ -601,7 +619,7 @@ static bare_response *dispatch_route(bare_request *request)
 
 bare_response *bare_dispatch(bare_request *request)
 {
-    match_route(request);
+    if (!match_route(request)) return bare_error(request, BARE_INTERNAL);
     size_t entered = 0;
     const bare_app *app = request->app;
     bare_response *response = enter_layers(request, app->layers, app->layer_count, &entered);

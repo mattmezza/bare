@@ -12,6 +12,9 @@ The team starter ships editable English and German invitation and issue-change e
 - Optional attachment review holds originals until approval. Workers can produce small private PNG previews from supported PNG and JPEG files. [Attachments](attachments.md)
 - Invitation workers can continue serving queued mail while signing keys rotate. The operator command counts pending work by key version. [Secret rotation](secret-rotation.md)
 - `bare_cache_remember()` caches successful reads with an explicit key, TTL and memory budget. Use `bare_cache_forget()` after committing a source change. [Caching guide](caching.md)
+- `bare_http_send()` calls a configured HTTPS service using the optional network build or an injected test driver. Completed HTTP statuses are available separately from transport errors. [HTTPS client](http-client.md)
+- Named routes build relative or absolute URLs from the configured app origin and escaped path and query values. The team starter verifies CSRF at dispatch for session writes and renders the hidden field with `{{{csrf_field}}}`. [Named routes](http.md#link-to-a-named-route) · [Session forms](sessions.md#protect-a-browser-write)
+- Recurring jobs can coalesce due slots while the previous occurrence is active. Apply `0018_schedule_overlap` before running the starter's nightly schedule. [Job coalescing](jobs.md#keep-one-occurrence-active)
 
 Back up the database, apply the pending migrations with `./app migrate apply`, and update REST clients to supply `If-Match` before deploying. See the [conditional edit walkthrough](write-correctness.md) and the [authenticated workload results](performance.md#conditional-write-workload).
 

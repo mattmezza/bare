@@ -20,15 +20,13 @@
     "issue_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
     "title": {"type": "text", "max": 80, "min": 1, "nonblank": true},
     "private": {"type": "bool", "required": false},
-    "revision": {"type": "text", "max": 32, "required": false},
-    "csrf": {"type": "text", "max": 64, "required": false}
+    "revision": {"type": "text", "max": 32, "required": false}
   }},
   "issue_create_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
     "issue_id": {"type": "text", "max": 40, "format": "slug"},
     "title": {"type": "text", "max": 80, "min": 1, "nonblank": true},
-    "private": {"type": "bool", "required": false},
-    "csrf": {"type": "text", "max": 64, "required": false}
+    "private": {"type": "bool", "required": false}
   }},
   "issue_update_json": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
@@ -59,11 +57,6 @@
     "after": {"type": "text", "max": 40, "source": "query", "required": false, "format": "slug"},
     "limit": {"type": "i64", "source": "query", "required": false, "min": 1, "max": 50}
   }},
-  "file_delete_input": {"kind": "input", "fields": {
-    "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
-    "file_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
-    "csrf": {"type": "text", "max": 64}
-  }},
   "file_output": {"kind": "output", "fields": {
     "workspace_id": {"type": "text", "max": 40},
     "file_id": {"type": "text", "max": 40},
@@ -74,16 +67,11 @@
   "sign_in_input": {"kind": "input", "fields": {
     "invitation": {"type": "text", "max": 64, "required": false}
   }},
-  "csrf_input": {"kind": "input", "fields": {
-    "csrf": {"type": "text", "max": 64}
-  }},
   "account_link_input": {"kind": "input", "fields": {
-    "csrf": {"type": "text", "max": 64},
     "subject": {"type": "text", "max": 255}
   }},
   "job_retry_input": {"kind": "input", "fields": {
-    "job_id": {"type": "i64", "source": "path"},
-    "csrf": {"type": "text", "max": 64}
+    "job_id": {"type": "i64", "source": "path"}
   }},
   "admin_rollout_input": {"kind": "input", "fields": {
     "flag": {"type": "text", "max": 40, "source": "query", "format": "slug"},
@@ -100,12 +88,10 @@
   "invite_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
     "email": {"type": "text", "max": 254, "format": "email"},
-    "role": {"type": "text", "max": 8, "choices": ["admin", "member"]},
-    "csrf": {"type": "text", "max": 64}
+    "role": {"type": "text", "max": 8, "choices": ["admin", "member"]}
   }},
   "member_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
-    "user_id": {"type": "i64", "source": "path"},
-    "csrf": {"type": "text", "max": 64}
+    "user_id": {"type": "i64", "source": "path"}
   }}
 }

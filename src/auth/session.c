@@ -1,4 +1,5 @@
 #include "bare_session.h"
+#include "internal.h"
 
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
@@ -112,4 +113,17 @@ bool bare_session_csrf(const char expected[BARE_SECRET_BUFFER], bare_str submitt
 {
     return expected && submitted.data && submitted.len == BARE_SECRET_LENGTH &&
            CRYPTO_memcmp(expected, submitted.data, BARE_SECRET_LENGTH) == 0;
+}
+
+bare_status bare_request_set_csrf(bare_request *request, bare_str token)
+{
+    if (!request || request->csrf_token || !hex_token(token)) return BARE_INVALID;
+    request->csrf_token = bare_copy(request, token);
+    return request->csrf_token ? BARE_OK : BARE_INTERNAL;
+}
+
+bare_str bare_request_csrf(const bare_request *request)
+{
+    return request && request->csrf_token ?
+        (bare_str){request->csrf_token, BARE_SECRET_LENGTH} : (bare_str){0};
 }

@@ -21,6 +21,7 @@ Run `bare check` for route and generated-contract checks. Use `bare explain rout
 Start with the closest recipe.
 
 - [Routes, JSON, htmx forms, write correctness and rollout controls](references/feature.md)
+- [Call an HTTPS provider with a replaceable client](references/http-client.md)
 - [Schema, backfills, rollback and backups](references/schema.md)
 - [Cache an expensive read](references/caching.md)
 - [Broker login, per-actor limits and workspace denial tests](references/identity.md)

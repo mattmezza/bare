@@ -151,7 +151,6 @@ def write_crud(folder, name, arguments):
     summary = {"workspace_id": slug, "resource_id": slug}
     properties = {**summary, **fields}
     updates = {key: {**field, "required": False} for key, field in fields.items()}
-    csrf = {"csrf": {"type": "text", "max": 64}}
     declarations = {
         f"{name}_list_input": {"kind": "input", "fields": {"workspace_id": workspace,
             "after": {**slug, "source": "query", "required": False},
@@ -160,10 +159,10 @@ def write_crud(folder, name, arguments):
         f"{name}_create_json": {"kind": "input", "fields": {"workspace_id": workspace,
                                                            "resource_id": properties["resource_id"], **fields}},
         f"{name}_create_form": {"kind": "input", "fields": {"workspace_id": workspace,
-                                                           "resource_id": properties["resource_id"], **fields, **csrf}},
+                                                           "resource_id": properties["resource_id"], **fields}},
         f"{name}_update_json": {"kind": "input", "fields": {**path, **updates}},
-        f"{name}_update_form": {"kind": "input", "fields": {**path, **fields, **csrf}},
-        f"{name}_delete_form": {"kind": "input", "fields": {**path, **csrf}},
+        f"{name}_update_form": {"kind": "input", "fields": {**path, **fields}},
+        f"{name}_delete_form": {"kind": "input", "fields": path},
         f"{name}_summary": {"kind": "output", "fields": summary},
         f"{name}_output": {"kind": "output", "fields": properties},
     }

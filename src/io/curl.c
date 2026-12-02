@@ -1,8 +1,7 @@
-#include "bare_drivers.h"
+#include "curl_internal.h"
 #include "bare_webhook.h"
 #include "telemetry/otlp.h"
 
-#include <curl/curl.h>
 #include <event2/buffer.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -31,7 +30,7 @@ static int progress(void *context, curl_off_t total_in, curl_off_t current_in,
     return context && bare_request_cancelled(context);
 }
 
-static bool configure(CURL *curl, const bare_curl_endpoint *config, const char *url,
+bool bare_curl_configure(CURL *curl, const bare_curl_endpoint *config, const char *url,
                       const char *protocol, const bare_request *request)
 {
     unsigned timeout = config->timeout_ms ? config->timeout_ms : 5000;
@@ -54,7 +53,7 @@ static bool configure(CURL *curl, const bare_curl_endpoint *config, const char *
                               curl_easy_setopt(curl, CURLOPT_PASSWORD, config->password) == CURLE_OK));
 }
 
-static bare_status transfer_result(CURLcode result, const bare_request *request)
+bare_status bare_curl_result(CURLcode result, const bare_request *request)
 {
     if (request && bare_request_cancelled(request)) return BARE_CANCELLED;
     if (result == CURLE_OPERATION_TIMEDOUT) return BARE_DEADLINE;
@@ -116,7 +115,7 @@ static bare_status s3_transfer(const bare_s3_options *options, const bare_reques
     CURL *curl = curl_easy_init();
     if (!curl) return BARE_INTERNAL;
     transfer_body discarded = {.remaining = 65536};
-    bool ok = configure(curl, &options->connection, url, "https", request) &&
+    bool ok = bare_curl_configure(curl, &options->connection, url, "https", request) &&
         curl_easy_setopt(curl, CURLOPT_AWS_SIGV4, signature) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, download_blob) == CURLE_OK &&
@@ -137,7 +136,7 @@ static bare_status s3_transfer(const bare_s3_options *options, const bare_reques
     if (status_code == 401 || status_code == 403) return BARE_FORBIDDEN;
     if (result == CURLE_OK && (status_code < 200 || status_code >= 300)) return BARE_IO;
     if (result == CURLE_OK && transfer->source && transfer->remaining) return BARE_IO;
-    return transfer_result(result, request);
+    return bare_curl_result(result, request);
 }
 
 static bare_status s3_put(void *context, const bare_request *request, bare_str key,
@@ -178,7 +177,7 @@ bare_status bare_curl_s3(const bare_s3_options *options, bare_blob_driver *drive
 static bool smtp_configure(CURL *curl, const bare_curl_endpoint *config, const bare_request *request)
 {
     const char *protocol = !strncmp(config->endpoint, "smtps://", 8) ? "smtps" : "smtp";
-    return configure(curl, config, config->endpoint, protocol, request) &&
+    return bare_curl_configure(curl, config, config->endpoint, protocol, request) &&
         curl_easy_setopt(curl, CURLOPT_USE_SSL, (long)CURLUSESSL_ALL) == CURLE_OK;
 }
 
@@ -222,7 +221,7 @@ static bare_status smtp_send(void *context, const bare_request *request, const b
             curl_easy_setopt(curl, CURLOPT_READFUNCTION, smtp_read) == CURLE_OK &&
             curl_easy_setopt(curl, CURLOPT_READDATA, message) == CURLE_OK &&
             curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)evbuffer_get_length(message)) == CURLE_OK;
-        status = transfer_result(ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT, request);
+        status = bare_curl_result(ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT, request);
         curl_easy_cleanup(curl);
         curl_slist_free_all(recipients);
     } else if (status == BARE_OK) {
@@ -251,7 +250,7 @@ bare_status bare_curl_smtp_check(const bare_curl_endpoint *config)
         curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "NOOP") == CURLE_OK;
     CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
     curl_easy_cleanup(curl);
-    return transfer_result(result, NULL);
+    return bare_curl_result(result, NULL);
 }
 
 static bool header(struct curl_slist **list, const char *name, bare_str value)
@@ -284,7 +283,7 @@ static bare_status webhook_post(void *context, const bare_webhook_delivery *even
         header(&headers, "Bare-Topic", event->topic) &&
         header(&headers, "Bare-Timestamp", (bare_str){timestamp, strlen(timestamp)}) &&
         header(&headers, "Bare-Signature", (bare_str){signature, sizeof(signature) - 1}) &&
-        configure(curl, config, config->endpoint, "https", NULL) &&
+        bare_curl_configure(curl, config, config->endpoint, "https", NULL) &&
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, event->body.data) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)event->body.len) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
@@ -297,7 +296,7 @@ static bare_status webhook_post(void *context, const bare_webhook_delivery *even
     curl_slist_free_all(headers);
     if (discarded.status != BARE_OK) return discarded.status;
     if (result == CURLE_OK && (http < 200 || http >= 300)) return BARE_IO;
-    return transfer_result(result, NULL);
+    return bare_curl_result(result, NULL);
 }
 
 bare_status bare_curl_webhook(const bare_curl_endpoint *config, bare_webhook_driver *driver)
@@ -338,7 +337,7 @@ static bare_status export_otlp(void *context, const bare_span_record *spans, siz
     transfer_body reply = {.remaining = sizeof(response.bytes), .sink = collector_read, .context = &response};
     struct curl_slist *headers = NULL;
     bool ok = header(&headers, "Content-Type", BARE_STR("application/json")) &&
-        configure(curl, &config, options->endpoint, tls ? "https" : "http", NULL) &&
+        bare_curl_configure(curl, &config, options->endpoint, tls ? "https" : "http", NULL) &&
         (!options->bearer_token ||
          (curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_BEARER) == CURLE_OK &&
           curl_easy_setopt(curl, CURLOPT_XOAUTH2_BEARER, options->bearer_token) == CURLE_OK)) &&
@@ -356,7 +355,7 @@ static bare_status export_otlp(void *context, const bare_span_record *spans, siz
     if (reply.status != BARE_OK) return reply.status;
     if (result == CURLE_OK && (http != 200 || !bare_otlp_success((bare_str){response.bytes, response.length})))
         return BARE_IO;
-    return transfer_result(result, NULL);
+    return bare_curl_result(result, NULL);
 }
 
 bare_status bare_otlp_open(const bare_otlp_options *options, bare_tracer **out)

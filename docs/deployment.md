@@ -80,7 +80,7 @@ Set `BARE_TLS_CERT` to a PEM certificate chain and `BARE_TLS_KEY` to its matchin
 
 For the static optional profile, set `BARE_STATIC_TLS=1 BARE_STATIC_NETWORK=1 BARE_STATIC_SUFFIX=-network` and run `bare build --profile static`. Mount a runtime CA bundle at `/etc/ssl/certs/ca-certificates.crt` or pass the CA path in a driver configuration. The optional I/O adapters should run in the separate worker or other bounded integration capacity. Their operations are synchronous and honor request cancellation when supplied.
 
-From the framework checkout, `tools/scratch-network-smoke.sh` tests the static TLS listener and runs the static SMTP and S3 probes as UID 65532 in a read-only `scratch` container.
+From the framework checkout, `tools/scratch-network-smoke.sh` tests the static TLS listener and runs the static HTTPS client, SMTP and S3 probes as UID 65532 in a read-only `scratch` container. [Application HTTPS client](http-client.md)
 
 The credentialed SMTP test uses `build/network/lib/network-probe smtp` with `BARE_TEST_SMTP` (an `smtps://` or mandatory-STARTTLS `smtp://` endpoint), `BARE_TEST_FROM`, `BARE_TEST_TO` and, where required, `BARE_TEST_USER`, `BARE_TEST_PASSWORD` and `BARE_TEST_CA`. Verify the named test recipient receives the message. The S3 command is `build/network/lib/network-probe s3`. Set `BARE_TEST_S3` to an `https://` disposable bucket endpoint, with a scoped test access key and secret via `BARE_TEST_USER` and `BARE_TEST_PASSWORD`. The probe writes and reads `bare-driver-probe` in `us-east-1`. Use a dedicated test bucket and remove the test object after the run.
 

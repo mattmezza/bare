@@ -1,7 +1,7 @@
 <div class="flex items-center gap-4">
 <a class="text-sm font-medium underline" href="/account">Account</a>
 <form method="post" action="/sign-out">
-  <input type="hidden" name="csrf" value="{{csrf}}">
+  {{{csrf_field}}}
   <button class="text-sm font-medium underline">Sign out</button>
 </form>
 </div>

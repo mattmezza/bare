@@ -38,4 +38,10 @@ bare_status bare_session_read(bare_tx *, bare_str digest, int64_t now, bare_sess
 bare_status bare_session_revoke(bare_tx *, bare_str digest, int64_t user_id, int64_t now, bool *removed);
 bool bare_session_csrf(const char expected[BARE_SECRET_BUFFER], bare_str submitted);
 
+/* Set from the verified session in the app guard, never from request input.
+ * Copies a 64-character lowercase hex token into request-owned storage.
+ * Read on the request worker. The returned view lives through dispatch. */
+bare_status bare_request_set_csrf(bare_request *, bare_str token);
+bare_str bare_request_csrf(const bare_request *);
+
 #endif

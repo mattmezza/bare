@@ -73,6 +73,7 @@ typedef struct {
     bool conditional_write, idempotent_write; /* Advertise write headers in OpenAPI. */
     bool binary_output; /* API route with a file response. */
     const char *binary_media_type; /* Defaults to application/octet-stream. */
+    const char *name; /* Optional unique identifier for URL generation. */
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n
@@ -89,6 +90,8 @@ typedef struct {
     const bare_layer *layers;
     size_t layer_count;
     bare_layer authorized; /* After successful guard, before protected route layers. */
+    const char *public_origin; /* Optional canonical HTTP(S) origin for absolute URLs. */
+    bool protect_session_writes; /* Require CSRF on every unsafe session/workspace route. */
 } bare_app;
 
 typedef void (*bare_host_task)(void *argument);
@@ -161,6 +164,7 @@ const bare_route *bare_request_route(const bare_request *request);
 bare_method bare_request_method(const bare_request *request);
 bare_str bare_request_path(const bare_request *request);
 bare_str bare_request_query(const bare_request *request);
+/* Named path values are percent-decoded once. Treat them as untrusted input. */
 bare_str bare_request_param(const bare_request *request, const char *name);
 bare_str bare_request_header(const bare_request *request, const char *name);
 bare_str bare_request_body(const bare_request *request);
