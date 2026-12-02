@@ -4,7 +4,7 @@ Use bounded, disk-backed uploads for files that exceed the normal request body l
 
 ## Receive an upload
 
-Set `.spool_body = true` on a POST, PUT or PATCH route. Configure `.upload_directory` on the server with an existing private directory owned by the service user. Requests supply a `Content-Length`. The server checks per-upload and aggregate limits before storing bytes. Configure a volume or filesystem quota alongside the server limits.
+Set `.spool_body = true` on a POST, PUT or PATCH route. Configure `.upload_directory` on the server with an existing private directory owned by the service user. Requests supply a `Content-Length`. When an upload has an Origin header, it must match the configured origin. Loopback and browser cookie writes always require it. The server checks per-upload and aggregate limits before storing bytes. Configure a volume or filesystem quota alongside the server limits.
 
 The handler runs on a request worker after the body arrives. Use `bare_upload_size` and `bare_upload_read` for bounded reads, or `bare_upload_to_blob` to pass the body to a local or S3 blob driver. The request owns the temporary file and closes it after the worker returns. Apply application authorization and content checks before publishing durable data. The raw-body API accepts a single file per request. Use a separate metadata contract for names, media types or application fields.
 

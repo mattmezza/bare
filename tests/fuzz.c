@@ -1,5 +1,6 @@
 #include "bare_contract.h"
 #include "bare_html.h"
+#include "bare_identity.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -39,6 +40,12 @@ static bare_response *render_template(bare_request *request)
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!size || size > 16384) return 0;
+    if (data[0] & 8) {
+        bare_verified_identity identity = {.issuer = BARE_STR("https://fixture.invalid"),
+            .subject = BARE_STR("tester"), .email = BARE_STR("tester@example.test")};
+        (void)bare_identity_broker_time((bare_str){(const char *)data + 1, size - 1}, &identity, 1000);
+        return 0;
+    }
     static const bare_route routes[] = {
         {.method = BARE_POST, .path = "/bind", .access = BARE_PUBLIC, .handler = bind_input},
         {.method = BARE_POST, .path = "/render", .access = BARE_PUBLIC, .handler = render_template},
