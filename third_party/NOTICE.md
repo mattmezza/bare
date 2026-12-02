@@ -5,7 +5,7 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 | Component | Configuration |
 | --- | --- |
 | libevent 2.1.13-stable | Static core and HTTP/1.1. Small adapter patches provide [connection admission](libevent-connection-hook.patch), [per-route body policy](libevent-request-policy.patch) and [transport ownership after upgrade](libevent-upgrade.patch). |
-| wslay 1.1.1 | Static server-side WebSocket framing with bounded message assembly and output managed by bare. |
+| wslay 1.1.1 | Static server-side WebSocket framing with bounded message assembly and output managed by bare. The [compatibility patch](wslay-compat.patch) adds explicit C prototypes and accepts registered peer close codes 1012–1014. |
 | SQLite 3.54.1 | Amalgamation, multi-thread mode, dynamic extension loading and double-quoted string literals disabled, WAL with FULL synchronization. |
 | yyjson 0.12.0 | Native C archive, scalar-only typed inputs with a 64 KiB bound. |
 | OpenSSL | Distro-provided headers and libraries for native builds. Static Alpine `openssl-dev` and `openssl-libs-static` pinned to 3.5.10-r0. |

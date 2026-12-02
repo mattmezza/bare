@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -200,15 +201,19 @@ static void websocket_transport(void)
     const unsigned char text[] = {0x81, 0x82, 1, 2, 3, 4, 'h' ^ 1, 'i' ^ 2};
     assert(write(socket, text, sizeof(text)) == sizeof(text));
     read_frame(socket, (unsigned char[]){0x81, 2, 'h', 'i'}, 4);
+    const unsigned char fragmented[] = {0x02, 0x81, 1, 2, 3, 4, 0 ^ 1,
+        0x80, 0x81, 1, 2, 3, 4, 255 ^ 1};
+    assert(write(socket, fragmented, sizeof(fragmented)) == sizeof(fragmented));
+    read_frame(socket, (unsigned char[]){0x82, 2, 0, 255}, 4);
     const unsigned char ping_frame[] = {0x89, 0x81, 1, 2, 3, 4, 'p' ^ 1};
     assert(write(socket, ping_frame, sizeof(ping_frame)) == sizeof(ping_frame));
     read_frame(socket, (unsigned char[]){0x8a, 1, 'p'}, 3);
-    const unsigned char close_frame[] = {0x88, 0x82, 1, 2, 3, 4, 3 ^ 1, 232 ^ 2};
+    const unsigned char close_frame[] = {0x88, 0x82, 1, 2, 3, 4, 3 ^ 1, 245 ^ 2};
     assert(write(socket, close_frame, sizeof(close_frame)) == sizeof(close_frame));
-    read_frame(socket, (unsigned char[]){0x88, 2, 3, 232}, 4);
+    read_frame(socket, (unsigned char[]){0x88, 2, 3, 245}, 4);
     close(socket);
     for (unsigned i = 0; i < 3000 && !atomic_load(&closed); ++i) pause_ms();
-    assert(atomic_load(&closed) == 1000);
+    assert(atomic_load(&closed) == 1013);
     assert(bare_server_stop(server, 2000) == BARE_OK);
     assert(bare_server_destroy(server) == BARE_OK);
 }
@@ -252,6 +257,9 @@ static void file_transport(void)
     const bare_app app = {.routes = routes, .route_count = 2, .context = filename};
     const bare_server_options options = {.upload_directory = directory, .upload_bytes = 280000};
     bare_server *server;
+    assert(!chmod(directory, 0755));
+    assert(bare_server_start(&app, &options, &server) == BARE_IO);
+    assert(!chmod(directory, 0700));
     assert(bare_server_start(&app, &options, &server) == BARE_OK);
     const char *address = bare_server_address(server);
     char headers[220];

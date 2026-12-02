@@ -17,7 +17,8 @@ docker run --rm --user "$(id -u):$(id -g)" \
     -e npm_config_cache=/tmp/npm-cache -e TLS="$tls" -e NETWORK="$network" "$builder" sh -euxc '
     mkdir -p /tmp/bare /tmp/app
     tar -C /framework --exclude=node_modules -cf - Makefile include src tests tools third_party | tar -C /tmp/bare -xf -
-    tar -C /project --exclude=build --exclude=.git --exclude=.agents --exclude="*.db*" --exclude=mail -cf - . | tar -C /tmp/app -xf -
+    tar -C /project --exclude=build --exclude=.git --exclude=.agents --exclude="*.db*" \
+        --exclude=mail --exclude=files --exclude=data -cf - . | tar -C /tmp/app -xf -
     cd /tmp/app
     make -j4 BARE_HOME=/tmp/bare BUILD=/tmp/build PROFILE=static DEV=0 TESTING=0 \
         TLS="$TLS" NETWORK="$NETWORK" LDFLAGS=-static TLS_LIBS="/usr/lib/libssl.a" \

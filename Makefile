@@ -63,7 +63,7 @@ $(EVENT_ARCHIVE): tools/libevent.py tools/dependencies.py third_party/versions.j
 	$(PYTHON) tools/libevent.py $(BUILD)/deps/$(EVENT_VARIANT) "$(CC)" $(EVENT_TLS_ARGUMENT)
 
 WSLAY_ARCHIVE = $(BUILD)/deps/wslay/build/lib/libwslay.a
-$(WSLAY_ARCHIVE): tools/wslay.py tools/dependencies.py third_party/versions.json | $(BUILD)
+$(WSLAY_ARCHIVE): tools/wslay.py tools/dependencies.py third_party/versions.json third_party/wslay-compat.patch | $(BUILD)
 	$(PYTHON) tools/wslay.py $(BUILD)/deps/wslay "$(CC)"
 $(BUILD)/http/websocket.o: $(WSLAY_ARCHIVE) $(EVENT_ARCHIVE)
 $(BUILD)/http/websocket.o: private override CPPFLAGS += -I$(BUILD)/deps/wslay -I$(BUILD)/deps/wslay/source/lib/includes -I$(BUILD)/deps/wslay/build/lib/includes

@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 struct bare_spool {
@@ -117,9 +118,14 @@ bare_status bare_spool_pool_open(const char *directory, unsigned slots,
     pool->wake = wake;
     pool->wake_context = context;
     pool->directory = directory ? open(directory, O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW) : -1;
-    if (directory && pool->directory < 0) {
-        free(pool);
-        return BARE_IO;
+    if (directory) {
+        struct stat info;
+        if (pool->directory < 0 || fstat(pool->directory, &info) ||
+            info.st_uid != geteuid() || (info.st_mode & 0077)) {
+            if (pool->directory >= 0) close(pool->directory);
+            free(pool);
+            return BARE_IO;
+        }
     }
     if (pthread_mutex_init(&pool->mutex, NULL)) goto fail_open;
     if (pthread_cond_init(&pool->ready, NULL)) goto fail_mutex;
