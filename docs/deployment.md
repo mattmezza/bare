@@ -35,7 +35,15 @@ Bootstrap a workspace with the operator command `app bootstrap SLUG NAME ISSUER 
 
 Credentialed lane: complete a Google login and a broker login, including a new invitation and an existing account. Verify the issuer, stable subject and verified email reaching the app. Exercise altered state, replayed callback, wrong audience, expired token, a common-email different subject, and direct requests with forged identity headers. Use the provider/broker logs for callback failures and the app response for local decisions. The repository runs local fixture tests for app-side behavior. This lane requires a configured broker, DNS, TLS and provider credentials.
 
-References: [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/), [Caddy forward authentication](https://caddyserver.com/docs/caddyfile/directives/forward_auth).
+See the edge configuration and authentication directives. [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/) · [Caddy forward authentication](https://caddyserver.com/docs/caddyfile/directives/forward_auth)
+
+### Link an additional identity
+
+Enable `BARE_ACCOUNT_LINK=1` after configuring a second OAuth2 Proxy instance on `BARE_LINK_UPSTREAM` (default `127.0.0.1:4181`). Use a different cookie name and secret from the login broker, the same issuer, and the same PKCE and nonce checks. Register the additional redirect URI `https://issues.example.com/oauth2-link/callback`. Use `--proxy-prefix=/oauth2-link`, `--prompt=login` and `--set-authorization-header=true` for this instance. Use an identity provider that issues a verified `auth_time` claim after reauthentication. Start the flow from the Account page of an already signed-in user.
+
+Caddy strips client identity assertions and forwards the verified identity and ID token from the private broker hop only on the linking routes. The app checks agreement with the signed claims and accepts a verified authentication no more than two minutes old. The confirmation form must match the verified subject, and carries the current session's CSRF token. Successful linking consumes the current local session and creates the replacement in the same SQLite transaction. Test those checks against the signed fixture using `python3 tools/oidc_smoke.py APP OAUTH2_PROXY CADDY`. Verify the additional provider's `auth_time` behavior in the credentialed lane before enabling the feature there.
+
+For an app with its own user model, `bare_session.h` provides ticket generation, lookup, revocation and CSRF comparison in SQLite transactions. The session schema only requires a user ID. The app chooses its provisioning policy and optional workspace module. [Session API](../include/bare_session.h)
 
 ## Scratch image
 

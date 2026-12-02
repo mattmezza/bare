@@ -6,6 +6,7 @@
 #include "bare_drivers.h"
 #include "bare_jobs.h"
 #include "bare_identity.h"
+#include "bare_session.h"
 #include "contracts.gen.h"
 #ifndef BARE_API_ONLY
 #include "bare_html.h"
@@ -17,7 +18,7 @@ typedef struct {
     const char *broker_key, *issuer, *metrics_key;
     const char *default_locale;
     bool secure_cookie;
-    bool admin_enabled;
+    bool admin_enabled, link_enabled;
     bare_local_blobs *files;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */
 #ifdef BARE_DEV
@@ -64,6 +65,7 @@ bare_status app_worker_once(app_state *, const char *);
 bare_status app_jobs_list(bare_tx *, void *);
 
 bare_status app_identity_verify(bare_request *, verified_identity *);
+bare_status app_identity_verify_fresh(bare_request *, verified_identity *);
 bare_status app_sign_in(app_state *, bare_request *, const verified_identity *, bare_str invitation,
                         char token[65], char workspace[41]);
 bare_status app_link_account(app_state *, bare_request *, const actor *,
@@ -111,6 +113,9 @@ bare_response *web_sign_in(bare_request *);
 bare_response *web_confirm(bare_request *);
 bare_response *web_login(bare_request *);
 bare_response *web_logout(bare_request *);
+bare_response *web_account(bare_request *);
+bare_response *web_link_confirm(bare_request *);
+bare_response *web_link(bare_request *);
 bare_response *web_list(bare_request *);
 bare_response *web_show(bare_request *);
 bare_response *web_edit(bare_request *);

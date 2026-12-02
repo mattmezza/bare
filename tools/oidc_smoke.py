@@ -90,6 +90,8 @@ class Identity(BaseHTTPRequestHandler):
             return self.respond(404, {})
         query = {key: values[0] for key, values in parse_qs(uri.query).items()}
         assert query["code_challenge_method"] == "S256" and query["nonce"]
+        if "/oauth2-link/" in query["redirect_uri"]:
+            assert query["prompt"] == "login"
         code = secrets.token_urlsafe(15)
         self.server.codes[code] = query
         state = "altered" if self.server.mode == "state" else query["state"]
@@ -109,9 +111,13 @@ class Identity(BaseHTTPRequestHandler):
             return self.respond(400, {"error": "invalid_grant"})
         mode = self.server.mode
         now = int(time.time())
+        linking = "/oauth2-link/" in query["redirect_uri"]
         claims = {"iss": "https://wrong.invalid" if mode == "issuer" else self.server.issuer,
-            "aud": "wrong-client" if mode == "audience" else "bare-fixture", "sub": "fixture-subject",
-            "email": "invitee@example.test", "email_verified": mode != "email", "iat": now - 120,
+            "aud": "wrong-client" if mode == "audience" else "bare-fixture",
+            "sub": "other-subject" if linking else "fixture-subject",
+            "email": "additional@example.test" if linking else "invitee@example.test",
+            "email_verified": mode != "email", "iat": now - 120,
+            "auth_time": now - 121 if mode == "stale-auth" else now,
             "exp": now - 1 if mode == "expired" else now + 120, "nonce": "wrong" if mode == "nonce" else query["nonce"]}
         return self.respond(200, {"access_token": "local-opaque", "token_type": "Bearer", "expires_in": 120,
             "id_token": self.server.token(claims, mode == "signature")})
@@ -166,12 +172,13 @@ def main():
         provider = stack.enter_context(IdentityServer(cert, key))
         Thread(target=provider.serve_forever, daemon=True).start()
         stack.callback(provider.shutdown)
-        bare_port, broker_port, edge_port = port(), port(), port()
+        bare_port, broker_port, edge_port, link_port = port(), port(), port(), port()
         base = f"https://127.0.0.1:{edge_port}"
         secret = secrets.token_hex(32)
         env = dict(os.environ, BARE_DB=str(folder / "app.db"), BARE_HOST=f"127.0.0.1:{edge_port}",
                    BARE_LISTEN=f"127.0.0.1:{bare_port}", BARE_ORIGIN=base,
-                   BARE_BROKER_KEY=secret, BARE_OIDC_ISSUER=provider.issuer, BARE_LOG_REQUESTS="0")
+                   BARE_BROKER_KEY=secret, BARE_OIDC_ISSUER=provider.issuer, BARE_LOG_REQUESTS="0",
+                   BARE_ACCOUNT_LINK="1")
 
         def app_run(*args):
             return subprocess.check_output([app, *args], env=env, text=True).strip()
@@ -180,20 +187,25 @@ def main():
         app_run("bootstrap", "acme", "Acme", provider.issuer, "owner", "owner@example.test")
         invite = app_run("invite", "acme", "invitee@example.test", "member")
         launch(stack, folder, "app", [app, "serve"], env)
-        broker_process, broker_log = launch(stack, folder, "broker", [broker, "--provider=oidc",
-            f"--oidc-issuer-url={provider.issuer}", "--client-id=bare-fixture", "--client-secret=fixture-only",
-            f"--redirect-url={base}/oauth2/callback", f"--http-address=127.0.0.1:{broker_port}",
-            "--cookie-secret=" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
-            "--cookie-secure", "--email-domain=*", "--upstream=static://202", "--set-xauthrequest",
-            "--reverse-proxy", "--skip-provider-button", "--insecure-oidc-skip-nonce=false",
-            "--code-challenge-method=S256", f"--provider-ca-file={cert}"])
-        wait_for(f"http://127.0.0.1:{broker_port}/ping", broker_process, broker_log)
+        def start_broker(name, http_port, prefix, options=()):
+            process, log = launch(stack, folder, name, [broker, "--provider=oidc",
+                f"--oidc-issuer-url={provider.issuer}", "--client-id=bare-fixture", "--client-secret=fixture-only",
+                f"--proxy-prefix={prefix}", f"--redirect-url={base}{prefix}/callback",
+                f"--http-address=127.0.0.1:{http_port}", f"--cookie-name=_{name}",
+                "--cookie-secret=" + base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
+                "--cookie-secure", "--email-domain=*", "--upstream=static://202", "--set-xauthrequest",
+                "--reverse-proxy", "--skip-provider-button", "--insecure-oidc-skip-nonce=false",
+                "--code-challenge-method=S256", f"--provider-ca-file={cert}", *options])
+            wait_for(f"http://127.0.0.1:{http_port}/ping", process, log)
+
+        start_broker("broker", broker_port, "/oauth2")
+        start_broker("link", link_port, "/oauth2-link", ("--prompt=login", "--set-authorization-header"))
         caddy_config = folder / "Caddyfile"
         config = (ROOT / "config/Caddyfile").read_text().replace(
             "{$BARE_EDGE_HOST:issues.example.com} {", f"{base} {{\n    tls {cert} {key}")
         caddy_config.write_text("{\n    admin off\n    auto_https disable_redirects\n}\n" + config)
         edge = dict(env, BARE_WEB_UPSTREAM=f"127.0.0.1:{bare_port}",
-                    BARE_BROKER_UPSTREAM=f"127.0.0.1:{broker_port}")
+                    BARE_BROKER_UPSTREAM=f"127.0.0.1:{broker_port}", BARE_LINK_UPSTREAM=f"127.0.0.1:{link_port}")
         edge_process, edge_log = launch(stack, folder, "caddy", [caddy, "run", "--config", str(caddy_config),
                                                                  "--adapter", "caddyfile"], edge)
         wait_for(base + "/health/ready", edge_process, edge_log, context)
@@ -216,6 +228,25 @@ def main():
             data=urlencode({"invitation": invite}).encode()), timeout=7) as response:
             assert response.geturl() == base + "/workspaces/acme/issues"
             assert b"<h1" in response.read()
+        link = base + "/oauth2-link/start?rd=%2Fauth%2Flink%2Fconfirm"
+        provider.mode = "stale-auth"
+        assert code(session, link) == 403
+        provider.mode = "valid"
+        with session.open(link, timeout=7) as response:
+            html = response.read()
+            assert b"Link additional@example.test" in html
+            csrf = re.search(rb'name="csrf" value="([0-9a-f]{64})"', html)[1].decode()
+
+        def link_post(csrf_value, subject):
+            return Request(base + "/auth/link", method="POST",
+                headers={"Origin": base, "Content-Type": "application/x-www-form-urlencoded"},
+                data=urlencode({"csrf": csrf_value, "subject": subject}).encode())
+
+        assert code(session, link_post("forged", "other-subject")) == 403
+        assert code(session, link_post(csrf, "fixture-subject")) == 409
+        with session.open(link_post(csrf, "other-subject"), timeout=7) as response:
+            assert response.geturl() == base + "/account"
+        assert code(session, link_post(csrf, "other-subject")) == 403
         anonymous = browser()
         forged = Request(base + "/auth/confirm", headers={"X-Bare-Broker": secret,
             "X-Bare-Subject": "fixture-subject", "X-Bare-Email": "invitee@example.test"})
@@ -225,7 +256,7 @@ def main():
             assert error.code in (401, 403)
         else:
             raise AssertionError("forged identity passed the proxy")
-        print("OIDC broker: valid invitation, PKCE, state, nonce, issuer, audience, expiry, signature, verified email and replay pass")
+        print("OIDC broker: signed login, PKCE, claims, replay, fresh account linking and session rotation pass")
 
 
 if __name__ == "__main__":

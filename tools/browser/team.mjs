@@ -9,7 +9,8 @@ import { chromium } from 'playwright';
 const app = resolve(process.argv[2] ?? 'build/browser/app');
 const directory = await mkdtemp(join(tmpdir(), 'bare-browser-'));
 const environment = { ...process.env, BARE_DB: join(directory, 'app.db'),
-  BARE_LISTEN: '127.0.0.1:0', BARE_INSECURE_LOOPBACK: '1', BARE_LOG_REQUESTS: '0', BARE_ADMIN: '1' };
+  BARE_LISTEN: '127.0.0.1:0', BARE_INSECURE_LOOPBACK: '1', BARE_LOG_REQUESTS: '0', BARE_ADMIN: '1',
+  BARE_ACCOUNT_LINK: '1' };
 const run = (...args) => {
   const result = spawnSync(app, args, { env: environment, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
@@ -98,6 +99,23 @@ try {
   await page.locator('#job-activity').waitFor();
   run('admin', 'revoke', '3');
   assert.equal((await page.request.get(`${base}/admin`)).status(), 404);
+  const previous = (await context.cookies()).find(entry => entry.name === 'bare_session');
+  await page.getByRole('link', { name: 'Account' }).click();
+  await page.getByRole('link', { name: 'Verify another identity' }).waitFor();
+  assert.equal((await page.request.get(`${base}/auth/link/confirm`)).status(), 403);
+  await context.setExtraHTTPHeaders({ 'X-Test-Identity': 'linked' });
+  await page.goto(`${base}/auth/link/confirm`);
+  await page.getByRole('heading', { name: 'Link second@example.test' }).waitFor();
+  await page.getByRole('button', { name: 'Link identity' }).click();
+  await page.waitForURL(`${base}/account`);
+  assert.notEqual((await context.cookies()).find(entry => entry.name === 'bare_session').value, previous.value);
+  await context.addCookies([previous]);
+  assert.equal((await page.request.get(`${base}/account`, { maxRedirects: 0 })).status(), 303);
+  await context.clearCookies();
+  await context.setExtraHTTPHeaders({ 'X-Test-Identity': 'invitee' });
+  await page.goto(`${base}/auth/confirm`);
+  await page.getByRole('button', { name: 'Open workspaces' }).click();
+  await page.waitForURL('**/workspaces/acme/issues');
   await page.goto(`${base}/workspaces/acme/issues/mine`);
 
   await context.clearCookies();
@@ -105,7 +123,7 @@ try {
   await page.getByRole('button', { name: 'Save issue' }).click();
   await page.waitForURL('**/sign-in');
   await page.getByRole('heading', { name: 'Sign in' }).waitFor();
-  console.log('Chromium: invitation, tenant scope, navigation, htmx edits, history, operator console and session expiry pass');
+  console.log('Chromium: invitation, tenant scope, navigation, htmx edits, history, operator console, identity linking and expiry pass');
 } finally {
   if (browser) await browser.close();
   if (server && server.exitCode === null) {

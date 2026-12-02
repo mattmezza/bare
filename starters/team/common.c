@@ -1,9 +1,5 @@
 #include "app.h"
 
-#include <openssl/crypto.h>
-#include <openssl/evp.h>
-#include <openssl/rand.h>
-#include <stdio.h>
 #include <string.h>
 
 bare_str app_string(const char *text)
@@ -56,39 +52,19 @@ int64_t app_now(const app_state *app)
     return app->clock.now(app->clock.context);
 }
 
-static void hex(const unsigned char binary[32], char output[65])
-{
-    for (unsigned i = 0; i < 32; ++i) snprintf(output + i * 2, 3, "%02x", binary[i]);
-}
-
 bare_status app_secret(char output[65])
 {
-    unsigned char binary[32];
-    if (RAND_bytes(binary, sizeof(binary)) != 1) return BARE_INTERNAL;
-    hex(binary, output);
-    OPENSSL_cleanse(binary, sizeof(binary));
-    return BARE_OK;
+    return bare_secret_generate(output);
 }
 
 bool app_digest(bare_str secret, char output[65])
 {
-    if (secret.len != 64 || !secret.data) return false;
-    for (size_t i = 0; i < secret.len; ++i) {
-        if (!strchr("0123456789abcdef", secret.data[i]) || !secret.data[i]) return false;
-    }
-    unsigned char binary[32];
-    size_t len = 0;
-    if (!EVP_Q_digest(NULL, "SHA256", NULL, secret.data, secret.len, binary, &len) ||
-        len != sizeof(binary)) return false;
-    hex(binary, output);
-    OPENSSL_cleanse(binary, sizeof(binary));
-    return true;
+    return bare_secret_digest(secret, output);
 }
 
 bool app_csrf(const actor *identity, bare_str csrf)
 {
-    return identity && !identity->api && csrf.data && csrf.len == 64 &&
-           CRYPTO_memcmp(identity->csrf, csrf.data, csrf.len) == 0;
+    return identity && !identity->api && bare_session_csrf(identity->csrf, csrf);
 }
 
 const char *app_translate(const char *locale, const char *key)

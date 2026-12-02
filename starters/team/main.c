@@ -228,6 +228,7 @@ int main(int argc, char **argv)
         .default_locale = environment("BARE_LOCALE", "en"),
 #ifndef BARE_API_ONLY
         .admin_enabled = !strcmp(environment("BARE_ADMIN", "0"), "1"),
+        .link_enabled = !strcmp(environment("BARE_ACCOUNT_LINK", "0"), "1"),
 #endif
 #ifdef BARE_DEV
         .dev_directory = environment("BARE_DEV_ROOT", NULL),

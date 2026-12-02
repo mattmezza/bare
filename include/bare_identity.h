@@ -19,4 +19,10 @@ typedef struct { bare_identity_get get; void *context; } bare_identity_provider;
 bare_status bare_identity_verify(const bare_identity_provider *, bare_request *,
                                  bare_verified_identity *);
 
+/* Extract a signed authentication time from an ID token already verified
+ * by the trusted broker and delivered over its authenticated hop. This
+ * checks claim agreement with identity and token expiry, but delegates
+ * signature, audience and protocol validation to the broker. */
+bare_status bare_identity_broker_time(bare_str verified_token, bare_verified_identity *, int64_t now);
+
 #endif

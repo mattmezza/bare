@@ -142,6 +142,47 @@ bare_response *web_logout(bare_request *request)
     return response;
 }
 
+bare_response *web_account(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    bare_str link = {0};
+    if (app->link_enabled && web_view(request, "link_start", NULL, 0, &link) != BARE_OK)
+        return web_error(request, BARE_INTERNAL);
+    const bare_html_field fields[] = {MARKUP("link_account", link)};
+    return full(request, 200, BARE_STR("Account"), "account", fields, COUNT(fields));
+}
+
+bare_response *web_link_confirm(bare_request *request)
+{
+    verified_identity external;
+    bare_status status = app_identity_verify_fresh(request, &external);
+    if (status != BARE_OK) return web_error(request, status);
+    const actor *identity = bare_request_actor(request);
+    const bare_html_field fields[] = {FIELD("email", external.email), FIELD("subject", external.subject),
+        FIELD("csrf", app_string(identity->csrf))};
+    return full(request, 200, BARE_STR("Link identity"), "link_confirm", fields, COUNT(fields));
+}
+
+bare_response *web_link(bare_request *request)
+{
+    account_link_input input;
+    bare_status status = account_link_input_bind(request, &input);
+    const actor *identity = bare_request_actor(request);
+    if (status != BARE_OK || !app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
+    verified_identity external;
+    status = app_identity_verify_fresh(request, &external);
+    if (status != BARE_OK) return web_error(request, status);
+    if (external.subject.len != input.subject.len || memcmp(external.subject.data, input.subject.data, input.subject.len))
+        return web_error(request, BARE_CONFLICT);
+    app_state *app = bare_request_app_context(request);
+    char token[65];
+    status = app_link_account(app, request, identity, &external, token);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_response *response = bare_htmx_redirect(request, "/account");
+    return bare_response_cookie(response, "bare_session", token, 8 * 60 * 60, app->secure_cookie) == BARE_OK ?
+        response : bare_error(request, BARE_INTERNAL);
+}
+
 typedef struct {
     bare_request *request;
     char *data;

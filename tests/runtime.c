@@ -3,6 +3,8 @@
 #include "bare_db.h"
 #include "bare_websocket.h"
 #include "bare_files.h"
+#include "bare_debug.h"
+#include "bare_session.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -337,10 +339,42 @@ static void shared_writers(void)
     assert(!unlink(alias) && !unlink(path) && !rmdir(directory));
 }
 
+static void session_store(void)
+{
+    bare_db *db;
+    assert(bare_db_open(&(bare_db_options){.path = ":memory:"}, &db) == BARE_OK);
+    const bare_migration schema = {.id = "0001_sessions", .sql = BARE_SESSION_SCHEMA};
+    assert(bare_db_migrate(db, &schema, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    bare_session_ticket ticket;
+    assert(bare_session_prepare(&ticket) == BARE_OK);
+    assert(strcmp(ticket.token, ticket.digest) && strcmp(ticket.token, ticket.csrf));
+    bare_str digest = {ticket.digest, BARE_SECRET_LENGTH};
+    bare_tx *tx;
+    assert(bare_tx_begin_write(db, NULL, &tx) == BARE_OK);
+    assert(bare_session_create(tx, &ticket, 42, 100) == BARE_OK);
+    assert(bare_tx_commit(tx) == BARE_OK);
+    assert(bare_tx_begin_read(db, NULL, &tx) == BARE_OK);
+    bare_session_record session;
+    assert(bare_session_read(tx, digest, 100, &session) == BARE_UNAUTHENTICATED);
+    assert(bare_session_read(tx, digest, 99, &session) == BARE_OK && session.user_id == 42);
+    assert(bare_session_csrf(session.csrf, (bare_str){ticket.csrf, BARE_SECRET_LENGTH}));
+    assert(!bare_session_csrf(session.csrf, (bare_str){ticket.token, BARE_SECRET_LENGTH}));
+    bare_tx_rollback(tx);
+    assert(bare_tx_begin_write(db, NULL, &tx) == BARE_OK);
+    bool removed;
+    assert(bare_session_revoke(tx, digest, 1, 99, &removed) == BARE_OK && !removed);
+    assert(bare_session_revoke(tx, digest, 42, 99, &removed) == BARE_OK && removed);
+    assert(bare_session_revoke(tx, digest, 42, 99, &removed) == BARE_OK && !removed);
+    assert(bare_tx_commit(tx) == BARE_OK);
+    bare_session_clear(&ticket);
+    assert(ticket.token[0] == '\0' && bare_db_close(db) == BARE_OK);
+}
+
 int main(void)
 {
     middleware();
     shared_writers();
+    session_store();
     websocket_transport();
     file_transport();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
@@ -365,7 +399,7 @@ int main(void)
     bare_test_response_destroy(&response);
 
     bare_server_options options = {.workers = 1, .queue_depth = 1, .max_body = 32,
-                                   .max_connections = 4, .receive_ms = 600,
+                                   .max_connections = 4, .receive_ms = 600, .trace_capacity = 3,
                                    .dispatch_to_host = dispatch_host, .host_context = &state};
     bare_server *first, *second;
     assert(bare_server_start(&app, &options, &first) == BARE_OK);
@@ -430,11 +464,14 @@ int main(void)
     assert(atomic_load(&state.host_done));
     assert(bare_server_stop(first, 2000) == BARE_OK);
     assert(bare_server_metrics(first).rejected >= 1);
+    bare_trace entries[4];
+    assert(bare_server_traces(first, entries, 4) == 3);
+    assert(bare_server_traces(second, entries, 4) == 0);
     close(queued);
     assert(bare_server_destroy(first) == BARE_OK);
     assert(bare_server_stop(second, 2000) == BARE_OK);
     assert(bare_server_destroy(second) == BARE_OK);
     pthread_mutex_destroy(&state.mutex);
-    puts("runtime: dispatch, limits, streaming, disconnect, UI dispatch, multi-instance and stop pass");
+    puts("runtime: middleware, sessions, WebSockets, files, diagnostics, dispatch, limits and shutdown pass");
     return 0;
 }

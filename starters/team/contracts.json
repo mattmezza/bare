@@ -99,6 +99,10 @@
   "csrf_input": {"kind": "input", "fields": {
     "csrf": {"type": "text", "max": 64}
   }},
+  "account_link_input": {"kind": "input", "fields": {
+    "csrf": {"type": "text", "max": 64},
+    "subject": {"type": "text", "max": 255}
+  }},
   "workspace_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path"}
   }},

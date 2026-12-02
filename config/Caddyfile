@@ -3,6 +3,10 @@
         request_header -X-Bare-Broker
         request_header -X-Bare-Subject
         request_header -X-Bare-Email
+        request_header -X-Bare-Fresh-Identity
+        handle /oauth2-link/* {
+            reverse_proxy {$BARE_LINK_UPSTREAM:127.0.0.1:4181}
+        }
         handle /oauth2/* {
             reverse_proxy {$BARE_BROKER_UPSTREAM:127.0.0.1:4180}
         }
@@ -11,6 +15,16 @@
             forward_auth {$BARE_BROKER_UPSTREAM:127.0.0.1:4180} {
                 uri /oauth2/auth
                 copy_headers X-Auth-Request-User>X-Bare-Subject X-Auth-Request-Email>X-Bare-Email
+            }
+            reverse_proxy {$BARE_WEB_UPSTREAM:127.0.0.1:8080} {
+                header_up X-Bare-Broker {$BARE_BROKER_KEY}
+            }
+        }
+        @link path /auth/link/confirm /auth/link
+        handle @link {
+            forward_auth {$BARE_LINK_UPSTREAM:127.0.0.1:4181} {
+                uri /oauth2-link/auth
+                copy_headers X-Auth-Request-User>X-Bare-Subject X-Auth-Request-Email>X-Bare-Email Authorization>X-Bare-Fresh-Identity
             }
             reverse_proxy {$BARE_WEB_UPSTREAM:127.0.0.1:8080} {
                 header_up X-Bare-Broker {$BARE_BROKER_KEY}
