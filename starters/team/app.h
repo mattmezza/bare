@@ -3,6 +3,7 @@
 
 #include "bare.h"
 #include "bare_db.h"
+#include "bare_drivers.h"
 #include "bare_jobs.h"
 #include "bare_identity.h"
 #include "contracts.gen.h"
@@ -17,6 +18,7 @@ typedef struct {
     const char *default_locale;
     bool secure_cookie;
     bool admin_enabled;
+    bare_local_blobs *files;
     bare_identity_provider identity_provider; /* Optional trusted host adapter. */
 #ifdef BARE_DEV
     const char *dev_directory, *dev_secret;
@@ -90,6 +92,11 @@ bare_response *issues_api_show(bare_request *);
 bare_response *issues_api_create(bare_request *);
 bare_response *issues_api_update(bare_request *);
 bare_response *issues_api_delete(bare_request *);
+bare_response *files_list(bare_request *);
+bare_response *files_show(bare_request *);
+bare_response *files_create(bare_request *);
+bare_response *files_download(bare_request *);
+bare_response *files_delete(bare_request *);
 
 #ifndef BARE_API_ONLY
 bare_status web_view(bare_request *, const char *, const bare_html_field *, size_t, bare_str *);

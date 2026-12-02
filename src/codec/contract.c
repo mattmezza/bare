@@ -388,9 +388,39 @@ static yyjson_mut_val *object_child(yyjson_mut_doc *doc, yyjson_mut_val *parent,
     return object_add(doc, parent, key, child) ? child : NULL;
 }
 
+static bool binary_content(yyjson_mut_doc *doc, yyjson_mut_val *parent)
+{
+    yyjson_mut_val *content = object_child(doc, parent, "content");
+    yyjson_mut_val *binary = object_child(doc, content, "application/octet-stream");
+    return binary != NULL;
+}
+
+static bool binary_responses(yyjson_mut_doc *doc, yyjson_mut_val *responses, yyjson_mut_val *success)
+{
+    yyjson_mut_val *partial = object_child(doc, responses, "206");
+    return binary_content(doc, success) && binary_content(doc, partial) &&
+        yyjson_mut_obj_add_str(doc, partial, "description", "Partial content") &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, responses, "304"), "description", "Not modified") &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, responses, "416"), "description", "Range not satisfiable");
+}
+
+static bool json_response(yyjson_mut_doc *doc, yyjson_mut_val *success, const bare_route *route)
+{
+    yyjson_mut_val *content = object_child(doc, success, "content");
+    yyjson_mut_val *json = object_child(doc, content, "application/json");
+    yyjson_mut_val *schema = schema_object(doc, route->output, BARE_OUTPUT_FIELD);
+    if (route->output_many) {
+        yyjson_mut_val *array = yyjson_mut_obj(doc);
+        if (!yyjson_mut_obj_add_str(doc, array, "type", "array") ||
+            !object_add(doc, array, "items", schema)) return false;
+        schema = array;
+    }
+    return object_add(doc, json, "schema", schema);
+}
+
 static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *route)
 {
-    if (!valid_spec(route->input, false) || !valid_spec(route->output, true)) return NULL;
+    if (!valid_spec(route->input, false) || (!route->binary_output && !valid_spec(route->output, true))) return NULL;
     yyjson_mut_val *op = yyjson_mut_obj(doc);
     yyjson_mut_val *params = yyjson_mut_arr(doc);
     bool body = false, body_required = false;
@@ -418,7 +448,11 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
         if (!object_add(doc, scheme, name, yyjson_mut_arr(doc)) ||
             !yyjson_mut_arr_append(security, scheme) || !object_add(doc, op, "security", security)) return NULL;
     }
-    if (body) {
+    if (route->spool_body) {
+        yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
+        if (body || !yyjson_mut_obj_add_bool(doc, request_body, "required", true) ||
+            !binary_content(doc, request_body)) return NULL;
+    } else if (body) {
         yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
         yyjson_mut_val *input_content = object_child(doc, request_body, "content");
         yyjson_mut_val *input_json = object_child(doc, input_content, "application/json");
@@ -428,18 +462,9 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
     }
     yyjson_mut_val *responses = object_child(doc, op, "responses");
     yyjson_mut_val *success = object_child(doc, responses, "200");
-    yyjson_mut_val *out_content = object_child(doc, success, "content");
-    yyjson_mut_val *out_json = object_child(doc, out_content, "application/json");
-    yyjson_mut_val *schema = schema_object(doc, route->output, BARE_OUTPUT_FIELD);
-    if (route->output_many) {
-        yyjson_mut_val *array = yyjson_mut_obj(doc);
-        if (!yyjson_mut_obj_add_str(doc, array, "type", "array") ||
-            !object_add(doc, array, "items", schema)) return NULL;
-        schema = array;
-    }
     yyjson_mut_val *error = object_child(doc, responses, "default");
     if (!yyjson_mut_obj_add_str(doc, success, "description", "Success") ||
-        !object_add(doc, out_json, "schema", schema) ||
+        !(route->binary_output ? binary_responses(doc, responses, success) : json_response(doc, success, route)) ||
         !yyjson_mut_obj_add_str(doc, error, "description", "Error")) return NULL;
     return op;
 }
@@ -468,7 +493,7 @@ char *bare_openapi(const bare_app *app, const char *title, size_t *length)
     for (size_t i = 0; ok && i < app->route_count; ++i) {
         const bare_route *route = &app->routes[i];
         if (!route->api) continue;
-        static const char *const methods[] = {"", "get", "post", "put", "patch", "delete"};
+        static const char *const methods[] = {"", "get", "post", "put", "patch", "delete", "head", "options"};
         yyjson_mut_val *path = yyjson_mut_obj_get(paths, route->path);
         if (!path) path = object_child(doc, paths, route->path);
         ok = object_add(doc, path, methods[route->method], operation_schema(doc, route));
@@ -499,6 +524,10 @@ char *bare_explain_route(const bare_app *app, bare_method method, const char *pa
         if (ok && route->output)
             ok = yyjson_mut_obj_add_str(doc, root, "output", route->output->name) &&
                  yyjson_mut_obj_add_str(doc, root, "output_source", route->output->source);
+        if (ok && route->spool_body)
+            ok = yyjson_mut_obj_add_str(doc, root, "body_content_type", "application/octet-stream");
+        if (ok && route->binary_output)
+            ok = yyjson_mut_obj_add_str(doc, root, "response_content_type", "application/octet-stream");
         char *output = ok ? yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, length) : NULL;
         yyjson_mut_doc_free(doc);
         return output;

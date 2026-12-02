@@ -66,6 +66,7 @@ typedef struct {
     const bare_layer *layers;
     size_t layer_count;
     bool spool_body; /* POST, PUT or PATCH with an explicitly sized raw body. */
+    bool binary_output; /* API route with an application/octet-stream response. */
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n

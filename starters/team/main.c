@@ -98,6 +98,8 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
     return BARE_OK;
 }
 
+enum { UPLOAD_LIMIT = 8 * 1024 * 1024 };
+
 static bare_status serve(app_state *state, const bare_app *app, sigset_t *signals)
 {
     bool pending = false;
@@ -119,14 +121,25 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
     if (standalone || certificate || strncmp(listen, "127.", 4) || !state->dev_directory || !state->dev_secret ||
         strlen(state->dev_secret) != 64) return BARE_INVALID;
 #endif
+    const char *file_directory = environment("BARE_FILE_DIR", NULL);
+    const char *upload_directory = environment("BARE_UPLOAD_DIR", file_directory);
+    if (file_directory) {
+        status = bare_local_blobs_open(file_directory, UPLOAD_LIMIT, &state->files);
+        if (status != BARE_OK) return status;
+    }
     bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
         .tls_certificate = certificate, .tls_private_key = private_key,
         .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
         .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
-        .trace_capacity = state->admin_enabled ? 128 : 0};
+        .trace_capacity = state->admin_enabled ? 128 : 0,
+        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = UPLOAD_LIMIT};
     bare_server *server;
     status = bare_server_start(app, &options, &server);
-    if (status != BARE_OK) return status;
+    if (status != BARE_OK) {
+        bare_local_blobs_close(state->files);
+        state->files = NULL;
+        return status;
+    }
     printf("listening %s://%s\n", certificate ? "https" : "http", bare_server_address(server));
     fflush(stdout);
     int signal;
@@ -137,7 +150,12 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
         status = bare_server_stop(server, 5000);
     }
     if (status != BARE_OK) return status;
-    return bare_server_destroy(server);
+    status = bare_server_destroy(server);
+    if (status == BARE_OK) {
+        bare_local_blobs_close(state->files);
+        state->files = NULL;
+    }
+    return status;
 }
 
 static bare_status operate(app_state *state, const bare_app *app, int argc, char **argv, sigset_t *signals)

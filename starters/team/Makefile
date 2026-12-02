@@ -16,7 +16,7 @@ override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
-SOURCES = common.c identity.c issues.c api.c routes.c worker.c
+SOURCES = common.c identity.c issues.c api.c files.c routes.c worker.c
 GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c
 ifeq ($(PROFILE),api)
 override CPPFLAGS += -DBARE_API_ONLY

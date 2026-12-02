@@ -79,6 +79,20 @@
     "private": {"type": "bool"},
     "priority": {"type": "i64"}
   }},
+  "file_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "file_id": {"type": "text", "max": 40, "source": "path"}
+  }},
+  "file_list_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path"},
+    "after": {"type": "text", "max": 40, "source": "query", "required": false},
+    "limit": {"type": "i64", "source": "query", "required": false}
+  }},
+  "file_output": {"kind": "output", "fields": {
+    "workspace_id": {"type": "text", "max": 40},
+    "file_id": {"type": "text", "max": 40},
+    "bytes": {"type": "i64"}
+  }},
   "sign_in_input": {"kind": "input", "fields": {
     "invitation": {"type": "text", "max": 64, "required": false}
   }},

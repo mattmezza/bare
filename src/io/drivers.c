@@ -269,10 +269,11 @@ static bare_status local_put(void *handle, const bare_request *request, bare_str
     return status;
 }
 
-static bare_status local_get(void *handle, const bare_request *request, bare_str key,
-                             bare_blob_sink sink, void *context)
+bare_status bare_local_blob_open(bare_local_blobs *local, bare_str key, int *out)
 {
-    bare_local_blobs *local = handle;
+    if (!out) return BARE_INVALID;
+    *out = -1;
+    if (!local || !blob_key(key)) return BARE_INVALID;
     char name[129] = {0};
     memcpy(name, key.data, key.len);
     int fd = openat(local->directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
@@ -281,6 +282,27 @@ static bare_status local_get(void *handle, const bare_request *request, bare_str
     bare_status status = BARE_OK;
     if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 0) status = BARE_IO;
     else if ((uint64_t)info.st_size > local->max_bytes) status = BARE_TOO_LARGE;
+    if (status == BARE_OK) *out = fd;
+    else close(fd);
+    return status;
+}
+
+bare_status bare_local_blob_remove(bare_local_blobs *local, bare_str key)
+{
+    if (!local || !blob_key(key)) return BARE_INVALID;
+    char name[129] = {0};
+    memcpy(name, key.data, key.len);
+    if (unlinkat(local->directory, name, 0)) return errno == ENOENT ? BARE_NOT_FOUND : BARE_IO;
+    return fsync(local->directory) == 0 ? BARE_OK : BARE_IO;
+}
+
+static bare_status local_get(void *handle, const bare_request *request, bare_str key,
+                             bare_blob_sink sink, void *context)
+{
+    bare_local_blobs *local = handle;
+    int fd;
+    bare_status status = bare_local_blob_open(local, key, &fd);
+    if (status != BARE_OK) return status;
     char output[8192];
     size_t actual = 0;
     while (status == BARE_OK) {

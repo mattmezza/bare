@@ -39,6 +39,10 @@ bare_status bare_blob_get(const bare_blob_driver *, const bare_request *, bare_s
                            bare_blob_sink, void *);
 bare_status bare_local_blobs_open(const char *directory, size_t max_bytes, bare_local_blobs **);
 bare_blob_driver bare_local_blobs_interface(bare_local_blobs *);
+/* Caller owns the returned descriptor. Open and remove are synchronous. A
+ * descriptor already opened for a download survives removal of the key. */
+bare_status bare_local_blob_open(bare_local_blobs *, bare_str key, int *fd);
+bare_status bare_local_blob_remove(bare_local_blobs *, bare_str key);
 void bare_local_blobs_close(bare_local_blobs *);
 
 typedef struct { bare_str from, to, subject, body; } bare_mail;

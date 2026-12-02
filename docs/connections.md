@@ -14,6 +14,29 @@ Enable `.file_io` and open a regular file after checking workspace and resource 
 
 Disk reads and writes use a separate server thread. Connection, deadline and buffer limits still apply. See the public [file API](../include/bare_files.h) and the real-socket tests. [Runtime tests](../tests/runtime.c)
 
+## Use the team starter's file API
+
+Create a private directory and set `BARE_FILE_DIR` when starting the app. The app stores files on that volume and metadata in SQLite. Set `BARE_UPLOAD_DIR` to use a separate temporary volume. Uploads accept one nonempty file up to 8 MiB. Keep both volumes private and back up the file directory together with SQLite while writes are stopped. An interruption between file publication and the metadata commit can leave unreferenced bytes. If storage cleanup reports an error, compare storage keys against `workspace_files` with writes stopped before removing any orphan.
+
+```sh
+install -d -m 700 files
+BARE_FILE_DIR="$PWD/files" ./build/app serve
+```
+
+In another terminal, use a workspace bearer token and the configured origin. This example assumes a bootstrap user with ID `1` in `demo`.
+
+```sh
+token=$(./build/app token demo 1)
+origin=http://127.0.0.1:8080
+files="$origin/api/workspaces/demo/files"
+curl -fsS -X PUT -H "Authorization: Bearer $token" -H "Origin: $origin" \
+  -H 'Content-Type: application/octet-stream' --data-binary @report.pdf "$files/report"
+curl -fsS -H "Authorization: Bearer $token" "$files?limit=10"
+curl -fsS -H "Authorization: Bearer $token" "$files/report/download" -o copy.pdf
+```
+
+GET on a file ID returns JSON metadata. Append `/download` for bytes. Use `after` with the last ID for the next list page. File IDs are immutable until deleted, and a PUT for an existing ID returns 409. The author or a workspace admin or owner can delete the file. Registered contracts describe the binary request and response types in `/openapi.json`.
+
 ## Upgrade an authorized connection
 
 Declare a GET route with its ordinary access policy. Its handler can call `bare_websocket` as follows.

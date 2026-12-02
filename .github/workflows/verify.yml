@@ -32,6 +32,7 @@ jobs:
           bare check
           bare test
           bare test --profile api
+          python3 "$GITHUB_WORKSPACE/tools/file_smoke.py" ./build/api/app
           bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json | jq -e '.access == "workspace"'
           ./build/app migrate status
           ./build/app migrate plan

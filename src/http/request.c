@@ -321,7 +321,8 @@ bare_status bare_app_check(const bare_app *app)
         if (!*bare_method_name(route->method) || !route_pattern(route->path) || !route->handler ||
             route->access < BARE_PUBLIC || route->access > BARE_WORKSPACE_MEMBER ||
             (route->access != BARE_PUBLIC && !app->authorize) ||
-            (route->api && (!route->input || !route->output)) ||
+            (route->api && (!route->input || (!route->output && !route->binary_output))) ||
+            (route->binary_output && (!route->api || route->output || route->output_many)) ||
             (route->spool_body && route->method != BARE_POST && route->method != BARE_PUT && route->method != BARE_PATCH) ||
             !valid_layers(route->layers, route->layer_count)) {
             return BARE_INVALID;
