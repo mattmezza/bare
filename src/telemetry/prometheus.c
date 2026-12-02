@@ -22,7 +22,8 @@ void bare_latency_observe(bare_http_latency *metrics, const uint64_t durations[B
     }
 }
 
-typedef struct { char data[8192]; size_t len; bool failed; } exposition;
+/* Leave room for twenty-digit counters across the full set of series. */
+typedef struct { char data[12 * 1024]; size_t len; bool failed; } exposition;
 
 static void append(exposition *out, const char *format, ...) __attribute__((format(printf, 2, 3)));
 

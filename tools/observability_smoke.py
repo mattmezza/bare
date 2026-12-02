@@ -194,6 +194,11 @@ def exercise(app, directory):
         for signal in ("logs", "traces", "metrics"):
             exported = (directory / (signal + ".jsonl")).read_text()
             assert all(secret not in exported for secret in ("sensitive title", "private-workspace", token, metrics_key))
+
+        for _ in range(175):
+            assert fetch(address, "/health/live")[0] == 200
+        status, report = fetch(address, "/metrics", metrics_headers)
+        assert status == 200 and len(report) > 8192
         print("Observability: authenticated Prometheus scrape and p95 query, job counters, SQLite pressure, and correlated OTLP signals passed")
 
 
