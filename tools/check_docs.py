@@ -45,6 +45,10 @@ def check(site):
         assert head.meta["og:title"] and head.meta["og:description"], html
         assert urljoin(head.link["canonical"], head.link["alternate"]) == url, html
     assert (site / "assets/social-card.jpg").read_bytes().startswith(b"\xff\xd8")
+    assert (site / "assets/bare-mark.svg").read_text(encoding="utf-8").startswith("<svg")
+    for font in ("geist.woff2", "geist-mono.woff2"):
+        assert (site / "assets/fonts" / font).read_bytes().startswith(b"wOF2")
+    assert "SIL OPEN FONT LICENSE" in (site / "assets/fonts/OFL.txt").read_text(encoding="utf-8")
     print(f"Checked sharing metadata and Markdown for {len(pages)} documentation pages.")
 
 

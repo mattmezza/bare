@@ -29,3 +29,30 @@ if (navigator.clipboard) {
         container.append(copy);
     }
 }
+
+const sections = Array.from(document.querySelectorAll(".guide-body h2[id], .guide-body h3[id]"));
+const contents = Array.from(document.querySelectorAll(".toc-panel a"));
+if (sections.length && contents.length) {
+    const updateContents = () => {
+        let active;
+        for (const section of sections) {
+            if (section.getBoundingClientRect().top > 140) break;
+            if (contents.some(link => link.hash === `#${section.id}`)) active = section.id;
+        }
+        for (const link of contents) {
+            if (active && link.hash === `#${active}`) link.setAttribute("aria-current", "location");
+            else link.removeAttribute("aria-current");
+        }
+    };
+    let frame = 0;
+    const scheduleContentsUpdate = () => {
+        if (frame) return;
+        frame = window.requestAnimationFrame(() => {
+            frame = 0;
+            updateContents();
+        });
+    };
+    window.addEventListener("scroll", scheduleContentsUpdate, { passive: true });
+    window.addEventListener("resize", scheduleContentsUpdate);
+    scheduleContentsUpdate();
+}

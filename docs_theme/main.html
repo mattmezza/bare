@@ -3,8 +3,9 @@
 {% block site_meta %}
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#142230">
+  <meta name="theme-color" content="#10251e">
   <link rel="icon" href="{{ 'assets/bare-mark.svg'|url }}" type="image/svg+xml">
+  <link rel="preload" href="{{ 'assets/fonts/geist.woff2'|url }}" as="font" type="font/woff2" crossorigin>
   {% if page %}
     {% set title = page.title ~ " · bare" if not page.is_homepage else "bare · Web applications in C" %}
     {% set description = page.meta.description|default(config.site_description) %}
@@ -21,7 +22,7 @@
     <meta property="og:image:type" content="image/jpeg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="bare, Web apps in C. An exploded circuit board beside the title.">
+    <meta property="og:image:alt" content="bare. Build and embed web apps in C. A three-dimensional mint-green b mark.">
     <meta name="twitter:card" content="summary_large_image">
     <link rel="alternate" type="text/markdown" href="{{ (page.file.dest_uri ~ '.md')|url }}" title="Markdown">
   {% endif %}
@@ -87,7 +88,7 @@
 
 {% block footer %}
   <div class="site-footer">
-    <p><strong>bare</strong> <span>Web applications in C</span></p>
+    <p><img src="{{ 'assets/bare-mark.svg'|url }}" width="22" height="22" alt=""> <strong>bare</strong> <span>Web applications in C</span></p>
     <nav aria-label="Documentation resources">
       <a href="{{ 'llms.txt'|url }}">LLM index</a>
       <a href="{{ 'llms-full.txt'|url }}">Plain-text guides</a>

@@ -1,6 +1,6 @@
 # bare
 
-![Layers of stone, copper and green glass on a dark green background](docs/assets/bare-banner.webp)
+![bare. Build web apps in C. SQLite, htmx and native embedding.](docs/assets/bare-banner.webp)
 
 **Build and embed web applications in C.** bare is a Linux-first C17 framework for teams that want SQLite, typed HTTP APIs, server-rendered HTML, and a release that can ship as one executable. The `bare` command scaffolds and builds projects. `libbare` is the C library. Your project compiles to an executable named `app`.
 

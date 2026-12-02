@@ -21,3 +21,5 @@ The public site for bare is [matteo.merola.co/bare](https://matteo.merola.co/bar
 The build produces `llms.txt` as a guide index and `llms-full.txt` as a single file containing all the guides. The singular `llm.txt` and `llm-full.txt` addresses serve the same content. Each guide has an `index.html.md` URL with its Markdown and fenced code. The generator uses the same sources and navigation as the HTML build. [LLM text proposal](https://llmstxt.org/)
 
 Set `description` in a guide's Markdown metadata for its search and sharing description. Open Graph uses the guide title, canonical URL and the generated 1200×630 sharing image. Syntax highlighting is produced during the build. The code copy control uses the browser clipboard API. [Open Graph protocol](https://ogp.me/)
+
+The site serves Geist and Geist Mono as local variable WOFF2 files. The two fonts, original license and pinned package details are in [the font directory](assets/fonts/SOURCE.txt). The [SVG mark](assets/bare-mark.svg) supplies the header, favicon and layered hero. Match it when updating the sharing image and README banner.
