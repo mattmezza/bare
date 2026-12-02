@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block site_meta %}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142230">
+  <link rel="icon" href="{{ 'assets/bare-mark.svg'|url }}" type="image/svg+xml">
+  {% if page %}
+    {% set title = page.title ~ " · bare" if not page.is_homepage else "bare · Web applications in C" %}
+    {% set description = page.meta.description|default(config.site_description) %}
+    <meta name="description" content="{{ description|e }}">
+    {% if page.canonical_url %}
+      <link rel="canonical" href="{{ page.canonical_url|e }}">
+      <meta property="og:url" content="{{ page.canonical_url|e }}">
+    {% endif %}
+    <meta property="og:site_name" content="bare">
+    <meta property="og:type" content="{% if page.is_homepage %}website{% else %}article{% endif %}">
+    <meta property="og:title" content="{{ title|e }}">
+    <meta property="og:description" content="{{ description|e }}">
+    <meta property="og:image" content="{{ (config.site_url ~ 'assets/social-card.jpg')|e }}">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="bare, Web apps in C. An exploded circuit board beside the title.">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="alternate" type="text/markdown" href="{{ (page.file.dest_uri ~ '.md')|url }}" title="Markdown">
+  {% endif %}
+{% endblock %}
+
+{% block htmltitle %}
+  <title>{% if page and not page.is_homepage %}{{ page.title|e }} · bare{% else %}bare · Web applications in C{% endif %}</title>
+{% endblock %}
+
+{% block site_name %}
+  <a class="skip-link" href="#main">Skip to content</a>
+  <a class="navbar-brand" href="{{ nav.homepage.url|url }}">
+    <img src="{{ 'assets/bare-mark.svg'|url }}" width="30" height="30" alt=""> bare
+  </a>
+{% endblock %}
+
+{% block next_prev %}{% endblock %}
+{% block search_button %}
+  {% if 'search' in config.plugins %}
+    <li class="nav-item">
+      <a href="#mkdocs_search_modal" class="nav-link" data-bs-toggle="modal" aria-label="Search">
+        <i class="fa fa-search" aria-hidden="true"></i> Search
+      </a>
+    </li>
+  {% endif %}
+{% endblock %}
+{% block repo %}
+  {% if config.repo_url %}
+    <li class="nav-item">
+      <a href="{{ config.repo_url|e }}" class="nav-link"><i class="fa-brands fa-github" aria-hidden="true"></i> GitHub</a>
+    </li>
+  {% endif %}
+{% endblock %}
+
+{% block content %}
+  {% if page.is_homepage %}
+    {% include "home.html" %}
+  {% else %}
+    <div class="guide-shell">
+      <nav class="guide-nav" aria-label="Guides">
+        {% for item in nav if item.children %}
+          <p>{{ item.title|e }}</p>
+          <ul>
+            {% for entry in item.children %}
+              <li><a href="{{ entry.url|url }}"{% if entry == page %} aria-current="page"{% endif %}>{{ entry.title|e }}</a></li>
+            {% endfor %}
+          </ul>
+        {% endfor %}
+      </nav>
+      <main class="guide-body" id="main">
+        {% if page.parent %}<p class="guide-group">{{ page.parent.title|e }}</p>{% endif %}
+        {% if page.toc %}<div class="small-toc">{% include "guide-toc.html" %}</div>{% endif %}
+        {% include "content.html" %}
+        <nav class="guide-pagination" aria-label="Read next">
+          {% if page.previous_page %}<a rel="prev" href="{{ page.previous_page.url|url }}"><span>Previous</span>{{ page.previous_page.title|e }}</a>{% endif %}
+          {% if page.next_page %}<a rel="next" href="{{ page.next_page.url|url }}"><span>Next</span>{{ page.next_page.title|e }}</a>{% endif %}
+        </nav>
+      </main>
+      {% if page.toc %}<aside class="guide-toc">{% include "guide-toc.html" %}</aside>{% endif %}
+    </div>
+  {% endif %}
+{% endblock %}
+
+{% block footer %}
+  <div class="site-footer">
+    <p><strong>bare</strong> <span>Web applications in C</span></p>
+    <nav aria-label="Documentation resources">
+      <a href="{{ 'llms.txt'|url }}">LLM index</a>
+      <a href="{{ 'llms-full.txt'|url }}">Plain-text guides</a>
+      <a href="{{ 'https://github.com/mattmezza/bare/releases' }}">Downloads</a>
+    </nav>
+  </div>
+{% endblock %}

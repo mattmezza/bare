@@ -27,8 +27,10 @@ jobs:
         env:
           BARE_DOCS_REPO: ${{ github.server_url }}/${{ github.repository }}
           BARE_DOCS_REF: ${{ github.sha }}
-          BARE_DOCS_URL: ${{ steps.pages.outputs.base_url }}
-        run: python -m mkdocs build --strict
+          BARE_DOCS_URL: ${{ steps.pages.outputs.base_url || 'https://matteo.merola.co/bare/' }}
+        run: |
+          python -m mkdocs build --strict
+          python tools/check_docs.py build/docs
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4
         with:

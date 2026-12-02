@@ -1,23 +1,29 @@
 site_name: bare
 site_description: Build and embed web applications in C.
 site_dir: build/docs
-site_url: !ENV [BARE_DOCS_URL, '']
-repo_url: !ENV [BARE_DOCS_REPO, '']
+site_url: !ENV [BARE_DOCS_URL, 'https://matteo.merola.co/bare/']
+repo_url: !ENV [BARE_DOCS_REPO, 'https://github.com/mattmezza/bare']
 extra:
   repo_ref: !ENV [BARE_DOCS_REF, main]
 theme:
   name: mkdocs
+  custom_dir: docs_theme
   color_mode: auto
   user_color_mode_toggle: true
   navigation_depth: 2
+  highlightjs: false
 plugins:
   - search
 hooks:
   - tools/docs_links.py
 extra_css:
   - assets/reading.css
+extra_javascript:
+  - assets/reading.js
 markdown_extensions:
   - admonition
+  - codehilite:
+      guess_lang: false
   - toc:
       permalink: true
 validation:
@@ -28,16 +34,22 @@ validation:
     not_found: warn
 nav:
   - Overview: index.md
-  - Get started: quickstart.md
-  - Build an app:
+  - Start:
+      - Quick start: quickstart.md
+      - Design and C17: architecture.md
+  - Build:
       - HTTP and middleware: http.md
       - Input validation: validation.md
+      - Build an issue editor: issue-editor.md
       - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md
       - Edit and test locally: development.md
       - Embedding: embedding.md
-  - Run an app:
+  - Operate:
       - Deployment and recovery: deployment.md
       - Operator console and diagnostics: operations.md
+      - Performance and memory: performance.md
+  - Project:
       - Publish the documentation: publishing.md
-  - Release notes: release.md
+      - Release notes: release.md
+      - Roadmap: roadmap.md

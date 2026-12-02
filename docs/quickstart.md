@@ -1,8 +1,14 @@
+---
+description: Build the team starter, initialize a local SQLite database, and create your first issue from curl.
+---
+
 # Build and run an application
 
-On Linux, install a C17 compiler, GNU Make 4.3 or newer, CMake, Python 3.12 or newer, patch, binutils, pkg-config and OpenSSL 3 headers. The browser starter also needs Node.js and npm. A first build downloads the pinned dependencies.
+You will launch an issue tracker, create a workspace, issue a local API credential, and make an authenticated write to SQLite. The walkthrough uses a newly generated project and an empty database.
 
-From a checkout:
+## Scaffold from a checkout
+
+Install a C17 compiler, GNU Make 4.3 or newer, CMake, Python 3.12 or newer, patch, binutils, pkg-config and OpenSSL 3 headers. The browser starter also needs Node.js and npm. The first build fetches pinned dependencies. To try the app without the compilers, use the [prebuilt Linux walkthrough](https://github.com/mattmezza/bare#try-the-prebuilt-app) in the README.
 
 ```sh
 make -j4 test
@@ -12,29 +18,43 @@ cd issues
 bare test
 ./build/app migrate plan
 ./build/app migrate apply
-bare dev
+./build/app bootstrap demo Demo https://example.test operator operator@example.test
+BARE_INSECURE_LOOPBACK=1 bare dev
 ```
 
-Visit http://127.0.0.1:8080/health/ready for a readiness check. The server prints its actual address on startup. Browser accounts use a configured identity broker. For a short, credential-free API walkthrough, bootstrap a local fixture identity and issue a scoped token in a separate terminal:
+Open `http://127.0.0.1:8080/health/ready` and check for `{"status":"ready"}`. The app prints its address when it starts. Run later commands from the same directory so they use the same local `bare.db`.
+
+## Create and read an issue
+
+In a second terminal, move to the generated `issues` directory. Issue a scoped token for the first user in this fresh database and make your first request.
 
 ```sh
-./build/app bootstrap demo Demo https://example.test operator operator@example.test
+url=http://127.0.0.1:8080
 token=$(./build/app token demo 1)
-curl -fsS -H "Authorization: Bearer $token" \
-  http://127.0.0.1:8080/api/workspaces/demo/issues
+
+curl -fsS "$url/api/workspaces/demo/issues" \
+  -H "Authorization: Bearer $token" \
+  -H "Origin: $url" \
+  -H 'Content-Type: application/json' \
+  --data '{"issue_id":"first","title":"My first issue"}'
+
+curl -fsS "$url/api/workspaces/demo/issues/first" \
+  -H "Authorization: Bearer $token"
 ```
 
-Use the generated project's root for commands. The example assumes an empty database whose first user is the operator. See [the identity setup](deployment.md#caddy-and-broker) for a real sign-in.
+The response contains the issue identifier `first`, workspace `demo` and title `My first issue`. Replace the title with spaces and use a new issue identifier to see a structured 422 error. Follow [the issue editor](issue-editor.md) to update the existing record and verify the same policy through HTML and JSON.
 
-## Which command does what?
+The bootstrap creates a local account binding. A human browser sign-in requires a configured identity broker, or the compiled browser test fixture. See [setting up sign-in](deployment.md#caddy-and-broker) and [the browser test](issue-editor.md#follow-the-edit-in-a-browser).
+
+## Commands you will use next
 
 | Command | Use it to |
 | --- | --- |
 | `bare check` | Validate routes, typed contracts and generated OpenAPI |
 | `bare dev` | Rebuild and refresh a local browser after editing |
-| `bare test --profile api` | Test the service with the renderer and assets omitted |
+| `bare test --profile api` | Test with the renderer and assets omitted |
 | `bare build --profile static` | Build the Linux musl app using Docker |
-| `./build/app migrate apply` | Apply app-level SQL and optional compiled data steps |
-| `./build/app version --json` | Inspect the compiled application features |
+| `./build/app migrate apply` | Apply ordered migrations |
+| `./build/app version --json` | Inspect compiled application features |
 
-The starter keeps routes, issue services, typed contracts, templates and fixtures editable. Generated C lives in `build/`. The CLI installs its skill at `.agents/skills/bare`.
+Edit routes, services, contracts, templates and fixture tests in the starter. The build writes generated C to `build/`. The CLI installs the bundled skill at `.agents/skills/bare`.

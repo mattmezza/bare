@@ -1,19 +1,41 @@
+---
+description: Learn how a JSON contract becomes a typed C binder, field-level 422 errors, and OpenAPI documentation.
+---
+
 # Validate input with contracts
 
-Declare the input shape once in `contracts.json`. The generator emits the C struct, its binder and its validation metadata in `build/`. OpenAPI uses the same metadata. A separate output contract declares what clients may receive.
+An input contract is the list of things a caller may send and the rules each value has to satisfy. For an issue edit, think “take the workspace and issue ID from the URL, require a title of 1–80 bytes that contains visible text, and optionally accept a true or false privacy setting.” Write those rules in `contracts.json`. Your C handler then asks for a clean, typed record and can read each member directly.
+
+<ol class="flow" aria-label="Contract workflow">
+  <li><strong>Declare</strong><span>Give each field a name, source, type and rules in contracts.json.</span></li>
+  <li><strong>Build</strong><span>The generator emits a C struct, validation rules and a binder.</span></li>
+  <li><strong>Bind</strong><span>One function call fills the record or reports where the request failed.</span></li>
+</ol>
+
+The generated files are `build/contracts.gen.h` and `build/contracts.gen.c`. The route references `issue_update_json_spec` and the handler calls `issue_update_json_bind_checked()`. OpenAPI uses the input metadata from the registered route. A separate output contract lists the fields the response may contain.
+
+| Caller sends | What the handler gets or returns |
+| --- | --- |
+| `{"title":"New title"}` | A typed record with `has_private == false`. Leave privacy unchanged. |
+| `{"title":"New title","private":false}` | A typed record with `has_private == true` and `private == false`. The service decides if the actor can change privacy. |
+| `{"title":"   ","private":0}` | A 422 response identifying `title` as `blank` and `private` as the wrong `type`. |
+| `{"title":"New title","author_id":12}` | A 422 response with an `unknown` field error. The input contract has no author field. |
+
+After binding succeeds, the app still has to answer “may **this user** make **this change**?” The issue service loads current membership and issue data inside the transaction, applies the policy and makes the write only if allowed. The [issue editor walkthrough](issue-editor.md) follows both paths.
 
 ## Declare a contract
 
-This is a shortened version of the team starter's issue list contract.
+This is the JSON edit contract from the starter. The same browser form collects a CSRF token through its own input contract.
 
 ```json
 {
-  "issue_list_input": {
+  "issue_update_json": {
     "kind": "input",
     "fields": {
       "workspace_id": {"type": "text", "max": 40, "format": "slug", "source": "path"},
-      "limit": {"type": "i64", "min": 1, "max": 50, "source": "query", "required": false},
-      "sort": {"type": "text", "max": 8, "choices": ["slug", "-slug"], "source": "query", "required": false}
+      "issue_id": {"type": "text", "max": 40, "format": "slug", "source": "path"},
+      "title": {"type": "text", "min": 1, "max": 80, "nonblank": true},
+      "private": {"type": "bool", "required": false}
     }
   }
 }
@@ -29,7 +51,7 @@ This is a shortened version of the team starter's issue list contract.
 | `choices` | `text` | Accepts 1–32 declared strings using exact, case-sensitive equality. |
 | `min`, `max` | `i64` | Inclusive signed 64-bit bounds, each optional. |
 
-Input is a flat JSON object, URL-encoded form, query string or matching path segments. An API route with a structured body accepts JSON. JSON booleans are `true` and `false`. Textual query and form booleans also accept `1` and `0`. Optional means the field may be omitted. `null` fails scalar binding. A supplied `false` sets the presence flag.
+The source determines where bare looks for the field. Leaving `source` out means the body. The accepted representations are a flat JSON object, URL-encoded form, query string or matching path segments. An API route with a structured body accepts JSON. JSON booleans are `true` and `false`. Textual query and form booleans also accept `1` and `0`. Optional means the field may be omitted. `null` fails scalar binding. A supplied `false` sets the presence flag.
 
 ## Bind and return field errors
 

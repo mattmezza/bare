@@ -33,6 +33,17 @@ Use the repository [Caddyfile](../config/Caddyfile) with Caddy 2.11.9 and OAuth2
 
 Bootstrap a workspace with the operator command `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Create a one-time code with `app invite WORKSPACE EMAIL member` and deliver it to the invitee through your usual channel. Browser login and logout use local, revocable sessions. The workspace role is re-read in the resource transaction. API requests instead use a workspace-bound bearer credential from `app token WORKSPACE USER_ID`; the starter issues credentials for 24 hours.
 
+### Rotate and revoke an API credential
+
+The current starter can list a user's active credentials in one workspace. The first column is a stable token ID and the second is the expiry as Unix time. Use the ID from the listing to revoke the token. To rotate a token, issue its replacement, update the caller, then revoke the old ID.
+
+```sh
+./build/app tokens list demo 1
+./build/app tokens revoke demo 1 "$token_id"
+```
+
+The raw bearer is printed once by `app token`. A revoked token fails the next authorization check with 401. A request already authorized can finish. Removing a member revokes that user's API credentials for the workspace in the same transaction, so accepting a new invitation cannot reactivate the old credentials. Apply the current starter's migrations before using these commands.
+
 Credentialed lane: complete a Google login and a broker login, including a new invitation and an existing account. Verify the issuer, stable subject and verified email reaching the app. Exercise altered state, replayed callback, wrong audience, expired token, a common-email different subject, and direct requests with forged identity headers. Use the provider/broker logs for callback failures and the app response for local decisions. The repository runs local fixture tests for app-side behavior. This lane requires a configured broker, DNS, TLS and provider credentials.
 
 See the edge configuration and authentication directives. [OAuth2 Proxy configuration](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview/) · [Caddy forward authentication](https://caddyserver.com/docs/caddyfile/directives/forward_auth)

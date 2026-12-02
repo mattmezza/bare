@@ -1,0 +1,24 @@
+<main id="main" class="home">
+  <section class="home-hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Build web apps <em>in C.</em></h1>
+      <p>Ship a SQLite-backed web app as one Linux executable, or run the same app inside a native host.</p>
+      <div class="hero-actions">
+        <a class="hero-primary" href="{{ 'quickstart/'|url }}">Build your first app <span aria-hidden="true">→</span></a>
+        <a class="hero-secondary" href="{{ 'https://github.com/mattmezza/bare/releases' }}">Download a binary</a>
+      </div>
+    </div>
+    <img class="hero-illustration" src="{{ 'assets/architecture.webp'|url }}" width="1280" height="960" alt="">
+  </section>
+  <section class="home-paths" aria-labelledby="paths-title">
+    <h2 id="paths-title">Choose your starting point</h2>
+    <div class="home-cards">
+      <a href="{{ 'quickstart/'|url }}"><span class="path-icon" aria-hidden="true">⌘</span><strong>Build a web app</strong><span>Start with HTML, htmx, SQLite, sign-in and workspaces.</span><span class="card-action">Quick start →</span></a>
+      <a href="{{ 'validation/'|url }}"><span class="path-icon" aria-hidden="true">{ }</span><strong>Write a JSON API</strong><span>Declare input fields, return validation errors and generate OpenAPI.</span><span class="card-action">Input contracts →</span></a>
+      <a href="{{ 'embedding/'|url }}"><span class="path-icon" aria-hidden="true">⊞</span><strong>Embed in a host</strong><span>Start a loopback server and dispatch work to your native UI thread.</span><span class="card-action">Embedding guide →</span></a>
+    </div>
+  </section>
+  <article class="home-article">
+    {% include "content.html" %}
+  </article>
+</main>

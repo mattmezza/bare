@@ -1,8 +1,16 @@
 # bare release notes
 
+## Current development
+
+The starter now lists and revokes an operator's workspace-scoped API credentials. Removing a member revokes their workspace tokens in the same transaction. The new migration adds an index and preserves previously issued credentials until they expire or are revoked. The documentation site adds worked guides, searchable code examples, and plain-text copies.
+
+The static starter's peak sampled RSS fell from 9.04 MiB to 6.90 MiB in the same 20,000-issue workload. [Credential operations](deployment.md#rotate-and-revoke-an-api-credential) · [Benchmark](performance.md)
+
 ## 0.3.0
 
 The first public release carries the MIT license and publishes ready-to-run Linux amd64, arm64, and network-enabled amd64 downloads. It adds reusable input rules, checked binders with field-level 422 responses, native typed validation and matching OpenAPI metadata. The starter applies those rules to form and JSON input, and keeps resource authorization in the issue service. [GitHub release](https://github.com/mattmezza/bare/releases/tag/v0.3.0) · [Validation guide](validation.md)
+
+The archives were repacked to match the cleaned Git history. The executable bytes are unchanged. Verify the downloads with the checksum manifest attached to the release.
 
 The 0.3.0 amd64 musl build completed three runs of the authenticated workload described below. Each run sent 5,000 requests from eight clients with two server CPUs, four workers, a queue of 32 and a connection ceiling of 128. SQLite used WAL and FULL synchronization. The median throughput was **1,985 requests/s**, with p50/p95/p99 of **3.753 / 6.375 / 7.809 ms**. Server CPU time was 1.09 seconds over 2.519 seconds of wall time. Resident and peak resident memory were 7,228 and 7,272 KiB. No request or transport failures occurred. The median passive checkpoint copied 536 frames in 2 ms. [Raw runs](https://github.com/mattmezza/bare/releases/download/v0.3.0/benchmark.json)
 
@@ -64,6 +72,8 @@ The default public deployment uses Caddy and a separate least-privilege process.
 - Build out higher-level CRUD route generation from the current typed contracts and schema drafts. Product policies and field access require app decisions.
 
 The current file API accepts one raw file per request and one range per response. Multipart form uploads and resumable uploads remain extensions. Additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
+
+See [the roadmap](roadmap.md) for prioritized additions and the application work they would cover.
 
 ## Artifacts
 

@@ -1,0 +1,47 @@
+---
+description: Reproduce bare's authenticated performance and memory benchmark, and understand the limits behind the figures.
+---
+
+# Performance and memory
+
+The benchmark runs the real team starter over localhost. It signs in, creates a fixture workspace, and makes a mix of authenticated htmx fragment reads, JSON lists, and JSON writes. Each write updates SQLite and enqueues a durable job. SQLite runs with WAL and `synchronous=FULL`.
+
+## Measured footprint
+
+The current build used **6.90 MiB peak sampled RSS**, about **24% less** than the v0.3.0 binary, with similar throughput and tail latency. These are medians of three interleaved runs per build on an Intel Core Ultra 5 235U running Linux 7.2.11. Both binaries were stripped, static amd64 musl builds. Each run seeded 20,000 issues, then made 8,000 requests with eight clients, two server CPUs, four workers, a queue depth of 32 and a connection cap of 128. The mix was 70% htmx fragment reads, 20% JSON list reads and 10% JSON writes.
+
+| Metric | v0.3.0 | Current build |
+| --- | ---: | ---: |
+| RSS on startup | 6.13 MiB | 5.49 MiB |
+| Peak sampled RSS | 9.04 MiB | 6.90 MiB |
+| Peak sampled PSS | 9.03 MiB | 6.89 MiB |
+| Peak sampled private memory | 9.03 MiB | 6.89 MiB |
+| Kernel RSS high-water estimate | 9.07 MiB | 6.84 MiB |
+| Requests per second | 2,004.7 | 2,016.1 |
+| p50 / p95 / p99 | 3.825 / 6.246 / 7.531 ms | 3.804 / 6.193 / 7.441 ms |
+| Server CPU per 8,000 requests | 1.71 s | 1.69 s |
+| Failed requests across three runs | 0 | 0 |
+
+This is a before-and-after measurement of the combined change. The four-connection starter pool, 512 KiB cache setting and request allocation change were tested together. [Raw measurements](evidence/memory-workload.json)
+
+## Repeat the measurement
+
+From the checkout, build the static application and run the Linux benchmark.
+
+```sh
+tools/static.sh
+python3 tools/benchmark.py starters/team/build/static/app \
+  --seed-issues 20000 --requests 8000 --clients 8 --cpus 2
+```
+
+The Python driver uses independent connections and reports client-side p50, p95 and p99 wall latency, throughput, status failures, application CPU time and SQLite checkpoint results. It samples Linux `smaps_rollup` before seeding, during the measured load and after it. RSS counts resident pages mapped to the process. PSS apportions shared pages. Private memory is the sum of private clean and dirty resident pages. The periodic sample may miss short peaks, so the report includes the kernel's RSS high-water estimate as well.
+
+The amd64 CI job checks a smaller mixed workload against a 12 MiB sampled RSS budget with `--max-rss-kib 12288`. That budget applies to the static team process under the CI workload.
+
+Measurements apply to the bare server process. The driver, reverse proxy, identity broker, standalone job worker, kernel page cache outside the process and remote hops are outside the measurement. Run the same workload on the same host when comparing changes. The test exercises ordinary requests. Measure long-lived streams, uploads and your own query mix separately.
+
+## Where memory goes
+
+The server bounds connections and queue depth, allocates request state as it is needed, and frees it at request completion. Each small request allocation uses one aligned block, with separate sanitizer-visible blocks in address-sanitized builds. File transfers use a fixed-size disk transfer buffer per admitted slot. The trace ring is disabled unless requested. The team starter uses four SQLite connections for four server workers and a 512 KiB suggested page-cache size per connection. CLI and worker processes use one connection.
+
+The SQLite setting controls a suggested cache size. SQLite also uses memory for statements, lookaside slots and WAL state. Use `--cache-kib 0` in the benchmark or `BARE_DB_CACHE_KIB=0` on the starter to request SQLite's default. [SQLite interface](../include/bare_db.h) · [Benchmark source](../tools/benchmark.py) · [Runtime architecture](architecture.md)

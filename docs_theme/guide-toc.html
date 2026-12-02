@@ -1,0 +1,10 @@
+<details class="toc-panel" open>
+  <summary>On this page</summary>
+  <ul>
+    {% for item in page.toc %}
+      {% for section in (item.children if item.level == 1 else [item]) %}
+        <li><a href="{{ section.url|e }}">{{ section.title|e }}</a></li>
+      {% endfor %}
+    {% endfor %}
+  </ul>
+</details>

@@ -4,6 +4,8 @@
 
 **Build and embed web applications in C.** bare is a Linux-first C17 framework for teams that want SQLite, typed HTTP APIs, server-rendered HTML, and a release that can ship as one executable. The `bare` command scaffolds and builds projects. `libbare` is the C library. Your project compiles to an executable named `app`.
 
+The static team starter handled 2,016 authenticated requests/s with 7.44 ms p99 and 6.90 MiB peak sampled RSS in a mixed htmx and JSON workload. [Benchmark and raw results](docs/performance.md)
+
 [Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://matteo.merola.co/bare/) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
 
 ## Contents
@@ -114,7 +116,7 @@ Use `bare_layer` for application-wide or route-specific middleware. Built-in hel
 
 ## Validate input with contracts
 
-An input contract declares the keys clients can send, their types and the accepted values. A separate response contract declares the fields clients may see. The generator produces typed C and OpenAPI metadata from the same declarations.
+An input contract says what a caller can send and where each field comes from. For example, take the workspace ID from the URL, accept an optional list limit from the query string, and ensure the limit is between 1 and 50. You write that once in `contracts.json`, then build. The generated binder reads these values into a C struct or reports the invalid fields. A separate response contract lists the fields clients may see.
 
 ```json
 {
@@ -130,6 +132,8 @@ An input contract declares the keys clients can send, their types and the accept
 ```
 
 Use `text`, signed `i64` and `bool`. Text supports UTF-8 byte bounds, `nonblank`, simple slug and email formats, and exact choices. Integers support inclusive bounds. Optional fields generate `has_<field>`, so an omitted boolean and explicit `false` remain distinct. Binding rejects unknown and duplicate keys, wrong scalar types, nested JSON, and invalid form encodings.
+
+On an issue edit, omitting `private` leaves its value alone. Sending `"private": false` asks to change it. Sending `"private": 0` yields 422. After binding accepts an edit, the shared service checks whether the actor can make the requested change. OpenAPI describes the registered transport contract. [Build an issue editor](docs/issue-editor.md)
 
 ```c
 issue_update_json input;
@@ -165,7 +169,7 @@ The team starter demonstrates how to build an invite-only application, with edit
 | Capability | How it works |
 | --- | --- |
 | Browser identity | Caddy and an OIDC broker verify the provider flow. The app binds identities by issuer and subject, issues revocable sessions and protects browser writes with CSRF and origin checks. |
-| API identity | `app token WORKSPACE USER_ID` issues a workspace bearer credential with a 24-hour lifetime. The API re-reads current membership. |
+| API identity | `app token WORKSPACE USER_ID` issues a workspace bearer credential with a 24-hour lifetime. Use `app tokens list WORKSPACE USER_ID` to find an active token ID and `app tokens revoke WORKSPACE USER_ID TOKEN_ID` to revoke it. The API re-reads current membership. |
 | Workspaces | Bootstrap the first owner with `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Issue a one-time invitation with `app invite WORKSPACE EMAIL member` or from the workspace settings screen. Settings include member removal and ownership transfer. |
 | Resource policies | The issue service checks actor, action, workspace and row state. Lists apply visibility before pagination. Updates check current membership and permissions in the same transaction. |
 | Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. |
