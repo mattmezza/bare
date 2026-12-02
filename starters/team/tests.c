@@ -55,6 +55,50 @@ static void expect_body(bare_test_response response, const char *text)
     bare_test_response_destroy(&response);
 }
 
+static void validation_cases(const bare_app *app, const bare_header *headers)
+{
+    bare_validation errors;
+    issue_create_input input = {.workspace_id = BARE_STR("acme"), .issue_id = BARE_STR("Bad!"),
+        .title = BARE_STR(" \t "), .has_private = true, .private = false};
+    assert(issue_create_input_validate(&input, &errors) == BARE_BAD_INPUT);
+    assert(errors.count == 2 && !errors.truncated);
+    assert(!strcmp(errors.issues[0].field, "issue_id") && errors.issues[0].code == BARE_FIELD_FORMAT);
+    assert(!strcmp(errors.issues[1].field, "title") && errors.issues[1].code == BARE_FIELD_BLANK);
+    input.issue_id = BARE_STR("good-name");
+    input.title = BARE_STR("Valid title");
+    assert(issue_create_input_validate(&input, &errors) == BARE_OK && errors.count == 0);
+
+    const char *list = "/api/workspaces/acme/issues?limit=0&sort=wrong&status=fake";
+    bare_test_response response = request(app, BARE_GET, list, headers, 2, NULL, 422);
+    assert(strstr(response.body.data, "\"field\":\"limit\",\"source\":\"query\",\"code\":\"too_small\""));
+    assert(strstr(response.body.data, "\"field\":\"sort\",\"source\":\"query\",\"code\":\"choice\""));
+    expect_body(response, "\"field\":\"status\",\"source\":\"query\",\"code\":\"choice\"");
+    const char *issue = "/api/workspaces/acme/issues/private-draft";
+    response = request(app, BARE_PATCH, issue, headers, 2,
+                       "{\"private\":null,\"sensitive-key\":\"sensitive-value\"}", 422);
+    assert(!strstr(response.body.data, "sensitive"));
+    assert(strstr(response.body.data, "\"field\":\"private\",\"source\":\"body\",\"code\":\"type\""));
+    assert(strstr(response.body.data, "\"source\":\"body\",\"code\":\"unknown\""));
+    expect_body(response, "\"field\":\"title\",\"source\":\"body\",\"code\":\"required\"");
+    expect_body(request(app, BARE_PATCH, issue, headers, 2, "{\"title\":\"\"}", 422),
+                "\"code\":\"too_short\"");
+    expect_body(request(app, BARE_PATCH, issue, headers, 2,
+                        "{\"title\":\"One\",\"title\":\"Two\"}", 422), "\"code\":\"duplicate\"");
+    expect_body(request(app, BARE_PATCH, issue, headers, 2, "{\"title\":{}}", 422),
+                "\"code\":\"malformed\"");
+    response = request(app, BARE_GET, issue, headers, 2, NULL, 200);
+    assert(!strstr(response.body.data, "sensitive") && !strstr(response.body.data, "\"title\":\"\""));
+    bare_test_response_destroy(&response);
+    for (size_t i = 0; i <= BARE_VALIDATION_LIMIT; ++i)
+        bare_validation_add(&errors, "title", BARE_BODY_FIELD, BARE_FIELD_INVALID);
+    assert(errors.count == BARE_VALIDATION_LIMIT && errors.truncated);
+
+    char *schema = bare_openapi(app, "Test", NULL);
+    assert(schema && strstr(schema, "\"x-nonblank\": true") && strstr(schema, "\"maximum\": 50") &&
+        strstr(schema, "\"maxItems\": 32"));
+    free(schema);
+}
+
 static bare_status enqueue_then_fail(bare_tx *tx, void *context)
 {
     (void)context;
@@ -256,9 +300,7 @@ int main(void)
     expect_body(request(&app, BARE_GET, "/api/workspaces/other/issues", authorized, 2, NULL, 404), NULL);
     expect_body(request(&app, BARE_PATCH, "/api/workspaces/other/issues/foreign-draft", authorized, 2,
                         "{\"title\":\"No\"}", 404), NULL);
-    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2,
-                        "{\"title\":\"One\",\"title\":\"Two\"}", 422), NULL);
-    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":{}}", 422), NULL);
+    validation_cases(&app, authorized);
     expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":\"Updated\"}", 200), "Updated");
     expect_body(request(&app, BARE_POST, "/api/workspaces/acme/issues", member, 2,
                         "{\"issue_id\":\"invited\",\"title\":\"Hello\"}", 200), "invited");

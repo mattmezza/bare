@@ -115,10 +115,8 @@ bare_status issues_list_visible(app_state *app, bare_request *request, const act
 {
     *count = 0;
     if (!identity || !app_slug(input->workspace_id)) return BARE_NOT_FOUND;
-    if (!capacity || capacity > 50 || (input->has_after && !app_slug(input->after)) ||
-        (input->has_sort && !app_equals(input->sort, "slug") && !app_equals(input->sort, "-slug")) ||
-        (input->has_status && !app_equals(input->status, "draft") && !app_equals(input->status, "open")) ||
-        (input->has_limit && (input->limit <= 0 || input->limit > (int64_t)capacity)))
+    if (!capacity || capacity > 50 || issue_list_input_validate(input, NULL) != BARE_OK ||
+        (input->has_limit && input->limit > (int64_t)capacity))
         return BARE_BAD_INPUT;
     issue_list list = {identity, input, issues, 0, input->has_limit ? (size_t)input->limit : capacity};
     bare_status status = bare_db_read(app->db, request, list_tx, &list);
@@ -181,29 +179,27 @@ static bare_status change_tx(bare_tx *tx, void *context)
     return fetch_issue(tx, change->workspace, change->slug, &policy, change->issue);
 }
 
-static bool valid_title(bare_str title)
+static bool title_controls_allowed(bare_str title)
 {
-    if (!title.data || !title.len || title.len > 80) return false;
-    bool visible = false;
     for (size_t i = 0; i < title.len; ++i) {
         unsigned char c = (unsigned char)title.data[i];
         if (c < 32 || c == 127) return false;
-        if (c != ' ') visible = true;
     }
-    return visible;
+    return true;
 }
 
 static bare_status change_issue(bare_request *request, issue_change *change)
 {
     if (!change->identity || !app_slug(change->workspace) || !app_slug(change->slug))
         return BARE_NOT_FOUND;
-    if (!change->remove && !valid_title(change->title)) return BARE_BAD_INPUT;
     return bare_db_write(change->app->db, request, change_tx, change);
 }
 
 bare_status issues_update(app_state *app, bare_request *request, const actor *identity,
                           const issue_update_input *input, issue_record *issue)
 {
+    if (issue_update_input_validate(input, NULL) != BARE_OK || !title_controls_allowed(input->title))
+        return BARE_BAD_INPUT;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
         .slug = input->issue_id, .title = input->title, .issue = issue,
         .privacy = input->private, .change_privacy = input->has_private};
@@ -213,6 +209,8 @@ bare_status issues_update(app_state *app, bare_request *request, const actor *id
 bare_status issues_create(app_state *app, bare_request *request, const actor *identity,
                           const issue_create_input *input, issue_record *issue)
 {
+    if (issue_create_input_validate(input, NULL) != BARE_OK || !title_controls_allowed(input->title))
+        return BARE_BAD_INPUT;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
         .slug = input->issue_id, .title = input->title, .issue = issue,
         .privacy = input->has_private && input->private, .create = true};

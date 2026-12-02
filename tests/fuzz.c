@@ -7,9 +7,11 @@
 
 typedef struct { bare_str text; bool flag, has_flag; } input;
 
+static const bare_rules text_rules = {.min_bytes = 1, .nonblank = true};
 static const bare_field fields[] = {
     {.name = "text", .type = BARE_FIELD_TEXT, .source = BARE_BODY_FIELD,
-     .offset = offsetof(input, text), .presence_offset = SIZE_MAX, .max_bytes = 4096},
+     .offset = offsetof(input, text), .presence_offset = SIZE_MAX, .max_bytes = 4096,
+     .rules = &text_rules},
     {.name = "flag", .type = BARE_FIELD_BOOL, .source = BARE_BODY_FIELD,
      .offset = offsetof(input, flag), .presence_offset = offsetof(input, has_flag)},
 };
@@ -21,7 +23,9 @@ static const bare_contract contract = {
 static bare_response *bind_input(bare_request *request)
 {
     input decoded;
-    bare_status status = bare_bind(request, &contract, &decoded);
+    bare_validation errors;
+    bare_status status = bare_bind_checked(request, &contract, &decoded, &errors);
+    if (status == BARE_BAD_INPUT) return bare_validation_error(request, &errors);
     if (status != BARE_OK) return bare_error(request, status);
     return bare_reply(request, 200, "text/plain", decoded.text);
 }

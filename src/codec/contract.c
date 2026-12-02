@@ -1,5 +1,6 @@
 #include "bare_contract.h"
 #include "internal.h"
+#include "validation.h"
 
 #include <errno.h>
 #include <stddef.h>
@@ -9,56 +10,9 @@
 #include <strings.h>
 #include <yyjson.h>
 
-#define MAX_FIELDS 64
-
 static bool equal(bare_str value, const char *text)
 {
     return value.data && strlen(text) == value.len && !memcmp(value.data, text, value.len);
-}
-
-static size_t field_size(bare_field_type type)
-{
-    switch (type) {
-    case BARE_FIELD_TEXT: return sizeof(bare_str);
-    case BARE_FIELD_I64: return sizeof(int64_t);
-    case BARE_FIELD_BOOL: return sizeof(bool);
-    }
-    return 0;
-}
-
-static bool valid_spec(const bare_contract *contract, bool output)
-{
-    if (!contract || !contract->name || !contract->source || !contract->size ||
-        contract->count > MAX_FIELDS || (contract->count && !contract->fields)) return false;
-    for (size_t i = 0; i < contract->count; ++i) {
-        const bare_field *field = &contract->fields[i];
-        size_t size = field_size(field->type);
-        if (!field->name || !size || size > contract->size || field->offset > contract->size - size ||
-            (field->presence_offset != SIZE_MAX && field->presence_offset >= contract->size) ||
-            (output ? field->source != BARE_OUTPUT_FIELD :
-             (unsigned)field->source > BARE_BODY_FIELD)) return false;
-    }
-    return true;
-}
-
-static bool utf8(bare_str text)
-{
-    if (text.len && !text.data) return false;
-    size_t i = 0;
-    while (i < text.len) {
-        unsigned char first = (unsigned char)text.data[i++];
-        if (!first) return false;
-        if (first < 128) continue;
-        unsigned extra = first >= 0xf0 ? 3 : first >= 0xe0 ? 2 : 1;
-        if (first < 0xc2 || first > 0xf4 || extra > text.len - i) return false;
-        unsigned char second = (unsigned char)text.data[i];
-        if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second >= 0xa0) ||
-            (first == 0xf0 && second < 0x90) || (first == 0xf4 && second >= 0x90)) return false;
-        while (extra--) {
-            if (((unsigned char)text.data[i++] & 0xc0) != 0x80) return false;
-        }
-    }
-    return true;
 }
 
 static const bare_field *find_field(const bare_contract *contract, bare_field_source source,
@@ -78,55 +32,78 @@ typedef struct {
     bare_request *request;
     const bare_contract *contract;
     char *output;
-    bool seen[MAX_FIELDS];
+    bare_validation *errors;
+    bool seen[BARE_CONTRACT_FIELDS];
+    bool invalid;
+    unsigned unreliable_sources;
 } binding;
+
+static bare_status rejected(binding *bind, const bare_field *field, bare_field_source source,
+                            bare_validation_code code)
+{
+    bare_validation_add(bind->errors, field ? field->name : NULL, source, code);
+    bind->invalid = true;
+    if (code == BARE_FIELD_MALFORMED || code == BARE_FIELD_MEDIA_TYPE)
+        bind->unreliable_sources |= 1U << source;
+    return BARE_OK;
+}
+
+static bool read_integer(bare_str text, yyjson_val *json, int64_t *value)
+{
+    if (json) {
+        if (!yyjson_is_int(json) || (yyjson_is_uint(json) && yyjson_get_uint(json) > INT64_MAX))
+            return false;
+        *value = yyjson_get_sint(json);
+        return true;
+    }
+    if (!text.len || text.len > 20) return false;
+    char bytes[21];
+    memcpy(bytes, text.data, text.len);
+    bytes[text.len] = '\0';
+    size_t start = bytes[0] == '-' ? 1 : 0;
+    if (start == text.len || strspn(bytes + start, "0123456789") != text.len - start)
+        return false;
+    errno = 0;
+    *value = strtoll(bytes, NULL, 10);
+    return errno != ERANGE;
+}
 
 static bare_status assign(binding *bind, const bare_field *field, size_t index,
                           bare_str text, yyjson_val *json)
 {
-    if (bind->seen[index]) return BARE_BAD_INPUT;
+    if (bind->seen[index]) return rejected(bind, field, field->source, BARE_FIELD_DUPLICATE);
+    bind->seen[index] = true;
     char *slot = bind->output + field->offset;
     if (field->type == BARE_FIELD_TEXT) {
         if (json) {
-            if (!yyjson_is_str(json)) return BARE_BAD_INPUT;
+            if (!yyjson_is_str(json)) return rejected(bind, field, field->source, BARE_FIELD_TYPE);
             text = (bare_str){yyjson_get_str(json), yyjson_get_len(json)};
         }
-        if (text.len > field->max_bytes || !utf8(text)) return BARE_BAD_INPUT;
+        bare_validation_code code = bare_check_text(field, text);
+        if (code != BARE_VALID) return rejected(bind, field, field->source, code);
         char *copy = bare_copy(bind->request, text);
         if (!copy) return BARE_INTERNAL;
         bare_str value = {copy, text.len};
         memcpy(slot, &value, sizeof(value));
     } else if (field->type == BARE_FIELD_I64) {
         int64_t value;
-        if (json) {
-            if (!yyjson_is_int(json) || (yyjson_is_uint(json) && yyjson_get_uint(json) > INT64_MAX))
-                return BARE_BAD_INPUT;
-            value = yyjson_get_sint(json);
-        } else {
-            if (!text.len || text.len > 20) return BARE_BAD_INPUT;
-            char bytes[21];
-            memcpy(bytes, text.data, text.len);
-            bytes[text.len] = '\0';
-            size_t start = bytes[0] == '-' ? 1 : 0;
-            if (start == text.len || strspn(bytes + start, "0123456789") != text.len - start)
-                return BARE_BAD_INPUT;
-            errno = 0;
-            value = strtoll(bytes, NULL, 10);
-            if (errno == ERANGE) return BARE_BAD_INPUT;
-        }
+        if (!read_integer(text, json, &value))
+            return rejected(bind, field, field->source, BARE_FIELD_TYPE);
+        bare_validation_code code = bare_check_integer(field, value);
+        if (code != BARE_VALID) return rejected(bind, field, field->source, code);
         memcpy(slot, &value, sizeof(value));
     } else {
         bool value;
         if (json) {
-            if (!yyjson_is_bool(json)) return BARE_BAD_INPUT;
+            if (!yyjson_is_bool(json)) return rejected(bind, field, field->source, BARE_FIELD_TYPE);
             value = yyjson_get_bool(json);
         } else {
             value = equal(text, "true") || equal(text, "1");
-            if (!value && !equal(text, "false") && !equal(text, "0")) return BARE_BAD_INPUT;
+            if (!value && !equal(text, "false") && !equal(text, "0"))
+                return rejected(bind, field, field->source, BARE_FIELD_TYPE);
         }
         memcpy(slot, &value, sizeof(value));
     }
-    bind->seen[index] = true;
     if (field->presence_offset != SIZE_MAX) {
         bool present = true;
         memcpy(bind->output + field->presence_offset, &present, sizeof(present));
@@ -174,20 +151,23 @@ static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str 
         const char *separator = memchr(input.data, '&', input.len);
         size_t pair = separator ? (size_t)(separator - input.data) : input.len;
         const char *assignment = memchr(input.data, '=', pair);
-        if (!assignment || assignment == input.data) return BARE_BAD_INPUT;
+        if (!assignment || assignment == input.data)
+            return rejected(bind, NULL, source, BARE_FIELD_MALFORMED);
         size_t name_len = (size_t)(assignment - input.data);
         size_t decoded;
-        if (!decode((bare_str){input.data, name_len}, buffer, &decoded)) return BARE_BAD_INPUT;
+        if (!decode((bare_str){input.data, name_len}, buffer, &decoded))
+            return rejected(bind, NULL, source, BARE_FIELD_MALFORMED);
         size_t index = 0;
         const bare_field *field = find_field(bind->contract, source, (bare_str){buffer, decoded}, &index);
-        if (!field || !decode((bare_str){assignment + 1, pair - name_len - 1}, buffer, &decoded))
-            return BARE_BAD_INPUT;
-        bare_status status = assign(bind, field, index, (bare_str){buffer, decoded}, NULL);
+        if (!decode((bare_str){assignment + 1, pair - name_len - 1}, buffer, &decoded))
+            return rejected(bind, field, source, BARE_FIELD_MALFORMED);
+        bare_status status = field ? assign(bind, field, index, (bare_str){buffer, decoded}, NULL)
+                                   : rejected(bind, NULL, source, BARE_FIELD_UNKNOWN);
         if (status != BARE_OK) return status;
         if (!separator) break;
         input.len -= pair + 1;
         input.data = separator + 1;
-        if (!input.len) return BARE_BAD_INPUT;
+        if (!input.len) return rejected(bind, NULL, source, BARE_FIELD_MALFORMED);
     }
     return BARE_OK;
 }
@@ -218,11 +198,15 @@ static bool flat_json(bare_str input)
 static bare_status bind_json(binding *bind, bare_str input)
 {
     if (input.len > 64 * 1024) return BARE_TOO_LARGE;
-    if (!flat_json(input)) return BARE_BAD_INPUT;
+    if (!flat_json(input)) return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
     yyjson_doc *doc = yyjson_read(input.data, input.len, 0);
-    if (!doc) return BARE_BAD_INPUT;
+    if (!doc) return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
     yyjson_val *root = yyjson_doc_get_root(doc);
-    bare_status status = yyjson_is_obj(root) ? BARE_OK : BARE_BAD_INPUT;
+    if (!yyjson_is_obj(root)) {
+        yyjson_doc_free(doc);
+        return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
+    }
+    bare_status status = BARE_OK;
     yyjson_obj_iter iter = yyjson_obj_iter_with(root);
     yyjson_val *key;
     while (status == BARE_OK && (key = yyjson_obj_iter_next(&iter))) {
@@ -230,7 +214,7 @@ static bare_status bind_json(binding *bind, bare_str input)
         bare_str name = {yyjson_get_str(key), yyjson_get_len(key)};
         const bare_field *field = find_field(bind->contract, BARE_BODY_FIELD, name, &index);
         status = field ? assign(bind, field, index, (bare_str){0}, yyjson_obj_iter_get_val(key))
-                       : BARE_BAD_INPUT;
+                       : rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_UNKNOWN);
     }
     yyjson_doc_free(doc);
     return status;
@@ -243,11 +227,13 @@ static bool content_type(bare_str header, const char *type)
            (header.len == length || header.data[length] == ';');
 }
 
-bare_status bare_bind(bare_request *request, const bare_contract *contract, void *output)
+bare_status bare_bind_checked(bare_request *request, const bare_contract *contract, void *output,
+                              bare_validation *errors)
 {
-    if (!request || !output || !valid_spec(contract, false)) return BARE_INVALID;
+    if (errors) *errors = (bare_validation){0};
+    if (!request || !output || !bare_contract_valid(contract, false)) return BARE_INVALID;
     memset(output, 0, contract->size);
-    binding bind = {.request = request, .contract = contract, .output = output};
+    binding bind = {.request = request, .contract = contract, .output = output, .errors = errors};
     bare_status status = bind_pairs(&bind, BARE_QUERY_FIELD, bare_request_query(request));
     for (size_t i = 0; status == BARE_OK && i < contract->count; ++i) {
         const bare_field *field = &contract->fields[i];
@@ -263,12 +249,22 @@ bare_status bare_bind(bare_request *request, const bare_contract *contract, void
         else if ((!request->route || !request->route->api) &&
                  content_type(type, "application/x-www-form-urlencoded"))
             status = bind_pairs(&bind, BARE_BODY_FIELD, body);
-        else status = BARE_BAD_INPUT;
+        else status = rejected(&bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MEDIA_TYPE);
     }
     for (size_t i = 0; status == BARE_OK && i < contract->count; ++i) {
-        if (contract->fields[i].presence_offset == SIZE_MAX && !bind.seen[i]) status = BARE_BAD_INPUT;
+        const bare_field *field = &contract->fields[i];
+        if (field->presence_offset == SIZE_MAX && !bind.seen[i] &&
+            !(bind.unreliable_sources & (1U << field->source)))
+            rejected(&bind, field, field->source, BARE_FIELD_REQUIRED);
     }
+    if (status == BARE_OK && bind.invalid) status = BARE_BAD_INPUT;
+    if (status != BARE_OK) memset(output, 0, contract->size);
     return status;
+}
+
+bare_status bare_bind(bare_request *request, const bare_contract *contract, void *output)
+{
+    return bare_bind_checked(request, contract, output, NULL);
 }
 
 static bool object_add(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *key,
@@ -294,11 +290,12 @@ static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *cont
         if (field->type == BARE_FIELD_TEXT) {
             bare_str text;
             memcpy(&text, slot, sizeof(text));
-            if (text.len > field->max_bytes || !utf8(text)) return NULL;
+            if (bare_check_text(field, text) != BARE_VALID) return NULL;
             value = yyjson_mut_strn(doc, text.data ? text.data : "", text.len);
         } else if (field->type == BARE_FIELD_I64) {
             int64_t number;
             memcpy(&number, slot, sizeof(number));
+            if (bare_check_integer(field, number) != BARE_VALID) return NULL;
             value = yyjson_mut_sint(doc, number);
         } else {
             bool boolean;
@@ -313,7 +310,7 @@ static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *cont
 static bare_response *render(bare_request *request, const bare_contract *contract,
                              const void *models, size_t count, bool many)
 {
-    if (!valid_spec(contract, true) || count > 1000 || (count && !models) ||
+    if (!bare_contract_valid(contract, true) || count > 1000 || (count && !models) ||
         contract->size > SIZE_MAX / (count ? count : 1)) return bare_error(request, BARE_INTERNAL);
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
     if (!doc) return bare_error(request, BARE_INTERNAL);
@@ -358,6 +355,21 @@ static yyjson_mut_val *schema_field(yyjson_mut_doc *doc, const bare_field *field
         !yyjson_mut_obj_add_uint(doc, value, "x-max-bytes", field->max_bytes)) return NULL;
     if (field->type == BARE_FIELD_I64 &&
         !yyjson_mut_obj_add_str(doc, value, "format", "int64")) return NULL;
+    const bare_rules *rules = field->rules;
+    if (rules && ((rules->min_bytes && !yyjson_mut_obj_add_uint(doc, value, "x-min-bytes", rules->min_bytes)) ||
+        (rules->nonblank && !yyjson_mut_obj_add_bool(doc, value, "x-nonblank", true)) ||
+        (rules->format == BARE_TEXT_SLUG &&
+            !yyjson_mut_obj_add_str(doc, value, "pattern", "^[a-z0-9][a-z0-9-]*$")) ||
+        (rules->format == BARE_TEXT_EMAIL && !yyjson_mut_obj_add_str(doc, value, "format", "email")) ||
+        (rules->has_minimum && !yyjson_mut_obj_add_sint(doc, value, "minimum", rules->minimum)) ||
+        (rules->has_maximum && !yyjson_mut_obj_add_sint(doc, value, "maximum", rules->maximum))))
+        return NULL;
+    if (rules && rules->choice_count) {
+        yyjson_mut_val *choices = yyjson_mut_arr(doc);
+        if (!object_add(doc, value, "enum", choices)) return NULL;
+        for (size_t i = 0; i < rules->choice_count; ++i)
+            if (!yyjson_mut_arr_add_str(doc, choices, rules->choices[i])) return NULL;
+    }
     return value;
 }
 
@@ -386,6 +398,43 @@ static yyjson_mut_val *object_child(yyjson_mut_doc *doc, yyjson_mut_val *parent,
 {
     yyjson_mut_val *child = yyjson_mut_obj(doc);
     return object_add(doc, parent, key, child) ? child : NULL;
+}
+
+static bool validation_details(yyjson_mut_doc *doc, yyjson_mut_val *error,
+                               const bare_validation *report)
+{
+    yyjson_mut_val *fields = yyjson_mut_arr(doc);
+    if (!object_add(doc, error, "fields", fields) ||
+        !yyjson_mut_obj_add_bool(doc, error, "truncated",
+                                 report->truncated || report->count > BARE_VALIDATION_LIMIT))
+        return false;
+    for (size_t i = 0; i < report->count && i < BARE_VALIDATION_LIMIT; ++i) {
+        const bare_validation_issue *issue = &report->issues[i];
+        yyjson_mut_val *field = yyjson_mut_obj(doc);
+        if ((issue->field && !yyjson_mut_obj_add_str(doc, field, "field", issue->field)) ||
+            !yyjson_mut_obj_add_str(doc, field, "source", bare_field_source_name(issue->source)) ||
+            !yyjson_mut_obj_add_str(doc, field, "code", bare_validation_code_name(issue->code)) ||
+            !yyjson_mut_arr_append(fields, field)) return false;
+    }
+    return true;
+}
+
+bare_response *bare_validation_error(bare_request *request, const bare_validation *report)
+{
+    if (!report || !report->count) return bare_error(request, BARE_BAD_INPUT);
+    yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
+    if (!doc) return bare_error(request, BARE_INTERNAL);
+    yyjson_mut_val *root = yyjson_mut_obj(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    yyjson_mut_val *error = object_child(doc, root, "error");
+    bool ok = yyjson_mut_obj_add_uint(doc, error, "status", 422) &&
+        validation_details(doc, error, report);
+    size_t len;
+    char *json = ok ? yyjson_mut_write(doc, 0, &len) : NULL;
+    bare_response *response = json ? bare_reply(request, 422, "application/json", (bare_str){json, len}) : NULL;
+    free(json);
+    yyjson_mut_doc_free(doc);
+    return response ? response : bare_error(request, BARE_INTERNAL);
 }
 
 static bool binary_content(yyjson_mut_doc *doc, yyjson_mut_val *parent)
@@ -432,19 +481,36 @@ static bool error_schema(yyjson_mut_doc *doc, yyjson_mut_val *components)
     yyjson_mut_val *schemas = object_child(doc, components, "schemas");
     yyjson_mut_val *error = object_child(doc, schemas, "BareError");
     yyjson_mut_val *details = object_child(doc, object_child(doc, error, "properties"), "error");
-    yyjson_mut_val *status = object_child(doc, object_child(doc, details, "properties"), "status");
+    yyjson_mut_val *properties = object_child(doc, details, "properties");
+    yyjson_mut_val *status = object_child(doc, properties, "status");
+    yyjson_mut_val *fields = object_child(doc, properties, "fields");
+    yyjson_mut_val *truncated = object_child(doc, properties, "truncated");
+    yyjson_mut_val *field = object_child(doc, fields, "items");
+    yyjson_mut_val *parts = object_child(doc, field, "properties");
+    yyjson_mut_val *field_required = yyjson_mut_arr(doc);
     yyjson_mut_val *outer_required = yyjson_mut_arr(doc);
     yyjson_mut_val *inner_required = yyjson_mut_arr(doc);
     return yyjson_mut_obj_add_str(doc, error, "type", "object") &&
         yyjson_mut_arr_add_str(doc, outer_required, "error") && object_add(doc, error, "required", outer_required) &&
         yyjson_mut_obj_add_str(doc, details, "type", "object") &&
         yyjson_mut_arr_add_str(doc, inner_required, "status") && object_add(doc, details, "required", inner_required) &&
-        yyjson_mut_obj_add_str(doc, status, "type", "integer");
+        yyjson_mut_obj_add_str(doc, status, "type", "integer") &&
+        yyjson_mut_obj_add_str(doc, fields, "type", "array") &&
+        yyjson_mut_obj_add_uint(doc, fields, "maxItems", BARE_VALIDATION_LIMIT) &&
+        yyjson_mut_obj_add_str(doc, truncated, "type", "boolean") &&
+        yyjson_mut_obj_add_str(doc, field, "type", "object") &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, parts, "field"), "type", "string") &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, parts, "source"), "type", "string") &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, parts, "code"), "type", "string") &&
+        yyjson_mut_arr_add_str(doc, field_required, "source") &&
+        yyjson_mut_arr_add_str(doc, field_required, "code") &&
+        object_add(doc, field, "required", field_required);
 }
 
 static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *route)
 {
-    if (!valid_spec(route->input, false) || (!route->binary_output && !valid_spec(route->output, true))) return NULL;
+    if (!bare_contract_valid(route->input, false) ||
+        (!route->binary_output && !bare_contract_valid(route->output, true))) return NULL;
     yyjson_mut_val *op = yyjson_mut_obj(doc);
     yyjson_mut_val *params = yyjson_mut_arr(doc);
     bool body = false, body_required = false;
@@ -490,6 +556,7 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
     if (!yyjson_mut_obj_add_str(doc, success, "description", "Success") ||
         !(route->binary_output ? binary_responses(doc, responses, success) : json_response(doc, success, route)) ||
         !error_response(doc, error)) return NULL;
+    if (route->input->count && !error_response(doc, object_child(doc, responses, "422"))) return NULL;
     return op;
 }
 
