@@ -4,7 +4,7 @@
 
 **Build and embed web applications in C.** bare is a Linux-first C17 framework for teams that want SQLite, typed HTTP APIs, server-rendered HTML, and a release that can ship as one executable. The `bare` command scaffolds and builds projects. `libbare` is the C library. Your project compiles to an executable named `app`.
 
-The static team starter handled 2,016 authenticated requests/s with 7.44 ms p99 and 6.90 MiB peak sampled RSS in a mixed htmx and JSON workload. [Benchmark and raw results](docs/performance.md)
+The 0.6.0 static team starter stayed below 8 MiB peak RSS in an 8,000-request authenticated htmx and JSON run with 20,000 seeded issues and SQLite WAL with full synchronization. [Benchmark and raw results](docs/performance.md)
 
 [Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://matteo.merola.co/bare/) · [Design and C17](docs/architecture.md) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
 
@@ -232,7 +232,7 @@ Use `/health/live` for liveness, `/health/ready` for database readiness and `/me
 | `node tools/browser/team.mjs` | Framework | Chromium navigation, sign-in fixture, htmx and admin flows |
 | `node tools/browser/dev.mjs` | Framework | Template, CSS and C reload, including build failure and recovery |
 | `python3 tools/data_smoke.py PATH/TO/app` | Framework | Export ownership, worker recovery and retention |
-| `python3 tools/services_smoke.py APP PROBE OAUTH2_PROXY CADDY` | Framework | Real Dex sign-in and linking, Mailpit inbox delivery and private MinIO round trip |
+| `python3 tools/services_smoke.py APP PROBE OAUTH2_PROXY CADDY` | Framework | Real Dex sign-in and linking, Mailpit inbox delivery and private RustFS round trip |
 | `tools/static.sh starters/team` | Framework | Native musl binary |
 | `tools/scratch-smoke.sh` | Framework | Non-root scratch image with an authenticated SQLite write |
 | `python3 tools/benchmark.py starters/team/build/static/app` | Framework | Authenticated SQLite and mixed HTML/JSON benchmark |

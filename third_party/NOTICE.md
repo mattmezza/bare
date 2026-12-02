@@ -15,6 +15,6 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 | Playwright 1.56.1 | Browser test lane only, including its own [lockfile](../tools/browser/package-lock.json). |
 | musl | Alpine 3.23 native static builder. The cross-build helper has a Zig musl target and uses the signed Alpine aarch64 OpenSSL packages. |
 | Caddy and OAuth2 Proxy | Separate edge processes. These are deployment integrations and are outside the application binary. |
-| Dex, Mailpit and MinIO | Loopback staging services used only by verification. Container digests are pinned in the [live service test](../tools/services_smoke.py). |
+| Dex, Mailpit and RustFS | Loopback staging services used only by verification. Container digests are pinned in the [live service test](../tools/services_smoke.py). |
 
 To update a source dependency, review upstream release notes, update the archive URL and hash, verify its license, and rebuild from a fresh build directory. Re-run the network, browser, sanitizer and static build gates for affected profiles. For Tailwind or Playwright, update the exact npm version and regenerate the lockfile. Update the pinned Alpine image digest and OpenSSL package revisions together and re-run both architecture checks. The core application reports its compiled versions through `app version --json`.

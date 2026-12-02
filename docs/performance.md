@@ -8,9 +8,13 @@ The benchmark runs the real team starter over localhost. It signs in, creates a 
 
 ## Measured footprint
 
-The current build used **6.90 MiB peak sampled RSS**, about **24% less** than the v0.3.0 binary, with similar throughput and tail latency. These are medians of three interleaved runs per build on an Intel Core Ultra 5 235U running Linux 7.2.11. Both binaries were stripped, static amd64 musl builds. Each run seeded 20,000 issues, then made 8,000 requests with eight clients, two server CPUs, four workers, a queue depth of 32 and a connection cap of 128. The mix was 70% htmx fragment reads, 20% JSON list reads and 10% JSON writes.
+The 0.6.0 static Linux amd64 release was tested with 20,000 seeded issues and eight clients making 8,000 authenticated requests. The server used two logical CPUs, four workers, a queue depth of 32 and a connection cap of 128. The run reports latency, throughput, CPU time, memory and HTTP failures. [0.6.0 release and measurements](https://github.com/mattmezza/bare/releases/tag/v0.6.0)
 
-| Metric | v0.3.0 | Current build |
+## Earlier memory comparison
+
+The v0.4.0 work lowered peak sampled RSS to **6.90 MiB**, about **24% less** than v0.3.0, with similar throughput and tail latency. These are medians of three interleaved runs per build on an Intel Core Ultra 5 235U running Linux 7.2.11. Both binaries were stripped, static amd64 musl builds. The load used the same request mix and limits described above.
+
+| Metric | v0.3.0 | v0.4.0 memory changes |
 | --- | ---: | ---: |
 | RSS on startup | 6.13 MiB | 5.49 MiB |
 | Peak sampled RSS | 9.04 MiB | 6.90 MiB |

@@ -88,7 +88,7 @@ Set a 64-character lowercase hex `BARE_METRICS_KEY` for the distinct bearer cred
 
 ## Verify live integrations
 
-The [verification workflow](../.github/workflows/verify.yml) runs a live service lane on Linux with disposable Dex, Mailpit, and MinIO containers. It drives OIDC sign-in and a second fresh sign-in followed by linking, reads a delivered SMTPS message in the Mailpit inbox, and verifies a signed PUT and GET against a private MinIO bucket. The script generates test credentials and a temporary certificate. It binds the services to loopback and removes them after the run. [Service test](../tools/services_smoke.py)
+The [verification workflow](../.github/workflows/verify.yml) runs a live service lane on Linux with disposable Dex, Mailpit, and RustFS containers. It drives OIDC sign-in and a second fresh sign-in followed by linking, reads a delivered SMTPS message in the Mailpit inbox, and verifies a signed PUT and GET against a private RustFS bucket. The script generates test credentials and a temporary certificate. It binds the services to loopback and removes them after the run. [Service test](../tools/services_smoke.py)
 
 ```sh
 python3 tools/services_smoke.py build/network/team/app build/network/lib/network-probe \

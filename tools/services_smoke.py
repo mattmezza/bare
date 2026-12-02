@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify bare with disposable Dex, Mailpit and MinIO services on Linux loopback."""
+"""Verify bare with disposable Dex, Mailpit and RustFS services on Linux loopback."""
 
 import argparse
 import base64
@@ -24,7 +24,7 @@ from tls_smoke import certificates
 
 DEX = "ghcr.io/dexidp/dex@sha256:65b72ca0f4b0bf6d4ada84ec21da8851782563404ac7b8f926923d27ceced9ab"
 MAILPIT = "axllent/mailpit@sha256:6abc8e633df15eaf785cfcf38bae48e66f64beecdc03121e249d0f9ec15f0707"
-MINIO = "minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
+RUSTFS = "rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c"
 
 
 def docker(stack, folder, image, arguments, *, environment=None, entrypoint=None):
@@ -194,7 +194,7 @@ def oidc(app, broker, caddy, folder, cert, key, stack):
 
 def drivers(probe, folder, cert, key, stack):
     context = ssl.create_default_context(cafile=cert)
-    mail_smtp, mail_http, object_port, console = (port() for _ in range(4))
+    mail_smtp, mail_http, object_port = (port() for _ in range(3))
     user, password = "bare-probe", secrets.token_hex(24)
     (folder / "smtp.passwd").write_text(f"{user}:{bcrypt(password)}\n")
     mail = docker(stack, folder, MAILPIT, [], environment={
@@ -221,16 +221,17 @@ def drivers(probe, folder, cert, key, stack):
 
     for path in ("certs", "objects"):
         (folder / path).mkdir()
-    (folder / "certs" / "public.crt").write_bytes(Path(cert).read_bytes())
-    private_key = folder / "certs" / "private.key"
+    (folder / "certs" / "rustfs_cert.pem").write_bytes(Path(cert).read_bytes())
+    private_key = folder / "certs" / "rustfs_key.pem"
     private_key.write_bytes(Path(key).read_bytes())
     private_key.chmod(0o600)
-    object_service = docker(stack, folder, MINIO,
-        ["server", "/fixture/objects", "--address", f"127.0.0.1:{object_port}", "--console-address",
-         f"127.0.0.1:{console}", "--certs-dir", "/fixture/certs"],
-        environment={"MINIO_ROOT_USER": user, "MINIO_ROOT_PASSWORD": password})
+    object_service = docker(stack, folder, RUSTFS, ["rustfs"], environment={
+        "RUSTFS_VOLUMES": "/fixture/objects", "RUSTFS_ADDRESS": f"127.0.0.1:{object_port}",
+        "RUSTFS_ACCESS_KEY": user, "RUSTFS_SECRET_KEY": password, "RUSTFS_TLS_PATH": "/fixture/certs",
+        "RUSTFS_CONSOLE_ENABLE": "false", "RUSTFS_OBS_LOG_DIRECTORY": "",
+    })
     object_url = f"https://127.0.0.1:{object_port}"
-    wait_service(object_service, object_url + "/minio/health/live", context)
+    wait_service(object_service, object_url + "/health/ready", context)
     bucket = object_url + "/bare-verification"
     subprocess.run(["curl", "--silent", "--show-error", "--fail", "--cacert", cert,
                     "--aws-sigv4", "aws:amz:us-east-1:s3", "--config", "-", "-X", "PUT", bucket],
@@ -241,7 +242,7 @@ def drivers(probe, folder, cert, key, stack):
                             capture_output=True, timeout=10)
     assert denied.returncode != 0
     assert code(build_opener(HTTPSHandler(context=context)), bucket + "/verified-object") == 403
-    print("MinIO: signed PUT and GET agree byte for byte, and private access denies other credentials")
+    print("RustFS: signed PUT and GET agree byte for byte, and private access denies other credentials")
 
 
 def main():

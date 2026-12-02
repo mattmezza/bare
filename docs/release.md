@@ -6,7 +6,7 @@ The workspace file panel uses native multipart forms and the existing disk spool
 
 The starter adds SQLite full-text issue search, issue and file quotas, and stable workspace rollout flags. The outbox delivers signed issue webhooks with retry and stable delivery IDs. Data jobs produce owner-scoped NDJSON snapshots and expire archives and credentials in batches. [Storage and jobs guide](storage.md)
 
-The live integration lane runs Dex, Mailpit and MinIO. It checks invitation sign-in, fresh linking and re-sign-in, SMTP inbox delivery, and authenticated S3 reads and writes. [Deployment verification](deployment.md#verify-live-integrations)
+The live integration lane runs Dex, Mailpit and RustFS. It checks invitation sign-in, fresh linking and re-sign-in, SMTP inbox delivery, and authenticated S3 reads and writes. [Deployment verification](deployment.md#verify-live-integrations)
 
 ## 0.5.0
 
@@ -84,7 +84,7 @@ The default public deployment uses Caddy and a separate least-privilege process.
 
 ## Remaining v1 gates
 
-- Verify the deployment's own Google or organization provider, relay and bucket with staging credentials. The live service lane exercises the same integration paths with Dex, Mailpit and MinIO.
+- Verify the deployment's own Google or organization provider, relay and bucket with staging credentials. The live service lane exercises the same integration paths with Dex, Mailpit and RustFS.
 - Keep the in-tree multipart form parser covered by fuzz and browser tests. Evaluate maintained standalone alternatives as part of dependency updates.
 
 Resumable uploads, additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
