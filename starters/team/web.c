@@ -79,7 +79,8 @@ bare_response *web_error(bare_request *request, bare_status status)
     case BARE_BAD_INPUT: code = 422; message = "Check the submitted values."; break;
     case BARE_FORBIDDEN: code = 403; message = "Access denied."; break;
     case BARE_NOT_FOUND: code = 404; message = "This item is unavailable."; break;
-    case BARE_CONFLICT: code = 409; message = "This item already exists or changed."; break;
+    case BARE_CONFLICT: code = 409; message = "This item already exists, changed, or exceeds a workspace limit."; break;
+    case BARE_TOO_LARGE: code = 413; message = "The upload exceeds the size limit."; break;
     case BARE_BUSY: code = 503; message = "Try again shortly."; break;
     default: code = 500; message = "Unable to complete the request."; break;
     }

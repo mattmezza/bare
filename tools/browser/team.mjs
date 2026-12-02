@@ -92,6 +92,12 @@ try {
     data: prefix + 'incomplete',
   });
   assert.equal(truncated.status(), 422);
+  const tooBig = await page.request.post(filePage, {
+    headers: { Origin: base }, multipart: { csrf, file_id: 'oversize',
+      upload: { ...formFile, buffer: Buffer.alloc(8 * 1024 * 1024 + 1) } },
+  });
+  assert.equal(tooBig.status(), 413);
+  assert.match(await tooBig.text(), /upload exceeds the size limit/);
   const bytes = Buffer.alloc(160 * 1024);
   for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
   await page.getByLabel('File identifier').fill('browser-file');
