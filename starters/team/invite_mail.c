@@ -1,13 +1,9 @@
 #include "invite_mail.h"
+#include "mail_templates.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <inttypes.h>
 #include <openssl/crypto.h>
 #include <openssl/hmac.h>
-#include <stdio.h>
 #include <string.h>
-#include <unistd.h>
 
 bare_status app_invite_mail_token(const app_state *app, bare_str nonce, char token[65])
 {
@@ -24,48 +20,6 @@ bare_status app_invite_mail_token(const app_state *app, bare_str nonce, char tok
     token[64] = '\0';
     OPENSSL_cleanse(hash, sizeof(hash));
     return BARE_OK;
-}
-
-static bool write_all(int fd, bare_str bytes)
-{
-    while (bytes.len) {
-        ssize_t result = write(fd, bytes.data, bytes.len);
-        if (result < 0 && errno == EINTR) continue;
-        if (result <= 0) return false;
-        bytes.data += result;
-        bytes.len -= (size_t)result;
-    }
-    return true;
-}
-
-static bool mail_header(int fd, bare_str name, bare_str value)
-{
-    return !value.len || (write_all(fd, name) && write_all(fd, value) && write_all(fd, BARE_STR("\n")));
-}
-
-bare_status app_capture_mail(const char *path, int64_t id, const bare_mail *mail)
-{
-    char destination[64], temporary[80], secret[65];
-    if (app_secret(secret) != BARE_OK) return BARE_INTERNAL;
-    snprintf(destination, sizeof(destination), "job-%" PRId64 ".eml", id);
-    snprintf(temporary, sizeof(temporary), ".%s.tmp", secret);
-    int directory = open(path, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    if (directory < 0) return BARE_IO;
-    int fd = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        close(directory);
-        return BARE_IO;
-    }
-    bool ok = mail_header(fd, BARE_STR("From: "), mail->from) && mail_header(fd, BARE_STR("To: "), mail->to) &&
-              mail_header(fd, BARE_STR("Subject: "), mail->subject) &&
-              write_all(fd, BARE_STR("Content-Type: text/plain; charset=UTF-8\n\n")) &&
-              write_all(fd, mail->body) && write_all(fd, BARE_STR("\n")) && fsync(fd) == 0;
-    if (close(fd)) ok = false;
-    if (ok && linkat(directory, temporary, directory, destination, 0) && errno != EEXIST) ok = false;
-    unlinkat(directory, temporary, 0);
-    if (ok && fsync(directory)) ok = false;
-    close(directory);
-    return ok ? BARE_OK : BARE_IO;
 }
 
 typedef struct { bare_str digest; int64_t now; char recipient[255], workspace[41]; } invitation_mail;
@@ -88,18 +42,15 @@ static bare_status load_invitation(bare_tx *tx, void *context)
 static bare_status send_invitation(app_state *app, const char *directory, const bare_job *job,
                                    const invitation_mail *invite, const char *token)
 {
-    bool german = !strcmp(job->locale, "de");
-    const char *format = german ? "Einladung zum Arbeitsbereich %s.\n\nAnmelden: %s/sign-in\nCode: %s\n\nDer Code ist 24 Stunden ab Erstellung gültig."
-                                : "You have been invited to the %s workspace.\n\nSign in: %s/sign-in\nInvitation code: %s\n\nThe code expires 24 hours after it was created.";
-    char body[640];
-    int length = snprintf(body, sizeof(body), format, invite->workspace, app->origin, token);
-    if (length < 0 || (size_t)length >= sizeof(body)) return BARE_INTERNAL;
-    bare_mail mail = {.from = app_string(app->mail_from), .to = app_string(invite->recipient),
-        .subject = app_string(german ? "Einladung zu bare" : "Your bare workspace invitation"),
-        .body = {body, (size_t)length}};
-    bare_status status = app->capture_invitations ? app_capture_mail(directory, job->id, &mail)
-                                                : bare_mail_send(&app->mail, NULL, &mail);
-    OPENSSL_cleanse(body, sizeof(body));
+    bare_mail_content content;
+    bare_status status = app_render_invitation(job->locale, app_string(invite->workspace), app_string(app->origin),
+                                              app_string(token), &content);
+    if (status != BARE_OK) return status;
+    const bare_mail mail = {.from = app_string(app->mail_from), .to = app_string(invite->recipient),
+        .subject = content.subject, .body = content.text, .html = content.html};
+    status = app->capture_invitations ? app_capture_mail(directory, job->id, &mail)
+                                     : bare_mail_send(&app->mail, NULL, &mail);
+    bare_mail_content_destroy(&content);
     return status;
 }
 

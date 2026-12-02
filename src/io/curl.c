@@ -2,6 +2,7 @@
 #include "bare_webhook.h"
 
 #include <curl/curl.h>
+#include <event2/buffer.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
@@ -172,17 +173,6 @@ bare_status bare_curl_s3(const bare_s3_options *options, bare_blob_driver *drive
     return BARE_OK;
 }
 
-static bool header(struct curl_slist **list, const char *name, bare_str value)
-{
-    char bytes[300];
-    int length = snprintf(bytes, sizeof(bytes), "%s: %.*s", name, (int)value.len, value.data);
-    if (length <= 0 || (size_t)length >= sizeof(bytes)) return false;
-    struct curl_slist *next = curl_slist_append(*list, bytes);
-    if (!next) return false;
-    *list = next;
-    return true;
-}
-
 static bool smtp_configure(CURL *curl, const bare_curl_endpoint *config, const bare_request *request)
 {
     const char *protocol = !strncmp(config->endpoint, "smtps://", 8) ? "smtps" : "smtp";
@@ -198,38 +188,46 @@ static bool smtp_endpoint(const bare_curl_endpoint *config)
     return *authority && (!slash || (slash > authority && !slash[1]));
 }
 
+static bare_status smtp_buffer(void *context, bare_str bytes)
+{
+    return evbuffer_add(context, bytes.data, bytes.len) == 0 ? BARE_OK : BARE_INTERNAL;
+}
+
+static size_t smtp_read(char *bytes, size_t size, size_t count, void *context)
+{
+    if (size && count > SIZE_MAX / size) return CURL_READFUNC_ABORT;
+    int length = evbuffer_remove(context, bytes, size * count);
+    return length < 0 ? CURL_READFUNC_ABORT : (size_t)length;
+}
+
 static bare_status smtp_send(void *context, const bare_request *request, const bare_mail *mail)
 {
     const bare_curl_endpoint *config = context;
     if (!bare_mail_address(mail->from) || !bare_mail_address(mail->to)) return BARE_BAD_INPUT;
-    for (size_t i = 0; i < mail->subject.len; ++i) {
-        if ((unsigned char)mail->subject.data[i] >= 127) return BARE_BAD_INPUT;
+    struct evbuffer *message = evbuffer_new();
+    if (!message) return BARE_INTERNAL;
+    bare_status status = bare_mail_write(mail, smtp_buffer, message);
+    CURL *curl = status == BARE_OK ? curl_easy_init() : NULL;
+    if (curl) {
+        char from[255] = {0}, to[255] = {0};
+        memcpy(from, mail->from.data, mail->from.len);
+        memcpy(to, mail->to.data, mail->to.len);
+        struct curl_slist *recipients = curl_slist_append(NULL, to);
+        bool ok = recipients && smtp_configure(curl, config, request) &&
+            curl_easy_setopt(curl, CURLOPT_MAIL_FROM, from) == CURLE_OK &&
+            curl_easy_setopt(curl, CURLOPT_MAIL_RCPT, recipients) == CURLE_OK &&
+            curl_easy_setopt(curl, CURLOPT_UPLOAD, 1L) == CURLE_OK &&
+            curl_easy_setopt(curl, CURLOPT_READFUNCTION, smtp_read) == CURLE_OK &&
+            curl_easy_setopt(curl, CURLOPT_READDATA, message) == CURLE_OK &&
+            curl_easy_setopt(curl, CURLOPT_INFILESIZE_LARGE, (curl_off_t)evbuffer_get_length(message)) == CURLE_OK;
+        status = transfer_result(ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT, request);
+        curl_easy_cleanup(curl);
+        curl_slist_free_all(recipients);
+    } else if (status == BARE_OK) {
+        status = BARE_INTERNAL;
     }
-    char from[255] = {0}, to[255] = {0};
-    memcpy(from, mail->from.data, mail->from.len);
-    memcpy(to, mail->to.data, mail->to.len);
-    CURL *curl = curl_easy_init();
-    if (!curl) return BARE_INTERNAL;
-    struct curl_slist *recipients = curl_slist_append(NULL, to);
-    struct curl_slist *headers = NULL;
-    curl_mime *mime = curl_mime_init(curl);
-    curl_mimepart *part = mime ? curl_mime_addpart(mime) : NULL;
-    bool ok = recipients && part && header(&headers, "From", mail->from) &&
-        header(&headers, "To", mail->to) && header(&headers, "Subject", mail->subject) &&
-        smtp_configure(curl, config, request) &&
-        curl_mime_type(part, "text/plain; charset=UTF-8") == CURLE_OK &&
-        curl_mime_data(part, mail->body.data ? mail->body.data : "", mail->body.len) == CURLE_OK &&
-        curl_mime_encoder(part, "quoted-printable") == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_MAIL_FROM, from) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_MAIL_RCPT, recipients) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) == CURLE_OK &&
-        curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime) == CURLE_OK;
-    CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
-    curl_easy_cleanup(curl);
-    curl_mime_free(mime);
-    curl_slist_free_all(headers);
-    curl_slist_free_all(recipients);
-    return transfer_result(result, request);
+    evbuffer_free(message);
+    return status;
 }
 
 bare_status bare_curl_smtp(const bare_curl_endpoint *config, bare_mail_driver *driver)
@@ -252,6 +250,17 @@ bare_status bare_curl_smtp_check(const bare_curl_endpoint *config)
     CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
     curl_easy_cleanup(curl);
     return transfer_result(result, NULL);
+}
+
+static bool header(struct curl_slist **list, const char *name, bare_str value)
+{
+    char bytes[300];
+    int length = snprintf(bytes, sizeof(bytes), "%s: %.*s", name, (int)value.len, value.data);
+    if (length <= 0 || (size_t)length >= sizeof(bytes)) return false;
+    struct curl_slist *next = curl_slist_append(*list, bytes);
+    if (!next) return false;
+    *list = next;
+    return true;
 }
 
 static bare_status webhook_post(void *context, const bare_webhook_delivery *event)

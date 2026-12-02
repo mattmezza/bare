@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Check direct HTTPS and optional OpenSSL-based driver traffic on loopback."""
+from email import policy
+from email.parser import BytesParser
 import json
 import hashlib
 import hmac
@@ -220,8 +222,9 @@ def probe_drivers(probe, cert, key):
         environment.update(BARE_TEST_SMTP=f"smtps://127.0.0.1:{mail.server_address[1]}",
                            BARE_TEST_FROM="from@example.test", BARE_TEST_TO="to@example.test", BARE_TEST_CA=cert)
         subprocess.run([probe, "smtp"], env=environment, check=True, timeout=8)
-        assert b"Subject: bare driver fixture" in MailFixture.delivered
-        assert b"mail fixture content" in MailFixture.delivered
+        message = BytesParser(policy=policy.strict).parsebytes(MailFixture.delivered)
+        assert message["Subject"] == "bare driver fixture"
+        assert message.get_content_type() == "text/plain" and "mail fixture content" in message.get_content()
     finally:
         for server in (web, mail):
             server.shutdown()

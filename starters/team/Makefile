@@ -16,10 +16,11 @@ override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 
 BARE_LIB_DIR ?= $(abspath $(BUILD)/libbare)
 BARE_LIB = $(BARE_LIB_DIR)/libbare.a
-SOURCES = common.c settings.c audit.c identity.c invite_mail.c issues.c api.c files.c storage_jobs.c routes.c worker.c schedules.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
-GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c
+SOURCES = common.c settings.c audit.c identity.c invite_mail.c mail_templates.c mail_capture.c issues.c api.c files.c storage_jobs.c routes.c worker.c schedules.c workspace_controls.c data_jobs.c $(wildcard features/*/*.c)
+GENERATED = $(BUILD)/contracts.gen.c $(BUILD)/migrations.gen.c $(BUILD)/mail.gen.c
 MIGRATIONS = $(wildcard migrations/*.sql migrations/steps.json)
 TEMPLATES = $(wildcard templates/*.html features/*/*.html)
+MAIL_TEMPLATES = $(wildcard mail_templates/*/*/*)
 ifeq ($(PROFILE),api)
 override CPPFLAGS += -DBARE_API_ONLY
 else
@@ -59,6 +60,10 @@ $(BUILD)/migrations.list: FORCE | $(BUILD)
 	@printf '%s\n' $(MIGRATIONS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
+$(BUILD)/mail.list: FORCE | $(BUILD)
+	@printf '%s\n' $(MAIL_TEMPLATES) > $@.tmp
+	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
+
 $(BUILD)/objects.list: FORCE | $(BUILD)
 	@printf '%s\n' $(OBJECTS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
@@ -68,6 +73,9 @@ $(BUILD)/contracts.gen.h $(BUILD)/contracts.gen.c &: contracts.json $(BARE_HOME)
 
 $(BUILD)/migrations.gen.c: $(BUILD)/migrations.list $(MIGRATIONS) $(BARE_HOME)/tools/embed.py | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --migrations migrations
+
+$(BUILD)/mail.gen.c: $(BUILD)/mail.list $(MAIL_TEMPLATES) $(BARE_HOME)/tools/embed.py | $(BUILD)
+	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --mail mail_templates
 
 $(BUILD)/htmx/.sha256: $(BARE_HOME)/tools/dependencies.py $(BARE_HOME)/third_party/versions.json | $(BUILD)
 	$(PYTHON) $(BARE_HOME)/tools/dependencies.py htmx $(BUILD)/htmx

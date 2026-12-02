@@ -1,6 +1,7 @@
 #ifndef BARE_DRIVERS_H
 #define BARE_DRIVERS_H
 #include "bare_jobs.h"
+#include "bare_mail.h"
 
 typedef struct {
     void *context;
@@ -47,16 +48,6 @@ bare_blob_driver bare_local_blobs_interface(bare_local_blobs *);
 bare_status bare_local_blob_open(bare_local_blobs *, bare_str key, int *fd);
 bare_status bare_local_blob_remove(bare_local_blobs *, bare_str key);
 void bare_local_blobs_close(bare_local_blobs *);
-
-typedef struct { bare_str from, to, subject, body; } bare_mail;
-typedef struct {
-    void *context;
-    bare_status (*send)(void *, const bare_request *, const bare_mail *);
-} bare_mail_driver;
-
-/* Checks the plain addr-spec subset supported by the SMTP driver. */
-bool bare_mail_address(bare_str);
-bare_status bare_mail_send(const bare_mail_driver *, const bare_request *, const bare_mail *);
 
 /* Optional libcurl adapters. The host initializes libcurl before making
  * instances and keeps options and their strings alive until calls finish.

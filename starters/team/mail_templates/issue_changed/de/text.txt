@@ -1,0 +1,1 @@
+Der Vorgang {{issue}} wurde aktualisiert.

@@ -2,6 +2,7 @@
 #include "bare_files.h"
 #include "bare_html.h"
 #include "bare_identity.h"
+#include "bare_mail.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -55,9 +56,34 @@ static bare_response *parse_form(bare_request *request)
     return bare_reply(request, 200, "text/plain", ((bare_str){bytes, read}));
 }
 
+static bare_status discard_mail(void *context, bare_str bytes)
+{
+    (void)context;
+    (void)bytes;
+    return BARE_OK;
+}
+
+static void email(bare_str input, bool subject_input)
+{
+    const bare_template_field sample = {.name = "field", .value = BARE_STR("Für <Ada>")};
+    const bare_mail_template view = {.subject = subject_input ? input : BARE_STR("Mail fuzz"),
+        .text = BARE_STR("Hi {{field}}"), .html = subject_input ? BARE_STR("<p>{{field}}</p>") : input};
+    bare_mail_content content;
+    if (bare_mail_render(&view, &sample, 1, &content) == BARE_OK) {
+        const bare_mail mail = {.from = BARE_STR("sender@example.test"), .to = BARE_STR("receiver@example.test"),
+            .subject = content.subject, .body = content.text, .html = content.html};
+        (void)bare_mail_write(&mail, discard_mail, NULL);
+        bare_mail_content_destroy(&content);
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!size || size > 16384) return 0;
+    if (data[0] & 32) {
+        email((bare_str){(const char *)data + 1, size - 1}, data[0] & 1);
+        return 0;
+    }
     if (data[0] & 8) {
         bare_verified_identity identity = {.issuer = BARE_STR("https://fixture.invalid"),
             .subject = BARE_STR("tester"), .email = BARE_STR("tester@example.test")};

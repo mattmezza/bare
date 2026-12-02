@@ -32,6 +32,8 @@ jobs:
           bare check
           bare test
           bare test --profile api
+          python3 "$GITHUB_WORKSPACE/tools/mail_smoke.py" ./build/app
+          python3 "$GITHUB_WORKSPACE/tools/mail_smoke.py" ./build/api/app
           python3 "$GITHUB_WORKSPACE/tools/file_smoke.py" ./build/api/app
           python3 "$GITHUB_WORKSPACE/tools/data_smoke.py" ./build/api/app
           python3 "$GITHUB_WORKSPACE/tools/operations_smoke.py" ./build/api/app
@@ -124,6 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: tools/static.sh starters/team
+      - run: python3 tools/mail_smoke.py starters/team/build/static/app
       - run: tools/scratch-smoke.sh
       - name: Static team memory budget
         if: matrix.arch == 'amd64'

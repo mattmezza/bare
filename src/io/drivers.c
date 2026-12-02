@@ -339,39 +339,6 @@ bare_blob_driver bare_local_blobs_interface(bare_local_blobs *local)
         .max_bytes = local->max_bytes, .remove = local_remove};
 }
 
-static bool mail_header(bare_str header, size_t limit)
-{
-    if (!header.data || !header.len || header.len > limit) return false;
-    for (size_t i = 0; i < header.len; ++i) {
-        unsigned char c = (unsigned char)header.data[i];
-        if (c < 32 || c == 127) return false;
-    }
-    return true;
-}
-
-bool bare_mail_address(bare_str value)
-{
-    if (!value.data || value.len < 3 || value.len > 254) return false;
-    bool at = false;
-    for (size_t i = 0; i < value.len; ++i) {
-        char ch = value.data[i];
-        if (ch == '@' && !at && i && i + 1 < value.len) at = true;
-        else if (!ch || !strchr("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+_-", ch))
-            return false;
-    }
-    return at;
-}
-
-bare_status bare_mail_send(const bare_mail_driver *driver, const bare_request *request, const bare_mail *mail)
-{
-    if (!driver || !driver->send || !mail || !mail_header(mail->from, 254) ||
-        !mail_header(mail->to, 254) || !mail_header(mail->subject, 240) ||
-        (mail->body.len && !mail->body.data)) return BARE_INVALID;
-    if (mail->body.len > 65536) return BARE_TOO_LARGE;
-    if (stop(request)) return BARE_CANCELLED;
-    return driver->send(driver->context, request, mail);
-}
-
 #ifndef BARE_ENABLE_CURL
 bare_status bare_curl_s3(const bare_s3_options *options, bare_blob_driver *driver)
 {

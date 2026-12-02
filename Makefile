@@ -20,7 +20,7 @@ ifneq ($(filter 1,$(TLS) $(NETWORK)),)
 TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
 endif
 override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
-LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o yyjson.o io/drivers.o io/spool.o auth/identity.o auth/session.o)
+LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o yyjson.o io/drivers.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o)
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
@@ -80,7 +80,7 @@ $(BUILD)/http/server.o: $(EVENT_ARCHIVE)
 ifeq ($(NETWORK),1)
 $(CURL_ARCHIVE): tools/curl_build.py tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/curl_build.py $(BUILD)/deps/curl "$(CC)"
-$(BUILD)/io/curl.o: $(CURL_ARCHIVE)
+$(BUILD)/io/curl.o: $(CURL_ARCHIVE) $(EVENT_ARCHIVE)
 endif
 
 $(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(WSLAY_ARCHIVE) $(CURL_ARCHIVE)

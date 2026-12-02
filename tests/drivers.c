@@ -34,8 +34,61 @@ static bare_status fake_mail(void *context, const bare_request *request, const b
 {
     assert(!request);
     assert(mail->body.len == 4);
+    assert(mail->html.len == 8);
     ++*(unsigned *)context;
     return BARE_OK;
+}
+
+static bare_status fail_mail_write(void *context, bare_str bytes)
+{
+    assert(bytes.len);
+    ++*(unsigned *)context;
+    return BARE_IO;
+}
+
+static void mail_cases(void)
+{
+    const bare_template_field fields[] = {{.name = "name", .value = BARE_STR("<Ada & \"Friends\">"),
+        .trusted_html = true}};
+    bare_mail_template view = {.subject = BARE_STR("Neu für {{name}}"), .text = BARE_STR("Hi {{name}}"),
+        .html = BARE_STR("<p title=\"{{name}}\">{{name}}</p>")};
+    bare_mail_content rendered;
+    assert(bare_mail_render(&view, fields, 1, &rendered) == BARE_OK);
+    assert(!strcmp(rendered.subject.data, "Neu für <Ada & \"Friends\">"));
+    assert(!strcmp(rendered.text.data, "Hi <Ada & \"Friends\">"));
+    assert(!strcmp(rendered.html.data,
+        "<p title=\"&lt;Ada &amp; &quot;Friends&quot;&gt;\">&lt;Ada &amp; &quot;Friends&quot;&gt;</p>"));
+    bare_mail_content_destroy(&rendered);
+    assert(!rendered.subject.data && !rendered.text.data && !rendered.html.data);
+
+    view.html = BARE_STR("<b>{{{name}}}</b>");
+    assert(bare_mail_render(&view, fields, 1, &rendered) == BARE_INVALID);
+    assert(!rendered.subject.data && !rendered.text.data && !rendered.html.data);
+    view.html = (bare_str){0};
+    assert(bare_mail_render(&view, NULL, 0, &rendered) == BARE_INVALID);
+    view.subject = BARE_STR("Line one\nLine two");
+    assert(bare_mail_render(&view, fields, 1, &rendered) == BARE_INVALID);
+    view.subject = BARE_STR("Subject");
+    view.text = BARE_STR("\xc0\x80");
+    assert(bare_mail_render(&view, NULL, 0, &rendered) == BARE_INVALID);
+    view.text = BARE_STR("");
+    assert(bare_mail_render(&view, NULL, 0, &rendered) == BARE_OK && !rendered.html.data);
+    bare_mail_content_destroy(&rendered);
+
+    unsigned delivered = 0;
+    bare_mail_driver mail = {&delivered, fake_mail};
+    bare_mail message = {.from = BARE_STR("from@example.test"), .to = BARE_STR("to@example.test"),
+        .subject = BARE_STR("Issue changed"), .body = BARE_STR("Body"), .html = BARE_STR("<b>B</b>")};
+    assert(bare_mail_send(&mail, NULL, &message) == BARE_OK && delivered == 1);
+    unsigned writes = 0;
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_IO && writes == 1);
+    message.subject = BARE_STR("Unsafe\r\nHeader:");
+    assert(bare_mail_send(&mail, NULL, &message) == BARE_INVALID && delivered == 1);
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    message.subject = BARE_STR("Subject");
+    message.html.len = 64 * 1024;
+    assert(bare_mail_send(&mail, NULL, &message) == BARE_TOO_LARGE && delivered == 1);
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_TOO_LARGE && writes == 1);
 }
 
 int main(void)
@@ -75,13 +128,7 @@ int main(void)
     snprintf(path, sizeof(path), "%s/local", folder);
     assert(!unlink(path) && !rmdir(folder));
 
-    unsigned delivered = 0;
-    bare_mail_driver mail = {&delivered, fake_mail};
-    bare_mail message = {BARE_STR("from@example.test"), BARE_STR("to@example.test"),
-                         BARE_STR("Issue changed"), BARE_STR("Body")};
-    assert(bare_mail_send(&mail, NULL, &message) == BARE_OK && delivered == 1);
-    message.subject = BARE_STR("Unsafe\r\nHeader:");
-    assert(bare_mail_send(&mail, NULL, &message) == BARE_INVALID && delivered == 1);
-    puts("drivers: expiry, byte caps, atomic local publication and replaceable mail pass");
+    mail_cases();
+    puts("drivers: expiry, byte caps, atomic local publication, mail rendering and replaceable transport pass");
     return 0;
 }

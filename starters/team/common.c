@@ -70,7 +70,6 @@ bool app_csrf(const actor *identity, bare_str csrf)
 const char *app_translate(const char *locale, const char *key)
 {
     bool german = locale && !strcmp(locale, "de");
-    if (!strcmp(key, "issue_changed")) return german ? "Vorgang geändert" : "Issue changed";
     if (!strcmp(key, "issues")) return german ? "Vorgänge" : "Issues";
     if (!strcmp(key, "workspaces")) return german ? "Arbeitsbereiche" : "Workspaces";
     return key;

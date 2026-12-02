@@ -1,14 +1,10 @@
 #ifndef BARE_HTML_H
 #define BARE_HTML_H
-#include "bare.h"
+#include "bare_template.h"
 
 typedef struct { const char *name; bare_str content; } bare_template;
 typedef struct { const bare_template *entries; size_t count; } bare_templates;
-typedef struct {
-    const char *name;
-    bare_str value;
-    bool trusted_html; /* Explicit opt-in for pre-rendered or application-owned markup. */
-} bare_html_field;
+typedef bare_template_field bare_html_field;
 
 /* Template syntax uses {{name}} for escaped text/quoted text attributes,
  * {{{name}}} for trusted markup, and {{>name}} for includes. Templates are

@@ -47,7 +47,7 @@ bool bare_contract_valid(const bare_contract *contract, bool output)
     return true;
 }
 
-static bool utf8(bare_str text)
+bool bare_valid_utf8(bare_str text)
 {
     if (text.len && !text.data) return false;
     size_t i = 0;
@@ -107,7 +107,7 @@ static bool blank(bare_str text)
 bare_validation_code bare_check_text(const bare_field *field, bare_str text)
 {
     if (text.len > field->max_bytes) return BARE_FIELD_TOO_LONG;
-    if (!utf8(text)) return BARE_FIELD_FORMAT;
+    if (!bare_valid_utf8(text)) return BARE_FIELD_FORMAT;
     const bare_rules *rules = field->rules;
     if (!rules) return BARE_VALID;
     if (text.len < rules->min_bytes) return BARE_FIELD_TOO_SHORT;

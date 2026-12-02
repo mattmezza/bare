@@ -153,6 +153,7 @@ def oidc(app, broker, caddy, folder, cert, key, stack, mail=None):
         assert message["To"][0]["Address"] == invitee
         assert base + "/sign-in" in message["Text"]
         received = re.search(r"Invitation code: ([0-9a-f]{64})", message["Text"])[1]
+        assert f'href="{base}/sign-in"' in message["HTML"] and received in message["HTML"]
         assert received == invitation
         with sqlite3.connect(env["BARE_DB"]) as database:
             archived = database.execute("SELECT payload FROM bare_jobs WHERE kind='send_invitation'").fetchone()[0]

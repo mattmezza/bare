@@ -8,8 +8,9 @@ import re
 SAFE_MIGRATION = re.compile(r"[0-9]{4}_[a-z0-9_]+\Z")
 
 
-def data_array(symbol, path):
-    raw = path.read_bytes()
+def data_array(symbol, path, raw=None):
+    if raw is None:
+        raw = path.read_bytes()
     content = [f"static const char {symbol}[] = {{"]
     if b"\x00" in raw or len(raw) > 1024 * 1024:
         raise SystemExit(f"{path}: expected a text asset of at most 1 MiB")
@@ -82,18 +83,57 @@ def web(folder, css, htmx, features, file_script):
     return lines
 
 
+def mail(folder):
+    lines = ['#include "mail_templates.h"']
+    entries = []
+    for template in sorted(path for path in folder.iterdir() if path.is_dir()):
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", template.name):
+            raise SystemExit(f"{template}: use a lowercase mail template name")
+        locales = sorted(path for path in template.iterdir() if path.is_dir())
+        if not any(path.name == "en" for path in locales):
+            raise SystemExit(f"{template}: add the fallback en locale")
+        for locale in locales:
+            if not re.fullmatch(r"[a-z]{2,3}(?:-[A-Z]{2})?", locale.name):
+                raise SystemExit(f"{locale}: expected a locale such as en or pt-BR")
+            fields = []
+            for field, filename in (("subject", "subject.txt"), ("text", "text.txt"), ("html", "body.html")):
+                path = locale / filename
+                if field == "html" and not path.exists():
+                    continue
+                try:
+                    raw = path.read_bytes()
+                    raw.decode("utf-8")
+                except (OSError, UnicodeDecodeError) as error:
+                    raise SystemExit(f"{path}: expected a readable UTF-8 template ({error})") from error
+                if field == "subject":
+                    raw = raw.removesuffix(b"\n").removesuffix(b"\r")
+                    if not raw or any(byte < 32 or byte == 127 for byte in raw):
+                        raise SystemExit(f"{path}: expected a single nonempty subject line")
+                symbol = f"mail_{len(entries)}_{field}"
+                lines.extend(data_array(symbol, path, raw))
+                fields.append(f".{field} = {{{symbol}, sizeof({symbol}) - 1}}")
+            entries.append(f'    {{"{template.name}", "{locale.name}", {{{", ".join(fields)}}}}},')
+    if not entries:
+        raise SystemExit(f"{folder}: add a mail template with an English locale")
+    lines.extend(["const app_mail_template app_mail_templates[] = {", *entries, "};",
+                  "const size_t app_mail_template_count = sizeof(app_mail_templates) / sizeof(*app_mail_templates);"])
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--migrations", type=Path)
     group.add_argument("--templates", type=Path)
+    group.add_argument("--mail", type=Path)
     parser.add_argument("--feature-templates", type=Path)
     parser.add_argument("--css", type=Path)
     parser.add_argument("--htmx", type=Path)
     parser.add_argument("--file-script", type=Path)
     args = parser.parse_args()
     result = (migrations(args.migrations) if args.migrations else
+              mail(args.mail) if args.mail else
               web(args.templates, args.css, args.htmx, args.feature_templates, args.file_script))
     args.output.write_text("/* Generated. Edit the source assets. */\n" + "\n".join(result) + "\n")
 

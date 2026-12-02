@@ -69,7 +69,21 @@ try {
   });
   await wait(() => (logs.match(/^Reload generation /gm) ?? []).length === 3);
   assert.equal((logs.match(/^listening /gm) ?? []).length, 2);
-  console.log('Dev: authenticated SSE, template and CSS refresh, retained child on build failure and C rebuild pass');
+
+  const mail = join(project, 'mail_templates/invitation/en/text.txt');
+  const originalMail = await readFile(mail, 'utf8');
+  await appendFile(mail, '\n{{missing_field}}\n');
+  await wait(() => logs.includes('mail_templates/invitation/en: could not render the preview'));
+  assert.equal((await (await fetch(`${base}/health/live`)).json()).status, 'recovered');
+  assert.equal((logs.match(/^listening /gm) ?? []).length, 2);
+  await writeFile(mail, `${originalMail}\nPreview fixture updated.\n`);
+  await wait(() => (logs.match(/^Reload generation /gm) ?? []).length === 4);
+  assert.equal((logs.match(/^listening /gm) ?? []).length, 3);
+  const preview = spawnSync(join(project, 'build/dev/compile/app'),
+    ['mail', 'preview', 'invitation', 'en', 'text'], { cwd: project, env, encoding: 'utf8', timeout: 5000 });
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /Preview fixture updated/);
+  console.log('Dev: authenticated SSE, web assets, C rebuilds and mail templates pass with last-good recovery');
 } catch (error) {
   console.error(logs.slice(-14000));
   throw error;

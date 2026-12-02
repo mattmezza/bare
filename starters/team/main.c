@@ -7,6 +7,7 @@
 #include "workspace_controls.h"
 #include "settings.h"
 #include "schedules.h"
+#include "mail_templates.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -68,7 +69,7 @@ static bare_status version(void)
     printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"sqlite_fts5\":true,\"multipart\":true,"
-           "\"audit\":true,\"scheduler\":true,"
+           "\"audit\":true,\"scheduler\":true,\"email_templates\":true,"
            "\"tls\":%s,\"smtp\":%s,\"smtp_starttls\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",
            BARE_VERSION, bare_http_version(), bare_db_version(), bare_json_version(),
@@ -293,7 +294,15 @@ int main(int argc, char **argv)
     bare_app app = app_routes(&state);
     if (argc >= 2 && (!strcmp(argv[1], "openapi") || !strcmp(argv[1], "explain")))
         return describe(&app, argc, argv) != BARE_OK;
-    if (argc == 2 && !strcmp(argv[1], "check")) return bare_app_check(&app) != BARE_OK;
+    if (argc == 2 && !strcmp(argv[1], "check"))
+        return bare_app_check(&app) != BARE_OK || app_mail_check() != BARE_OK;
+    if (argc >= 2 && !strcmp(argv[1], "mail")) {
+        bare_status status = argc == 6 && !strcmp(argv[2], "preview")
+            ? app_mail_preview(argv[3], argv[4], argv[5]) : BARE_INVALID;
+        if (status == BARE_OK) return 0;
+        fprintf(stderr, "Mail preview: %s.\nUsage: app mail preview NAME LOCALE text|html|eml\n", status_name(status));
+        return 1;
+    }
     app_settings settings;
     const char *invalid = app_settings_load(&settings);
     if (invalid) {
@@ -346,6 +355,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "app %s: %s\n", argc > 1 ? argv[1] : "serve", status_name(status));
         if (status == BARE_INVALID)
             fputs("Commands: serve, check, doctor [--probe], version --json, openapi, explain route METHOD PATH --json,\n"
+                  "  mail preview NAME LOCALE text|html|eml\n"
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs, schedule status|tick, audit [WORKSPACE|- [ACTION]],\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"

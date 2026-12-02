@@ -1,0 +1,6 @@
+Einladung zum Arbeitsbereich {{workspace}}.
+
+Anmelden: {{origin}}/sign-in
+Code: {{code}}
+
+Der Code ist 24 Stunden ab Erstellung gültig.
