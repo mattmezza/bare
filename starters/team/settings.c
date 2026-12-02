@@ -104,7 +104,6 @@ const char *app_settings_load(app_settings *out)
         return "BARE_LISTEN and BARE_INSECURE_LOOPBACK must match the exposure profile";
     if (out->host && !authority(out->host)) return "BARE_HOST must be a hostname and optional port";
     if (out->origin && !origin_valid(out->origin)) return "BARE_ORIGIN must be an HTTP(S) origin without a path";
-    if (out->standalone && (!out->host || !out->origin)) return "Standalone exposure requires BARE_HOST and BARE_ORIGIN";
     if ((out->certificate == NULL) != (out->private_key == NULL) || (out->certificate && !bare_http_tls_enabled()))
         return "Direct TLS requires a TLS build and both BARE_TLS_CERT and BARE_TLS_KEY";
     if ((out->issuer == NULL) != (out->broker_key == NULL) || (out->broker_key && strlen(out->broker_key) < 32))
@@ -136,6 +135,13 @@ const char *app_settings_load(app_settings *out)
             return "A webhook requires BARE_WEBHOOK_URL and a 32–128 byte BARE_WEBHOOK_SECRET";
     }
     return NULL;
+}
+
+bool app_settings_exposure_ready(const app_settings *settings)
+{
+    if (!settings->standalone || (settings->host && settings->origin)) return true;
+    fputs("Standalone exposure requires BARE_HOST and BARE_ORIGIN.\n", stderr);
+    return false;
 }
 
 bare_status app_settings_drivers(const app_settings *settings, app_state *state, bool *network)
@@ -224,6 +230,7 @@ static bool probe_s3(const bare_blob_driver *blobs)
 
 bare_status app_doctor(const app_settings *settings, app_state *state, bool probe)
 {
+    bool exposure = app_settings_exposure_ready(settings);
     bool db = database_writable(settings->database), consistent = true, conflict = false;
     if (db) {
         bare_status status = bare_db_open(&(bare_db_options){.path = settings->database, .connections = 1,
@@ -271,5 +278,5 @@ bare_status app_doctor(const app_settings *settings, app_state *state, bool prob
     bool s3 = !probe || !state->s3.put || probe_s3(&state->s3);
     if (probe && settings->mail_mode == MAIL_SMTP) printf("SMTP probe %s\n", smtp ? "ok" : "fail • Check TLS and SMTP credentials.");
     if (probe && state->s3.put) printf("S3 probe %s\n", s3 ? "ok" : "fail • Check TLS, region and write/read/delete permissions for bare-doctor-*.");
-    return db && files && capture && exports && tls && oidc && smtp && s3 ? BARE_OK : BARE_INVALID;
+    return exposure && db && files && capture && exports && tls && oidc && smtp && s3 ? BARE_OK : BARE_INVALID;
 }

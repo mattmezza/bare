@@ -1,6 +1,6 @@
 # bare release notes
 
-## 0.7.0
+## 0.7.1
 
 The team starter can queue invitation email through capture mail or authenticated SMTP. The network driver accepts implicit TLS and mandatory STARTTLS. A private S3 bucket can store new workspace files. The app persists each file's backend, enforces workspace access before storage I/O and uses durable cleanup jobs for remote object deletion and interrupted uploads. [Configure drivers](deployment.md#use-smtp-and-s3-in-a-generated-app)
 
@@ -101,12 +101,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.7.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.7.1 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.7.0 -f publish=false
+gh workflow run release.yml -f tag=v0.7.1 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)

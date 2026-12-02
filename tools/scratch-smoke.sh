@@ -35,7 +35,8 @@ curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
 curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
     "$url/api/workspaces/acme/issues?q=SQLite" | grep -q '"issue_id":"scratch"'
 scratch_command() {
-    docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" "$@"
+    docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" \
+        -e BARE_HOST=bare.test -e BARE_ORIGIN=https://bare.test "$tag" "$@"
 }
 archive=$(scratch_command export request acme 1)
 scratch_command doctor | grep -q '^database ok'

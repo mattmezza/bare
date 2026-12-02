@@ -126,6 +126,7 @@ enum { SERVER_WORKERS = 4 };
 
 static bare_status serve(app_state *state, const bare_app *app, const app_settings *settings, sigset_t *signals)
 {
+    if (!app_settings_exposure_ready(settings)) return BARE_INVALID;
     bool pending = false;
     bare_status status = bare_db_migrate(state->db, app_migrations, app_migration_count,
                                          BARE_MIGRATE_STATUS, pending_migration, &pending);

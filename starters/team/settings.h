@@ -21,6 +21,7 @@ typedef struct {
 
 /* Returns an environment variable or invariant name on invalid input. */
 const char *app_settings_load(app_settings *);
+bool app_settings_exposure_ready(const app_settings *);
 bare_status app_settings_drivers(const app_settings *, app_state *, bool *network);
 bare_status app_doctor(const app_settings *, app_state *, bool probe);
 

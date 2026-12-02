@@ -29,6 +29,9 @@ def exercise(app, folder):
         db.execute("PRAGMA user_version=1")
     assert "pending 0011_audit" in cli("doctor", expected=1)
     cli("migrate", "apply")
+    image = {"BARE_STANDALONE": "1", "BARE_LISTEN": "0.0.0.0:8080"}
+    assert "0011_audit" in cli("migrate", "status", **image)
+    assert "requires BARE_HOST and BARE_ORIGIN" in cli("doctor", expected=1, **image)
     assert "database ok" in cli("doctor")
     assert "BARE_ORIGIN" in cli("doctor", expected=2, BARE_ORIGIN="https://example.test/unexpected-path")
     assert "BARE_FILE_DIR" in cli("doctor", expected=1, BARE_FILE_DIR=str(folder / "missing"))
