@@ -1,0 +1,117 @@
+name: Linux release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag such as v0.3.0
+        required: true
+        type: string
+      publish:
+        description: Create the public release after verification
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            output: static
+            network: 0
+            suffix: ''
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            output: static-arm64
+            network: 0
+            suffix: -arm64
+          - runner: ubuntu-24.04
+            arch: amd64-network
+            output: static-network
+            network: 1
+            suffix: -network
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Verify the version tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: tools/verify-tag.sh
+      - name: Build and verify static binary
+        env:
+          BARE_STATIC_SUFFIX: ${{ matrix.suffix }}
+          BARE_STATIC_TLS: ${{ matrix.network }}
+          BARE_STATIC_NETWORK: ${{ matrix.network }}
+        run: |
+          tools/static.sh starters/team
+          if [[ $BARE_STATIC_NETWORK = 1 ]]; then
+            tools/scratch-network-smoke.sh
+          else
+            tools/scratch-smoke.sh "starters/team/build/static$BARE_STATIC_SUFFIX"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.output }}
+          path: starters/team/build/${{ matrix.output }}/
+          if-no-files-found: error
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          path: starters/team/build
+      - name: Package verified outputs
+        env:
+          TAG: ${{ inputs.tag }}
+          BARE_PACKAGE_DIR: dist/release
+        run: |
+          tools/verify-tag.sh
+          tools/package.sh
+          cd "$BARE_PACKAGE_DIR"
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundles
+          path: dist/release/
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish
+    needs: assemble
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release-bundles
+          path: bundles
+      - name: Publish the checked archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd bundles
+          sha256sum --check SHA256SUMS
+          args=(--latest)
+          if [[ $TAG == *-* ]]; then args=(--prerelease); fi
+          gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag "${args[@]}" --generate-notes --title "bare ${TAG#v}"
