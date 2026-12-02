@@ -1,0 +1,37 @@
+site_name: bare
+site_description: Build and embed web applications in C.
+site_dir: build/docs
+site_url: !ENV [BARE_DOCS_URL, '']
+repo_url: !ENV [BARE_DOCS_REPO, '']
+theme:
+  name: mkdocs
+  color_mode: auto
+  user_color_mode_toggle: true
+  navigation_depth: 2
+plugins:
+  - search
+hooks:
+  - tools/docs_links.py
+extra_css:
+  - assets/reading.css
+markdown_extensions:
+  - admonition
+  - toc:
+      permalink: true
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    not_found: warn
+nav:
+  - Overview: index.md
+  - Get started: quickstart.md
+  - Build an app:
+      - HTTP and middleware: http.md
+      - SQLite and jobs: storage.md
+      - Embedding: embedding.md
+  - Run an app:
+      - Deployment and recovery: deployment.md
+      - Publish the documentation: publishing.md
+  - Release notes: release.md

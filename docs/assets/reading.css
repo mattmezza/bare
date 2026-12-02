@@ -1,0 +1,18 @@
+:root {
+  --bs-body-font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --bs-body-line-height: 1.7;
+  --bs-link-color: #286247;
+  --bs-link-color-rgb: 40, 98, 71;
+}
+[data-bs-theme="dark"] {
+  --bs-link-color: #a0ddba;
+  --bs-link-color-rgb: 160, 221, 186;
+}
+:root .navbar { background: #153d30 !important; }
+.navbar .navbar-brand { font: 700 1.42rem ui-monospace, monospace; letter-spacing: .07em; }
+h1, h2, h3 { font-weight: 720; letter-spacing: -.035em; }
+h1 { margin-bottom: .6em; }
+h2 { margin-top: 1.5em; padding-bottom: .27em; border-bottom: 1px solid var(--bs-border-color); }
+pre { padding: .9rem 1rem; background: var(--bs-tertiary-bg); border-radius: .6rem; }
+code { color: inherit; font-size: .9em; }
+.col-md-9 { max-width: 79ch; }
