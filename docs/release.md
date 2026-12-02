@@ -1,5 +1,13 @@
 # bare release notes
 
+## 0.6.0
+
+The workspace file panel uses native multipart forms and the existing disk spool. The parser reads an 8 KiB window and returns request-owned file views. The binary REST path retains its raw body and range download support. Chromium checks multipart submission, binary integrity, malformed forms, authorization and deletion. [File guide](connections.md)
+
+The starter adds SQLite full-text issue search, issue and file quotas, and stable workspace rollout flags. The outbox delivers signed issue webhooks with retry and stable delivery IDs. Data jobs produce owner-scoped NDJSON snapshots and expire archives and credentials in batches. [Storage and jobs guide](storage.md)
+
+The live integration lane runs Dex, Mailpit and MinIO. It checks invitation sign-in, fresh linking and re-sign-in, SMTP inbox delivery, and authenticated S3 reads and writes. [Deployment verification](deployment.md#verify-live-integrations)
+
 ## 0.5.0
 
 The workspace CRUD generator now writes editable SQLite queries, JSON routes, browser forms and a loopback test. A clean project compiles and exercises the generated feature in native and API-only builds. Chromium covers create, edit, delete, escaping, and denied writes. [CRUD walkthrough](crud.md)
@@ -70,26 +78,27 @@ In the 0.2.0-dev clean scaffold, native and API-only tests, route inspection, ba
 
 The reactor owns libevent sockets, timers, and streaming callbacks. Copying bounded requests before handoff lets workers use ordinary blocking C. A full queue returns 503 with `Retry-After: 1`. Admission bounds the number of connections before parsing. Receive inactivity, absolute receive, handler, send and stream deadlines are separate. The transport currently serves IPv4 HTTP/1.1 with one request per connection. A peer write-half close triggers cancellation. Errors produced by libevent before dispatch can use its HTML representation.
 
-An embedded host keeps app data alive until stop completes and continues to drain accepted UI callbacks when stop returns a deadline. Application work honors deadlines cooperatively. File-backed SQLite handles for the same inode share in-process admission, and SQLite coordinates across processes. The starter buffers ordinary bodies up to 64 KiB. Opt-in file routes spool explicitly sized raw uploads to a private directory and stream downloads with bounded buffers. WebSocket callbacks run on the reactor.
+An embedded host keeps app data alive until stop completes and continues to drain accepted UI callbacks when stop returns a deadline. Application work honors deadlines cooperatively. File-backed SQLite handles for the same inode share in-process admission, and SQLite coordinates across processes. The starter buffers ordinary bodies up to 64 KiB. Opt-in file routes spool explicitly sized raw and multipart uploads to a private directory and stream downloads with bounded buffers. WebSocket callbacks run on the reactor.
 
 The default public deployment uses Caddy and a separate least-privilege process. OIDC verification sits at the broker and bare owns local identity bindings, workspace decisions and session issuance. The browser and API profiles use separate credentials. [Deployment and recovery procedures](deployment.md)
 
 ## Remaining v1 gates
 
-- Run the real Google or organization OIDC provider sign-in and fresh-linking flow, SMTP delivery, and S3 integration with deployment credentials. The local fixtures exercise the relevant protocols with controlled endpoints.
+- Verify the deployment's own Google or organization provider, relay and bucket with staging credentials. The live service lane exercises the same integration paths with Dex, Mailpit and MinIO.
+- Keep the in-tree multipart form parser covered by fuzz and browser tests. Evaluate maintained standalone alternatives as part of dependency updates.
 
-The browser and API file routes each use one raw file per request and one range per response. Native multipart form uploads and resumable uploads remain open. Additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
+Resumable uploads, additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
 
 See [the roadmap](roadmap.md) for prioritized additions and the application work they would cover.
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.5.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.6.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.5.0 -f publish=false
+gh workflow run release.yml -f tag=v0.6.0 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)

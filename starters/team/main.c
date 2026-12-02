@@ -79,6 +79,7 @@ static bare_status version(void)
     const char *curl = bare_curl_version();
     printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
+           "\"sqlite_fts5\":true,\"multipart\":true,"
            "\"tls\":%s,\"smtp\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",
            BARE_VERSION, bare_http_version(), bare_db_version(), bare_json_version(),

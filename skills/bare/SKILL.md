@@ -5,7 +5,7 @@ description: Build and maintain bare C applications using the bare CLI, typed co
 
 # bare
 
-Framework version `0.5.0`.
+Framework version `0.6.0`.
 
 ```sh
 bare new issues --starter team

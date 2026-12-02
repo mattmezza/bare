@@ -15,7 +15,7 @@ import urllib.request
 
 FILE = Path(__file__).resolve()
 ROOT = FILE.parents[1]
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 
 def invoke(*args, cwd=None, env=None, stdout=None):
