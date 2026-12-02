@@ -108,7 +108,7 @@ bare_status issues_update(app_state *, bare_request *, const actor *, const issu
                           issue_record *, bare_write_result *);
 bare_status issues_create(app_state *, bare_request *, const actor *, const issue_create_input *,
                           issue_record *, bare_write_result *);
-bare_status issues_delete(app_state *, bare_request *, const actor *, const issue_show_input *, bare_write_result *);
+bare_status issues_delete(app_state *, bare_request *, const actor *, const issue_show_input *, bare_str revision, bare_write_result *);
 bare_response *issues_api_list(bare_request *);
 bare_response *issues_api_show(bare_request *);
 bare_response *issues_api_create(bare_request *);

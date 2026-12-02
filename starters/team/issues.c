@@ -220,7 +220,7 @@ static bare_status apply_change(bare_tx *tx, void *context, bare_write_result *r
         status = authorize_change(tx, change);
         if (status != BARE_OK) return status;
         bare_str current = app_string(change->issue->revision);
-        status = change->identity->api ? bare_if_match(change->request, current)
+        status = change->request && change->identity->api ? bare_if_match(change->request, current)
                                        : bare_revision_match(change->revision, current);
         if (status != BARE_OK) return status;
     }
@@ -330,10 +330,10 @@ bare_status issues_create(app_state *app, bare_request *request, const actor *id
 }
 
 bare_status issues_delete(app_state *app, bare_request *request, const actor *identity,
-                          const issue_show_input *input, bare_write_result *receipt)
+                          const issue_show_input *input, bare_str revision, bare_write_result *receipt)
 {
     issue_record issue;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
-        .slug = input->issue_id, .issue = &issue, .remove = true, .receipt = receipt};
+        .slug = input->issue_id, .revision = revision, .issue = &issue, .remove = true, .receipt = receipt};
     return change_issue(request, &change);
 }

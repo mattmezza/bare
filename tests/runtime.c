@@ -5,6 +5,7 @@
 #include "bare_files.h"
 #include "bare_debug.h"
 #include "bare_session.h"
+#include "bare_trace.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -143,6 +144,42 @@ static void wait_flag(atomic_bool *flag)
 {
     for (unsigned i = 0; i < 3000 && !atomic_load(flag); ++i) pause_ms();
     assert(atomic_load(flag));
+}
+
+typedef struct {
+    atomic_bool entered;
+    atomic_bool release;
+} blocking_trace_sink;
+
+static bare_status export_trace(void *context, const bare_span_record *records, size_t count)
+{
+    blocking_trace_sink *sink = context;
+    assert(count == 1 && !strcmp(records[0].name, "bounded export"));
+    atomic_store(&sink->entered, true);
+    wait_flag(&sink->release);
+    return BARE_OK;
+}
+
+static void trace_backpressure(void)
+{
+    blocking_trace_sink sink = {0};
+    bare_tracer *tracer;
+    assert(bare_tracer_open(&(bare_tracer_options){.export = export_trace, .context = &sink,
+        .sample_basis_points = 10000, .capacity = 1}, &tracer) == BARE_OK);
+    bare_span span;
+    assert(bare_span_begin(tracer, "bounded export", BARE_SPAN_INTERNAL, (bare_trace_context){0}, &span));
+    bare_span_end(tracer, &span, false);
+    wait_flag(&sink.entered);
+    for (unsigned i = 0; i < 2; ++i) {
+        assert(bare_span_begin(tracer, "bounded export", BARE_SPAN_INTERNAL, (bare_trace_context){0}, &span));
+        bare_span_end(tracer, &span, false);
+    }
+    assert(bare_tracer_flush(tracer, 1) == BARE_DEADLINE);
+    assert(bare_tracer_metrics(tracer).dropped == 1);
+    atomic_store(&sink.release, true);
+    assert(bare_tracer_flush(tracer, 3000) == BARE_OK);
+    assert(bare_tracer_metrics(tracer).exported == 2);
+    bare_tracer_close(tracer);
 }
 
 static void ws_echo(bare_ws *ws, void *context, bare_ws_message_type type, bare_str message)
@@ -384,6 +421,7 @@ static void session_store(void)
 
 int main(void)
 {
+    trace_backpressure();
     middleware();
     shared_writers();
     session_store();

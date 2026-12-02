@@ -384,8 +384,12 @@ static bare_status invite_tx(bare_tx *tx, void *context)
                                           input->workspace, AUDIT_INVITATION_CREATED, input->workspace);
     if (status != BARE_OK || !input->nonce) return status;
     char payload[130 + BARE_SECRET_VERSION_LIMIT + 1];
-    snprintf(payload, sizeof(payload), "%.*s.%s.%.*s", (int)input->key_version.len, input->key_version.data,
-             input->nonce, (int)input->digest.len, input->digest.data);
+    if (app_equals(input->key_version, "legacy")) {
+        snprintf(payload, sizeof(payload), "%s.%.*s", input->nonce, (int)input->digest.len, input->digest.data);
+    } else {
+        snprintf(payload, sizeof(payload), "%.*s.%s.%.*s", (int)input->key_version.len, input->key_version.data,
+                 input->nonce, (int)input->digest.len, input->digest.data);
+    }
     return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR(APP_INVITE_MAIL_JOB),
         .payload = app_string(payload), .locale = app_string(input->locale),
         .available_at = input->now, .max_attempts = 8, .parent = input->parent});

@@ -197,6 +197,7 @@ static bare_status prune_credentials(bare_tx *tx, void *context)
         "DELETE FROM sessions WHERE digest IN (SELECT digest FROM sessions WHERE expires_at<=?1 LIMIT ?2)",
         "DELETE FROM invitations WHERE digest IN (SELECT digest FROM invitations WHERE expires_at<=?1 LIMIT ?2)",
         "DELETE FROM api_tokens WHERE digest IN (SELECT digest FROM api_tokens WHERE expires_at<=?1 LIMIT ?2)",
+        "DELETE FROM bare_idempotency WHERE rowid IN (SELECT rowid FROM bare_idempotency WHERE expires_at<=?1 LIMIT ?2)",
     };
     const bare_value values[] = {bare_i64(batch->now), bare_i64(RETENTION_BATCH)};
     for (size_t i = 0; i < sizeof(statements) / sizeof(*statements); ++i) {

@@ -94,7 +94,7 @@ bare_response *issues_api_delete(bare_request *request)
     if (status != BARE_OK) return input_error(request, status, &errors);
     bare_write_result receipt;
     status = issues_delete(bare_request_app_context(request), request,
-                           bare_request_actor(request), &input, &receipt);
+                           bare_request_actor(request), &input, (bare_str){0}, &receipt);
     health_output output = {.status = BARE_STR("deleted")};
     if (status != BARE_OK) return bare_error(request, status);
     bare_response *response = bare_json(request, &health_output_spec, &output);

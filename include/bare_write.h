@@ -35,7 +35,7 @@ typedef struct {
 typedef bare_status (*bare_write_once)(bare_tx *, void *, bare_write_result *);
 bare_status bare_idempotent_write(bare_tx *, const bare_idempotency *, bare_write_once,
                                   void *, bare_write_result *);
-/* SHA-256 of the method, path, query, If-Match and exact body of a buffered
+/* SHA-256 of the method, path, query, If-Match, media type and body of a buffered
  * request, with independently framed fields. Keys and credentials are excluded.
  * For other inputs supply an application fingerprint with equivalent framing. */
 bare_status bare_write_fingerprint(const bare_request *, unsigned char out[BARE_FINGERPRINT_BYTES]);

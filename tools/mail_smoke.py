@@ -66,9 +66,8 @@ def exercise(app, folder):
     code = cli("invite", "acme", "invitee@example.test", "member").decode().strip()
     with sqlite3.connect(database) as db:
         job, locale, payload = db.execute("SELECT id,locale,payload FROM bare_jobs").fetchone()
-        assert locale == "de" and code not in payload and payload.startswith("legacy.")
-        # An older release recorded only nonce and digest.
-        db.execute("UPDATE bare_jobs SET payload=substr(payload,8) WHERE id=?", (job,))
+        # The legacy active version remains readable by workers from the older release.
+        assert locale == "de" and code not in payload and re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{64}", payload)
     rotated = dict(env, BARE_INVITE_MAIL_KEY_VERSION="next", BARE_INVITE_MAIL_KEY=secrets.token_hex(32),
                    BARE_INVITE_MAIL_PREVIOUS_VERSION="legacy", BARE_INVITE_MAIL_PREVIOUS_KEY=env["BARE_INVITE_MAIL_KEY"])
     inventory = [json.loads(row) for row in cli("secrets", "status", config=rotated).splitlines()]

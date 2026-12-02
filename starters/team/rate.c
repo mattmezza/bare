@@ -35,9 +35,9 @@ bare_status app_rate_open(app_state *app, unsigned requests, unsigned seconds, a
 {
     static const app_rate_scope scopes[] = {APP_RATE_ACCOUNT, APP_RATE_CREDENTIAL, APP_RATE_WORKSPACE};
     static const char *const buckets[] = {"team-account", "team-credential", "team-workspace"};
-    if ((unsigned)scope >= sizeof(scopes) / sizeof(*scopes) || seconds > 3600 || !out)
-        return BARE_INVALID;
+    if (!out) return BARE_INVALID;
     *out = NULL;
+    if ((unsigned)scope >= sizeof(scopes) / sizeof(*scopes) || seconds > 3600) return BARE_INVALID;
     app->actor_limit = (bare_layer){0};
     if (!requests) return BARE_OK;
     bare_status status = bare_rate_open(&(bare_rate_options){.requests = requests, .window_ms = seconds * 1000,

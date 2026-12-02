@@ -102,6 +102,26 @@ static void write_safety(app_state *state, const bare_app *app, const bare_heade
     expect_body(request(app, BARE_PATCH, path, headers, 3, input, 412), NULL);
     assert(number(state->db, "SELECT count(*) FROM bare_jobs") == jobs + 1);
     assert(number(state->db, "SELECT count(*) FROM bare_idempotency") == 1);
+
+    const char *collection = "/api/workspaces/acme/issues";
+    const char *created = "/api/workspaces/acme/issues/retry-example";
+    const char *new_issue = "{\"issue_id\":\"retry-example\",\"title\":\"Created once\"}";
+    const bare_header create_headers[] = {base[0], base[1], {"Idempotency-Key", "create-1"}};
+    expect_body(request(app, BARE_POST, collection, create_headers, 3, new_issue, 200), "Created once");
+    replay = request(app, BARE_POST, collection, create_headers, 3, new_issue, 200);
+    assert(app_equals(bare_test_header(&replay, "Idempotency-Replayed"), "true"));
+    expect_body(replay, "Created once");
+    assert(number(state->db, "SELECT count(*) FROM bare_jobs") == jobs + 2);
+
+    read_etag(app, created, headers, tag);
+    headers[3].value = "delete-1";
+    expect_body(request(app, BARE_DELETE, created, headers, 4, NULL, 200), "deleted");
+    replay = request(app, BARE_DELETE, created, headers, 4, NULL, 200);
+    assert(app_equals(bare_test_header(&replay, "Idempotency-Replayed"), "true"));
+    expect_body(replay, "deleted");
+    expect_body(request(app, BARE_GET, created, headers, 2, NULL, 404), NULL);
+    assert(number(state->db, "SELECT count(*) FROM bare_jobs") == jobs + 3);
+    assert(number(state->db, "SELECT count(*) FROM bare_idempotency") == 3);
 }
 
 static void actor_rate_cases(void)

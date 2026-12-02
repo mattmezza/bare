@@ -64,7 +64,8 @@ bare_status bare_write_fingerprint(const bare_request *request, unsigned char ou
     if (!request || !out || request->spool) return BARE_INVALID;
     const char *method = bare_method_name(bare_request_method(request));
     const bare_str fields[] = {{method, strlen(method)}, bare_request_path(request),
-        bare_request_query(request), bare_request_header(request, "If-Match"), bare_request_body(request)};
+        bare_request_query(request), bare_request_header(request, "If-Match"),
+        bare_request_header(request, "Content-Type"), bare_request_body(request)};
     EVP_MD_CTX *hash = EVP_MD_CTX_new();
     bool ok = hash && EVP_DigestInit_ex(hash, EVP_sha256(), NULL) == 1;
     for (size_t i = 0; ok && i < sizeof(fields) / sizeof(*fields); ++i) {
