@@ -29,6 +29,8 @@ try {
       .hero-copy h1 { max-width: none; font-size: 68px; letter-spacing: -.073em; margin-bottom: 16px; }
       .hero-copy p { font: 450 18px/1.5 var(--mono); max-width: none; margin: 0; }
       .hero-stage { width: 440px; }
+      .home-hero .stage-logo { transition: none; }
+      .home-hero:hover .stage-logo { --z: -2%; }
       @media (max-height: 500px) {
         .card-brand { margin-bottom: 17px; }
         .hero-copy h1 { font-size: 61px; margin-bottom: 12px; }
@@ -55,7 +57,7 @@ try {
     [415, 'bare-banner.webp', '87'],
   ]) {
     await page.setViewportSize({ width: 1200, height });
-    const png = await page.screenshot();
+    const png = await page.screenshot({ animations: 'disabled' });
     execFileSync('magick', ['png:-', '-strip', '-quality', quality, fileURLToPath(asset(name))], { input: png });
   }
 } finally {
