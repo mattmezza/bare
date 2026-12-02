@@ -34,7 +34,7 @@ def scaffold(path, starter):
     shutil.copytree(ROOT / "starters" / starter, path, ignore=shutil.ignore_patterns("build", "*.db*"))
     makefile = path / "Makefile"
     makefile.write_text(makefile.read_text().replace("BARE_HOME ?= ../..", f"BARE_HOME ?= {ROOT}", 1))
-    (path / ".gitignore").write_text("/build/\n/*.db*\n/mail/\n/files/\n")
+    (path / ".gitignore").write_text("/build/\n/*.db*\n/mail/\n/files/\n/exports/\n")
     install_skill(path)
     print(f"Created {path}. Run 'cd {path} && bare test'.")
 

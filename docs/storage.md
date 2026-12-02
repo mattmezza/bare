@@ -64,9 +64,9 @@ id=$(./build/app export request acme 1)
 ./build/app worker
 # In a second shell with the same database and BARE_EXPORT_DIR:
 ./build/app export status "$id" 1
-(umask 077; ./build/app export read "$id" 1 > acme.ndjson)
+(umask 077; ./build/app export read "$id" 1 > "$HOME/acme.ndjson")
 ```
 
-Set `id` to the export ID printed by `export request` if you read it from another shell. The starter allows the current workspace owner to request and read an export using the local operator CLI. The worker checks ownership again before it publishes. Each NDJSON line contains an issue or file metadata from one SQLite snapshot. The export includes private issues visible to the owner, with a combined cap of 50,000 records and 16 MiB. Treat the archive and any downloaded copies as sensitive. The export contains no file contents or account credentials.
+Set `id` to the export ID printed by `export request` if you read it from another shell. The starter allows the current workspace owner to request and read an export using the local operator CLI. The worker checks ownership again before it publishes. Each NDJSON line contains an issue or file metadata from one SQLite snapshot. The export includes private issues visible to the owner, with a combined cap of 50,000 records and 16 MiB. Store archives and downloaded copies outside version control. The export contains no file contents or account credentials.
 
 An export expires seven days after the request. Queue `./build/app retention enqueue` from your deployment timer and keep the worker running with the same private export directory. The job removes expired archives, sessions, invitations, and API tokens in batches of 128, scheduling a continuation if any batch fills. Live issues, file contents, and job history are preserved. Files copied elsewhere and exported pre-change backups follow your storage policy. [CLI test](../tools/data_smoke.py)

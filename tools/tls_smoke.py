@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from urllib.request import urlopen
 from urllib.request import Request
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 
 def certificates(folder):
@@ -158,12 +158,28 @@ def probe_outbox(app, folder, cert, key):
         with subprocess.Popen([app, "serve"], env=env, stdout=subprocess.PIPE, text=True) as server:
             try:
                 url = server.stdout.readline().strip().split()[-1]
-                for slug, private in (("visible", False), ("confidential", True)):
-                    request = Request(url + "/api/workspaces/acme/issues", method="POST",
+
+                def issue_request(slug, private=False):
+                    return Request(url + "/api/workspaces/acme/issues", method="POST",
                         headers={"Origin": url, "Authorization": "Bearer " + token,
                                  "Content-Type": "application/json"},
                         data=json.dumps({"issue_id": slug, "title": slug, "private": private}).encode())
-                    with urlopen(request, timeout=5) as response:
+
+                with sqlite3.connect(database) as db:
+                    db.execute("CREATE TRIGGER reject_webhook BEFORE INSERT ON bare_jobs "
+                               "WHEN new.kind='bare_webhook' BEGIN SELECT RAISE(ABORT,'fixture'); END")
+                try:
+                    urlopen(issue_request("rejected"), timeout=5).close()
+                except HTTPError as error:
+                    assert error.code == 409
+                else:
+                    raise AssertionError("event persistence failure should roll back the request")
+                with sqlite3.connect(database) as db:
+                    assert db.execute("SELECT count(*) FROM issues").fetchone() == (0,)
+                    assert db.execute("SELECT count(*) FROM bare_jobs").fetchone() == (0,)
+                    db.execute("DROP TRIGGER reject_webhook")
+                for slug, private in (("visible", False), ("confidential", True)):
+                    with urlopen(issue_request(slug, private), timeout=5) as response:
                         assert response.status == 200
             finally:
                 server.terminate()

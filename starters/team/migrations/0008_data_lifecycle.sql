@@ -7,6 +7,7 @@ CREATE TABLE workspace_exports (
 ) STRICT;
 
 CREATE INDEX workspace_exports_expiry ON workspace_exports(expires_at, id);
+CREATE UNIQUE INDEX workspace_export_job ON bare_jobs(payload) WHERE kind = 'workspace_export';
 CREATE INDEX sessions_expiry ON sessions(expires_at);
 CREATE INDEX invitations_expiry ON invitations(expires_at);
 CREATE INDEX api_tokens_expiry ON api_tokens(expires_at);

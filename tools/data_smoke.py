@@ -35,6 +35,11 @@ def exercise(app, folder):
     assert len(archive) == 64
     assert cli("export", "status", archive, "1") == "pending"
     assert not cli("export", "read", archive, "1", expected=1)
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE bare_jobs SET state='failed' WHERE payload=?", (archive,))
+    assert cli("export", "status", archive, "1") == "failed"
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE bare_jobs SET state='pending' WHERE payload=?", (archive,))
     cli("worker", "--once")
     assert cli("export", "status", archive, "1") == "ready"
     content = cli("export", "read", archive, "1")

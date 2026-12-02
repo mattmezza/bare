@@ -1,5 +1,6 @@
 build/
 /dist/
+/starters/team/exports/
 *.db
 *.db-shm
 *.db-wal

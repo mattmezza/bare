@@ -255,6 +255,27 @@ static bare_status submit_retention(bare_tx *tx, void *context)
     return enqueue(tx, APP_RETENTION_JOB, (bare_str){0}, *(int64_t *)context);
 }
 
+static bare_status print_export_job(const bare_row *row, void *context)
+{
+    bool *found = context;
+    bare_str state = bare_row_get(row, 0).bytes;
+    *found = true;
+    return printf("%.*s\n", (int)state.len, state.data) < 0 ? BARE_IO : BARE_OK;
+}
+
+static bare_status export_status(bare_tx *tx, void *context)
+{
+    archive *export = context;
+    bare_status status = find_export(tx, export);
+    if (status != BARE_OK) return status;
+    if (export->ready) return puts("ready") < 0 ? BARE_IO : BARE_OK;
+    bare_value id = bare_text(app_string(export->id));
+    bool found = false;
+    status = bare_tx_query(tx, "SELECT state FROM bare_jobs WHERE kind='workspace_export' AND payload=?1",
+                           &id, 1, print_export_job, &found);
+    return status == BARE_OK && !found ? BARE_INTERNAL : status;
+}
+
 static bare_status export_read(app_state *app, const char *path, archive *export)
 {
     bare_status status = bare_db_read(app->db, NULL, find_export, export);
@@ -294,9 +315,7 @@ bare_status app_data_command(app_state *app, const char *directory, int argc, ch
     if ((!strcmp(argv[2], "read") || !strcmp(argv[2], "status")) && export_id(argv[3])) {
         memcpy(export.id, argv[3], sizeof(export.id));
         if (!strcmp(argv[2], "read")) return export_read(app, directory, &export);
-        bare_status status = bare_db_read(app->db, NULL, find_export, &export);
-        if (status == BARE_OK) puts(export.ready ? "ready" : "pending");
-        return status;
+        return bare_db_read(app->db, NULL, export_status, &export);
     }
     if (strcmp(argv[2], "request") || !app_slug(app_string(argv[3]))) return BARE_INVALID;
     memcpy(export.workspace, argv[3], strlen(argv[3]) + 1);

@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +58,7 @@ bare_status app_worker_once(app_state *app, const char *directory, const char *e
         }
         if (status == BARE_OK) status = bare_job_ack(app->db, app_now(app), &job);
         else {
+            fprintf(stderr, "job id=%" PRId64 " attempt=%u status=%d\n", job.id, job.attempt, status);
             bare_status failed = bare_job_fail(app->db, app_now(app), &job);
             if (failed == BARE_OK) status = BARE_OK;
         }
