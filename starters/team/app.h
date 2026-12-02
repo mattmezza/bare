@@ -87,7 +87,7 @@ bool issues_policy(const issue_policy *, const issue_record *);
 bare_status issues_read_visible(app_state *, bare_request *, const actor *, const issue_show_input *,
                                 issue_record *);
 bare_status issues_list_visible(app_state *, bare_request *, const actor *, const issue_list_input *,
-                                issue_record *, size_t capacity, size_t *count);
+                                issue_record *, size_t capacity, size_t *count, bool *search_enabled);
 bare_status issues_update(app_state *, bare_request *, const actor *, const issue_update_input *,
                           issue_record *);
 bare_status issues_create(app_state *, bare_request *, const actor *, const issue_create_input *,

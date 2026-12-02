@@ -1,4 +1,5 @@
 #include "app.h"
+#include "workspace_controls.h"
 #include "embedded.h"
 
 #include <assert.h>
@@ -320,6 +321,19 @@ int main(void)
     expect_body(response, "private-draft");
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=%22Public%22&status=draft&limit=1",
                         member, 2, NULL, 200), "public-draft");
+    char *pause_search[] = {"app", "flags", "set", "issue-search", "0"};
+    assert(app_workspace_controls(&state, 5, pause_search) == BARE_OK);
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Public", authorized, 2, NULL, 404), NULL);
+    char *enable_search[] = {"app", "flags", "override", "issue-search", "acme", "on"};
+    assert(app_workspace_controls(&state, 6, enable_search) == BARE_OK);
+    expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Public", authorized, 2, NULL, 200), "public-draft");
+    expect_body(request(&app, BARE_GET, "/api/workspaces/other/issues?q=Foreign", authorized, 2, NULL, 404), NULL);
+    char *cap_issues[] = {"app", "quotas", "set", "acme", "3", "unlimited", "unlimited"};
+    assert(app_workspace_controls(&state, 7, cap_issues) == BARE_OK);
+    expect_body(request(&app, BARE_POST, "/api/workspaces/acme/issues", member, 2,
+                        "{\"issue_id\":\"over-quota\",\"title\":\"Denied\"}", 409), NULL);
+    cap_issues[4] = "unlimited";
+    assert(app_workspace_controls(&state, 7, cap_issues) == BARE_OK);
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?sort=other",
                         member, 2, NULL, 422), NULL);
     expect_body(request(&app, BARE_GET, private_path, member, 2, NULL, 404), NULL);

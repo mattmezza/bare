@@ -2,6 +2,7 @@
 #include "embedded.h"
 #include "bare_drivers.h"
 #include "bare_websocket.h"
+#include "workspace_controls.h"
 
 #include <errno.h>
 #include <inttypes.h>
@@ -240,6 +241,8 @@ static bare_status operate(app_state *state, const bare_app *app, int argc, char
         return BARE_INVALID;
     }
     if (argc == 2 && !strcmp(argv[1], "jobs")) return bare_db_read(state->db, NULL, app_jobs_list, NULL);
+    if (!strcmp(argv[1], "quotas") || !strcmp(argv[1], "flags"))
+        return app_workspace_controls(state, argc, argv);
 #ifndef BARE_API_ONLY
     if (argc == 4 && !strcmp(argv[1], "admin")) {
         bool grant = !strcmp(argv[2], "grant");
@@ -316,6 +319,8 @@ int main(int argc, char **argv)
                   "  migrate status|plan|apply, backup DESTINATION, checkpoint, worker [--once], jobs,\n"
                   "  bootstrap SLUG NAME ISSUER SUBJECT EMAIL, invite WORKSPACE EMAIL ROLE, token WORKSPACE USER_ID\n"
                   "  tokens list WORKSPACE USER_ID, tokens revoke WORKSPACE USER_ID TOKEN_ID\n"
+                  "  quotas show WORKSPACE, quotas set WORKSPACE ISSUES FILES FILE_BYTES\n"
+                  "  flags set FLAG BASIS_POINTS, flags override FLAG WORKSPACE on|off|inherit, flags check FLAG WORKSPACE\n"
                   "  admin grant|revoke USER_ID (HTML profile)\n",
                   stderr);
     }

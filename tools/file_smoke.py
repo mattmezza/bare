@@ -2,6 +2,7 @@
 """Exercise the starter's file routes over a real HTTP connection."""
 
 from http.client import HTTPConnection
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -83,6 +84,15 @@ def exercise(app, root):
             assert request("DELETE", item, Origin=base.geturl())[0] == 200
             assert request("GET", download)[0] == 404
             assert not list(files.iterdir())
+            cli("quotas", "set", "acme", "unlimited", "1", str(len(content)))
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(lambda slug: request("PUT", collection + "/" + slug, data=content)[0],
+                                        ["first", "second"]))
+            assert sorted(results) == [200, 409], results
+            assert len(list(files.iterdir())) == 1
+            limits = json.loads(cli("quotas", "show", "acme"))
+            assert limits["used_files"] == 1 and limits["used_file_bytes"] == len(content)
+            assert json.loads(cli("quotas", "show", "other"))["files"] == -1
         finally:
             server.terminate()
             assert server.wait(timeout=10) == 0
@@ -91,4 +101,4 @@ def exercise(app, root):
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="bare-files-") as directory:
         exercise(Path(sys.argv[1]).resolve(), Path(directory))
-    print("File REST: binary uploads, scope, pagination, private range downloads and deletion pass")
+    print("File REST: binary uploads, scope, bounded concurrent quota, private range downloads and deletion pass")

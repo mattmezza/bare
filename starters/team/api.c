@@ -29,7 +29,7 @@ bare_response *issues_api_list(bare_request *request)
     issue_record issues[50];
     size_t count = 0;
     status = issues_list_visible(bare_request_app_context(request), request,
-                                 bare_request_actor(request), &input, issues, 50, &count);
+                                 bare_request_actor(request), &input, issues, 50, &count, NULL);
     if (status != BARE_OK) return bare_error(request, status);
     issue_output output[50];
     for (size_t i = 0; i < count; ++i) output[i] = issues[i].value;

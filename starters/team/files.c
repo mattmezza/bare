@@ -1,6 +1,7 @@
 #include "app.h"
 #include "bare_files.h"
 #include "embedded.h"
+#include "workspace_controls.h"
 
 #include <inttypes.h>
 #include <stdio.h>
@@ -48,6 +49,7 @@ static bare_status create_record(bare_tx *tx, void *context)
     file_query *query = context;
     workspace_role role;
     bare_status status = app_membership(tx, query->identity, query->workspace, &role);
+    if (status == BARE_OK) status = app_quota_file(tx, query->workspace, query->record.bytes);
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug),
         bare_text(app_string(query->record.key)), bare_i64(query->identity->user_id), bare_i64(query->record.bytes)};
@@ -63,7 +65,7 @@ static bare_status check_create(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     status = find_record(tx, query);
     if (status == BARE_OK) return BARE_CONFLICT;
-    return status == BARE_NOT_FOUND ? BARE_OK : status;
+    return status == BARE_NOT_FOUND ? app_quota_file(tx, query->workspace, query->record.bytes) : status;
 }
 
 static bool can_remove(const actor *identity, workspace_role role, int64_t author)
@@ -124,10 +126,10 @@ static bare_status publish_upload(bare_request *request, app_state *app, file_qu
     size_t bytes = part ? bare_part_size(part) : bare_upload_size(request);
     if (!bytes) return BARE_BAD_INPUT;
     if (bytes > APP_UPLOAD_LIMIT) return BARE_TOO_LARGE;
+    query->record.bytes = (int64_t)bytes;
     bare_status status = bare_db_read(app->db, request, check_create, query);
     if (status == BARE_OK) status = app_secret(query->record.key);
     if (status != BARE_OK) return status;
-    query->record.bytes = (int64_t)bytes;
     bare_str key = app_string(query->record.key);
     bare_blob_driver storage = bare_local_blobs_interface(app->files);
     status = part ? bare_part_to_blob(part, &storage, key) : bare_upload_to_blob(request, &storage, key);

@@ -260,7 +260,8 @@ bare_response *web_list(bare_request *request)
     const actor *identity = bare_request_actor(request);
     issue_record issues[50];
     size_t count;
-    status = issues_list_visible(app, request, identity, &input, issues, COUNT(issues), &count);
+    bool search_enabled = false;
+    status = issues_list_visible(app, request, identity, &input, issues, COUNT(issues), &count, &search_enabled);
     if (status != BARE_OK) return web_error(request, status);
     markup rendered = {request, bare_request_alloc(request, 65536), 0, 65536};
     if (!rendered.data) return web_error(request, BARE_INTERNAL);
@@ -294,8 +295,14 @@ bare_response *web_list(bare_request *request)
         status = web_view(request, "file_nav", fields, COUNT(fields), &file_nav);
         if (status != BARE_OK) return web_error(request, status);
     }
+    bare_str search = {0};
+    if (search_enabled) {
+        const bare_html_field fields[] = {FIELD("workspace", input.workspace_id), FIELD("search", input.q)};
+        status = web_view(request, "issue_search", fields, COUNT(fields), &search);
+        if (status != BARE_OK) return web_error(request, status);
+    }
     const bare_html_field fields[] = {FIELD("heading", title), FIELD("workspace", input.workspace_id),
-        FIELD("search", input.q),
+        MARKUP("search_form", search),
         FIELD("csrf", app_string(identity->csrf)), MARKUP("items", ((bare_str){rendered.data, rendered.length})),
         MARKUP("next_page", next), MARKUP("file_nav", file_nav)};
     return full(request, 200, title, "list", fields, COUNT(fields));

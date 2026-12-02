@@ -1,4 +1,5 @@
 #include "app.h"
+#include "workspace_controls.h"
 
 #include <string.h>
 
@@ -80,6 +81,7 @@ typedef struct {
     const issue_list_input *input;
     issue_record *issues;
     size_t count, limit;
+    bool *search_enabled;
 } issue_list;
 
 static bare_status read_list_row(const bare_row *row, void *context)
@@ -122,6 +124,13 @@ static bare_status list_tx(bare_tx *tx, void *context)
     workspace_role role;
     bare_status status = app_membership(tx, list->identity, input->workspace_id, &role);
     if (status != BARE_OK) return status;
+    if (input->has_q || list->search_enabled) {
+        bool enabled;
+        status = app_flag_enabled(tx, input->workspace_id, BARE_STR("issue-search"), true, &enabled);
+        if (status != BARE_OK) return status;
+        if (list->search_enabled) *list->search_enabled = enabled;
+        if (input->has_q && !enabled) return BARE_NOT_FOUND;
+    }
     const bare_value values[] = {bare_text(input->workspace_id), bare_i64(list->identity->user_id),
         bare_i64(role >= ROLE_ADMIN), bare_text(input->after), bare_text(input->status),
         bare_i64((int64_t)list->limit)};
@@ -138,14 +147,15 @@ static bare_status list_tx(bare_tx *tx, void *context)
 
 bare_status issues_list_visible(app_state *app, bare_request *request, const actor *identity,
                                 const issue_list_input *input, issue_record *issues, size_t capacity,
-                                size_t *count)
+                                size_t *count, bool *search_enabled)
 {
     *count = 0;
     if (!identity || !app_slug(input->workspace_id)) return BARE_NOT_FOUND;
     if (!capacity || capacity > 50 || issue_list_input_validate(input, NULL) != BARE_OK ||
         (input->has_limit && input->limit > (int64_t)capacity))
         return BARE_BAD_INPUT;
-    issue_list list = {identity, input, issues, 0, input->has_limit ? (size_t)input->limit : capacity};
+    issue_list list = {.identity = identity, .input = input, .issues = issues,
+        .limit = input->has_limit ? (size_t)input->limit : capacity, .search_enabled = search_enabled};
     bare_status status = bare_db_read(app->db, request, list_tx, &list);
     if (status == BARE_OK) *count = list.count;
     return status;
@@ -188,6 +198,8 @@ static bare_status change_tx(bare_tx *tx, void *context)
         bare_text(change->title), bare_i64(change->privacy), bare_i64(change->identity->user_id),
         bare_i64(change->change_privacy)};
     if (change->create) {
+        status = app_quota_issue(tx, change->workspace);
+        if (status != BARE_OK) return status;
         status = bare_tx_exec(tx,
             "INSERT INTO issues(workspace,slug,title,private,author_id,status)"
             " VALUES(?1,?2,?3,?4,?5,'draft')", values, 5, NULL);
