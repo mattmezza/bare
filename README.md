@@ -85,7 +85,7 @@ bare test
 bare dev
 ```
 
-Visit <http://127.0.0.1:8080/sign-in> after configuring browser identity, or run the bearer walkthrough above using `./build/app`. The app prints the listener address at startup. Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands.
+Open `/health/ready` at the address `bare dev` prints. The quick start walks through bootstrapping a workspace and sending your first authenticated request. For browser sign-in, configure an identity broker and then open `/sign-in`. Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands. [Quick start](docs/quickstart.md) · [Sessions and CSRF](docs/sessions.md)
 
 For a persistent CLI, symlink `tools/bare.py` from the framework directory into a directory on your `PATH`, such as `~/.local/bin/bare`. The CLI uses the source tree alongside it. Generated projects remember that location in their Makefile, and `BARE_HOME` overrides it after relocation. The prebuilt archive includes the same CLI at `tools/bare.py`.
 
@@ -202,7 +202,7 @@ The team starter ships editable English and German mail templates in `mail_templ
 
 The team starter ships workspace-scoped full-text issue search, storage and issue quotas, stable percentage rollouts, and private exports. Use `app quotas` and `app flags` to configure the controls, then `app export request WORKSPACE OWNER_ID` and `app worker` to produce an NDJSON snapshot. Set `BARE_SCHEDULE_RETENTION=1` on the worker to expire old archives and credentials each night, or run `app retention enqueue` for an immediate pass. The network profile can also send signed webhooks from the durable SQLite outbox after the business commit.
 
-[SQLite, search and background jobs](docs/storage.md) · [Rollouts and expiring overrides](docs/rollouts.md) · [Invitation signing-key rotation](docs/secret-rotation.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
+[SQLite, migrations and backups](docs/storage.md) · [Jobs and scheduling](docs/jobs.md) · [Rollouts and expiring overrides](docs/rollouts.md) · [Invitation signing-key rotation](docs/secret-rotation.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
 
 ## Cache an expensive read
 

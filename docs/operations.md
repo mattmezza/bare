@@ -26,7 +26,7 @@ Enable sampled trace export on the web process and worker to follow a request in
 
 Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check. Set `BARE_METRICS_KEY` to a separate 64-character key and send it as a bearer credential to `/metrics`. Restrict the metrics and operator routes to the intended deployment audience with the reverse proxy. Use the HTTP stage histograms to tell whether a slow response waited for a worker or spent time in the handler. SQLite job details are also available through `./build/app jobs`. [Scrape metrics and correlate logs](observability.md)
 
-For delivery semantics and recovery, see [SQLite and jobs](storage.md#enqueue-in-the-commit).
+For delivery semantics and recovery, see [Jobs and scheduling](jobs.md#handle-retries).
 
 ## Check a deployment before startup
 

@@ -4,34 +4,47 @@ description: Build the team starter, initialize a local SQLite database, and cre
 
 # Build and run an application
 
-You will launch an issue tracker, create a workspace, issue a local API credential, and make an authenticated write to SQLite. The walkthrough uses a newly generated project and an empty database.
+Run the team starter, then use `curl` to create an issue. You’ll set up one local workspace and make your first authenticated request without external credentials.
 
 ## Scaffold from a checkout
 
-Install a C17 compiler, GNU Make 4.3 or newer, CMake, Python 3.12 or newer, patch, binutils, pkg-config and OpenSSL 3 headers. The browser starter also needs Node.js and npm. The first build fetches pinned dependencies. To try the app without the compilers, use the [prebuilt Linux walkthrough](https://github.com/mattmezza/bare#try-the-prebuilt-app) in the README.
+You’ll need GCC or Clang with C17 support, GNU Make 4.3+, CMake, Python 3.12+, patch, binutils, pkg-config, OpenSSL 3 headers, Node.js and npm. The first build downloads pinned dependencies. To skip the source build, follow the [prebuilt Linux walkthrough](https://github.com/mattmezza/bare#try-the-prebuilt-app).
 
 ```sh
-make -j4 test
+make -j4
 export PATH="$PWD/build:$PATH"
 bare new issues --starter team
 cd issues
 bare test
+```
+
+`bare` is the project tool. `bare test` builds your generated app and runs its tests. Use the resulting `./build/app` binary for database and account commands.
+
+## Start the app
+
+Review the migrations, apply them to the local SQLite database, then create a workspace and its first owner.
+
+```sh
 ./build/app migrate plan
 ./build/app migrate apply
 ./build/app bootstrap demo Demo https://example.test operator operator@example.test
-BARE_INSECURE_LOOPBACK=1 bare dev
+bare dev
 ```
 
-Open `http://127.0.0.1:8080/health/ready` and check for `{"status":"ready"}`. The app prints its address when it starts. Run later commands from the same directory so they use the same local `bare.db`.
+Open `http://127.0.0.1:8080/health/ready`. When it returns `{"status":"ready"}`, leave `bare dev` running. If you set a different listener, use the address printed by the app. Run the remaining commands from the same `issues` directory so they use the same local `bare.db`.
 
 ## Create and read an issue
 
-In a second terminal, move to the generated `issues` directory. Issue a scoped token for the first user in this fresh database and make your first request.
+In a second terminal, change into `issues`. Issue a bearer token for the first user in the fresh database. The token grants access to the `demo` workspace.
 
 ```sh
 url=http://127.0.0.1:8080
 token=$(./build/app token demo 1)
+```
 
+Send a JSON body to create the issue, then fetch it by ID.
+
+```sh
 curl -fsS "$url/api/workspaces/demo/issues" \
   -H "Authorization: Bearer $token" \
   -H "Origin: $url" \
@@ -42,13 +55,13 @@ curl -fsS "$url/api/workspaces/demo/issues/first" \
   -H "Authorization: Bearer $token"
 ```
 
-The response contains the issue identifier `first`, workspace `demo` and title `My first issue`. Replace the title with spaces and use a new issue identifier to see a structured 422 error. Follow [the issue editor](issue-editor.md) to update the existing record and verify the same policy through HTML and JSON.
+The response includes `"issue_id":"first"`, `"workspace_id":"demo"` and `"title":"My first issue"`. To see field validation, repeat the create request with a new issue ID and a title made of spaces. Use `curl -i` in place of `curl -fsS` to see the 422 response and its body.
 
-The bootstrap creates a local account binding. A human browser sign-in requires a configured identity broker, or the compiled browser test fixture. See [setting up sign-in](deployment.md#caddy-and-broker) and [the browser test](issue-editor.md#follow-the-edit-in-a-browser).
+Next, [edit this issue](issue-editor.md#send-an-edit) or [add your own route](http.md#add-a-route). To sign in through the browser, configure an identity broker or run the credential-free browser fixture. [Sessions and CSRF](sessions.md) · [Browser fixture](issue-editor.md#follow-the-edit-in-a-browser)
 
 ## Try a project with demo data
 
-From a generated app, run `bare demo` to build the fixture runner and create `build/demo.db`. The command refuses to overwrite an existing file. Pass `--output` with a new filename to make another copy. This creates Acme and Other, a same-workspace member, and public, private and cross-workspace issues.
+To explore a database with private and public issues in two workspaces, stop the quick start's `bare dev` and run the demo from the generated app. `bare demo` creates `build/demo.db` and refuses to overwrite it. Use `--output` with a fresh filename for another copy.
 
 ```sh
 bare demo
@@ -74,4 +87,4 @@ In another shell, set the same `BARE_DB` and issue a token with `./build/app tok
 | `./build/app migrate apply` | Apply ordered migrations |
 | `./build/app version --json` | Inspect compiled application features |
 
-Edit routes, services, contracts, templates and fixture tests in the starter. The build writes generated C to `build/`. The CLI installs the bundled skill at `.agents/skills/bare`.
+Edit routes, services, `contracts.json`, templates and fixture tests in the generated app. The build writes generated C to `build/`. Find the bundled agent skill at `.agents/skills/bare`.

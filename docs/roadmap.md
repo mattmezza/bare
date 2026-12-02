@@ -10,7 +10,7 @@ Current verified capabilities and the open credentialed lanes are in the [releas
 - **Keep multipart compatibility covered.** The browser form uses the fixed-memory multipart parser and existing disk spool. Track browser compatibility and fuzz results and re-evaluate a standalone maintained parser as candidates become available.
 - **Record release evidence.** Keep benchmarks, binary builds, browser flows, deployment and clean-project tooling checks ahead of any v1 tag.
 
-The team starter ships a [durable scheduler](storage.md#run-a-recurring-job), a [transactional audit trail](operations.md#review-the-audit-trail), a [request test kit](development.md#write-a-feature-test), [deployment diagnostics](operations.md#check-a-deployment-before-startup), and [localized email templates and previews](email.md). The [storage guide](storage.md) also covers the webhook outbox, quotas, SQLite search, flags, exports and retention.
+The team starter ships a [durable scheduler](jobs.md#run-a-recurring-job), a [transactional audit trail](operations.md#review-the-audit-trail), a [request test kit](development.md#write-a-feature-test), [deployment diagnostics](operations.md#check-a-deployment-before-startup), [localized email templates and previews](email.md), and a [webhook outbox](jobs.md#deliver-signed-webhooks-from-the-outbox). The [SQLite guide](storage.md) covers quotas, search, flags, exports and retention.
 
 The next release also includes [conditional and retry-safe writes](write-correctness.md), [per-actor limits](rate-limits.md), [OpenTelemetry trace export](trace-export.md), [key rotation for queued invitations](secret-rotation.md), [expiring rollout overrides](rollouts.md), and [attachment review and previews](attachments.md).
 

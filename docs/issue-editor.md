@@ -4,18 +4,7 @@ description: Follow a team starter issue edit through a generated binder, worksp
 
 # Build an issue editor
 
-This guide follows the issue editor in the team starter. The same service handles edits from a browser form, an API client, or a trusted native caller. Start with a generated `issues` app from the [quick start](quickstart.md).
-
-## Find the feature's pieces
-
-| File | Role in an edit |
-| --- | --- |
-| [contracts.json](../starters/team/contracts.json) | Declare accepted path and body fields for form and API clients |
-| [routes.c](../starters/team/routes.c) | Connect the method, URL, access mode, contract and handler |
-| [api.c](../starters/team/api.c) and [web.c](../starters/team/web.c) | Bind the request and format the response for that client |
-| [issues.c](../starters/team/issues.c) | Re-check workspace membership, enforce row and field rules, update SQLite and queue the event |
-| [issue editor](../starters/team/templates/edit_fields.html) | Render a form with CSRF and replace the editor on an htmx response |
-| [tests.c](../starters/team/tests.c) | Exercise actual handlers with two workspaces and allowed and denied edits |
+Edit the starter's first issue over JSON, then try the same operation in a browser. Both routes use the same issue service and current workspace policy. Use the `issues` app, record and API token from the [quick start](quickstart.md#create-and-read-an-issue).
 
 ## Send an edit
 
@@ -35,13 +24,20 @@ curl -i -X PATCH "$issue" \
   --data '{"title":"Finish the issue editor","private":false}'
 ```
 
-The route binds `demo` and `first` from the URL, and binds `title` and `private` from the JSON body. Supplying `private: false` asks the service to make that issue public. Omitting `private` keeps its current setting. Only the workspace owner may change that setting on an existing issue. Try the same request with `"private":0` to see a field-level 422, or replace the workspace slug with one outside the token scope to see a 404 for a validly formed edit.
+Expect HTTP 200 and `"title":"Finish the issue editor"`. The binder gets `demo` and `first` from the URL and `title` and `private` from the JSON. `"private":false` asks to make the issue public. Omitting `private` keeps its current setting. Only the workspace owner may change that setting on an existing issue.
 
-An edit or delete requires a current strong tag. A missing tag returns 428 and a stale tag returns 412. Fetch the issue and reconcile your changes before retrying with a fresh tag. The [write correctness guide](write-correctness.md) explains durable retries.
+| Try | Expect |
+| --- | --- |
+| Use `"private":0` with a fresh idempotency key | 422 and a `type` field error |
+| Change the workspace slug to one outside the token scope | 404 for a validly formed edit |
+| Omit `If-Match` with a fresh idempotency key | 428, meaning the edit needs a revision |
+| Use an old `If-Match` tag with a fresh idempotency key | 412, meaning the issue has changed |
+
+Fetch the issue and reconcile your changes before retrying with a fresh tag. Read [safe edits and retries](write-correctness.md) for when to reuse the idempotency key.
 
 ## Follow the edit in a browser
 
-Sign in with the broker set up in the [deployment guide](deployment.md#caddy-and-broker), then open the issue from its workspace. The form submits to its HTML route. That handler checks the CSRF token before calling the issue service. On success it renders the updated editor. The hidden revision detects conflicting edits and fetches the current editor for review. An invalid title causes HTTP 422 and renders the same editor with inline feedback. The full URL also loads as a page after a direct navigation or history restoration.
+Sign in with the broker set up in the [deployment guide](deployment.md#caddy-and-broker), then open the issue from its workspace. Change the title and submit. htmx swaps the updated editor into the page. Submit an invalid title to see inline feedback and a 422 response. The hidden revision detects conflicting edits and displays the current editor so you can review it. You can visit the same URL directly or restore it from browser history to load the full page. [Form protection](sessions.md#protect-a-browser-write)
 
 For a reproducible browser session without external credentials, run the Chromium fixture from the bare checkout.
 
@@ -66,4 +62,17 @@ bare test
 bare test --profile api
 ```
 
-The [SQLite and jobs guide](storage.md) covers retries and delivery. The [validation guide](validation.md) explains how to add a field to a contract.
+The [jobs guide](jobs.md) covers retries and delivery.
+
+## Find the feature's pieces
+
+| To change… | Open |
+| --- | --- |
+| Accepted input or JSON response fields | [contracts.json](../starters/team/contracts.json) |
+| The method, URL or access mode | [routes.c](../starters/team/routes.c) |
+| Binding or response formatting | [api.c](../starters/team/api.c) or [web.c](../starters/team/web.c) |
+| Workspace and field permissions, the write or the job | [issues.c](../starters/team/issues.c) |
+| The HTML form or htmx swap target | [edit_fields.html](../starters/team/templates/edit_fields.html) |
+| Allowed and denied cases across two workspaces | [tests.c](../starters/team/tests.c) |
+
+To extend the feature, start with [validation](validation.md) when adding a field or with the [CRUD generator](crud.md) for a new workspace resource.

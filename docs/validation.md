@@ -4,24 +4,13 @@ description: Learn how a JSON contract becomes a typed C binder, field-level 422
 
 # Validate input with contracts
 
-An input contract is the list of things a caller may send and the rules each value has to satisfy. For an issue edit, take the workspace and issue ID from the URL, require a title of 1–80 bytes that passes the blank check, and optionally accept a true or false privacy setting. Write those rules in `contracts.json`. Your C handler then asks for a clean, typed record and can read each member directly.
+An input contract says what a caller can send. The team starter's issue edit takes its IDs from the URL, requires a title and accepts an optional privacy setting. Declare those fields in `contracts.json` and call the generated binder to get a typed C record or field errors.
 
 <ol class="flow" aria-label="Contract workflow">
   <li><strong>Declare</strong><span>Give each field a name, source, type and rules in contracts.json.</span></li>
   <li><strong>Build</strong><span>The generator emits a C struct, validation rules and a binder.</span></li>
   <li><strong>Bind</strong><span>One function call fills the record or reports where the request failed.</span></li>
 </ol>
-
-The generated files are `build/contracts.gen.h` and `build/contracts.gen.c`. The route references `issue_update_json_spec` and the handler calls `issue_update_json_bind_checked()`. OpenAPI uses the input metadata from the registered route. A separate output contract lists the fields the response may contain.
-
-| Caller sends | What the handler gets or returns |
-| --- | --- |
-| `{"title":"New title"}` | A typed record with `has_private == false`. Leave privacy unchanged. |
-| `{"title":"New title","private":false}` | A typed record with `has_private == true` and `private == false`. The service decides if the actor can change privacy. |
-| `{"title":"   ","private":0}` | A 422 response identifying `title` as `blank` and `private` as the wrong `type`. |
-| `{"title":"New title","author_id":12}` | A 422 response with an `unknown` field error. The input contract has no author field. |
-
-After binding succeeds, the app still has to answer “may **this user** make **this change**?” The issue service loads current membership and issue data inside the transaction, applies the policy and makes the write only if allowed. The [issue editor walkthrough](issue-editor.md) follows both paths.
 
 ## Declare a contract
 
@@ -41,6 +30,8 @@ This is the JSON edit contract from the starter. The same browser form collects 
 }
 ```
 
+Run `bare check` in the app. Generation produces `build/contracts.gen.h` and `build/contracts.gen.c`. The route references `issue_update_json_spec`, which is also what OpenAPI reads. Define a separate output contract for the fields that may be returned to a client.
+
 | Rule | Applies to | Meaning |
 | --- | --- | --- |
 | `required` | All fields | Defaults to true. Optional members get a `has_<field>` flag. Path fields are required. |
@@ -51,7 +42,7 @@ This is the JSON edit contract from the starter. The same browser form collects 
 | `choices` | `text` | Accepts 1–32 declared strings using exact, case-sensitive equality. |
 | `min`, `max` | `i64` | Inclusive signed 64-bit bounds, each optional. |
 
-The source determines where bare looks for the field. Leaving `source` out means the body. The accepted representations are a flat JSON object, URL-encoded form, query string or matching path segments. An API route with a structured body accepts JSON. JSON booleans are `true` and `false`. Textual query and form booleans also accept `1` and `0`. Optional means the field may be omitted. `null` fails scalar binding. A supplied `false` sets the presence flag.
+An API route with a structured body accepts a flat JSON object. Browser inputs can use a URL-encoded form. Both can declare query and path fields. JSON booleans take `true` and `false`. Query and form booleans also accept `1` and `0`. Omit an optional field to leave its presence flag clear. `null` fails scalar binding.
 
 ## Bind and return field errors
 
@@ -70,7 +61,14 @@ if (status != BARE_OK) {
 /* Pass the validated record to the application service. */
 ```
 
-For example, a title made entirely of spaces and a numeric JSON boolean yield HTTP 422.
+| Caller sends | Result |
+| --- | --- |
+| `{"title":"New title"}` | `has_private == false`. The service leaves privacy unchanged. |
+| `{"title":"New title","private":false}` | `has_private == true` and `private == false`. The service checks whether the caller may change privacy. |
+| `{"title":"   ","private":0}` | HTTP 422 with `blank` for the title and `type` for privacy. |
+| `{"title":"New title","author_id":12}` | HTTP 422 with `unknown` for the extra field. |
+
+The title and boolean errors can appear together in one reply.
 
 ```json
 {
@@ -85,12 +83,12 @@ For example, a title made entirely of spaces and a numeric JSON boolean yield HT
 }
 ```
 
-The report holds up to 32 entries. An unknown input name or a source-wide syntax error omits `field`. Reports contain declared names and stable codes. Keep submitted passwords, tokens and other payload values out of messages. In HTML, map a field and code to localized text and re-render the form or its htmx fragment.
+The report holds up to 32 entries. An unknown input name or a source-wide syntax error omits `field`. Reports contain declared names and stable codes. Keep submitted passwords, tokens and other payload values out of messages. In HTML, map a field and code to localized text and re-render the form or its htmx fragment. [Try the issue edit over JSON and HTML](issue-editor.md)
 
 ## Validate native calls and business rules
 
 Use the generated `<contract>_validate(&input, &errors)` when a native host or internal caller constructs the input itself. Set presence flags explicitly for optional values. A successful binder also provides typed views that borrow the HTTP request. Copy values you retain beyond it. The model validator reads caller-owned data and borrows declaration names in reports.
 
-Range, format and choice rules describe a single field. Keep cross-field or domain checks with the service. Start with a zero-initialized report when you only need service errors, and append an error with `bare_validation_add()` using a known field name and `BARE_FIELD_INVALID`. Perform permission and state checks against current data in the resource transaction. Keep a required database invariant in SQLite as well.
+After binding, the app still decides whether this user can make this change. The issue service reads membership and issue state inside the write transaction. Keep cross-field and domain checks in the service too. Start with a zero-initialized report when you only need service errors, and append an error with `bare_validation_add()` using a known field name and `BARE_FIELD_INVALID`. Keep required database invariants in SQLite as well.
 
 Inspect the schema with `./build/app openapi`. It includes integer bounds, string choices, formats, and the `x-min-bytes`, `x-max-bytes` and `x-nonblank` extensions. Run `bare check`, `bare test` and `bare test --profile api` from the generated app. [Declarations](../starters/team/contracts.json) · [Handlers](../starters/team/api.c) · [Public API](../include/bare_contract.h)
