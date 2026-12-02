@@ -115,11 +115,13 @@ static void remove_blob(app_state *app, bare_str key)
         fputs("Unable to remove a detached workspace file. Inspect the storage volume.\n", stderr);
 }
 
-static bare_status publish_upload(bare_request *request, app_state *app, file_query *query)
+static bare_status publish_upload(bare_request *request, app_state *app, file_query *query,
+                                  const bare_part *part)
 {
     bare_str media = bare_request_header(request, "Content-Type");
-    if (media.len != 24 || strncasecmp(media.data, "application/octet-stream", 24)) return BARE_BAD_INPUT;
-    size_t bytes = bare_upload_size(request);
+    if (!part && (media.len != 24 || strncasecmp(media.data, "application/octet-stream", 24)))
+        return BARE_BAD_INPUT;
+    size_t bytes = part ? bare_part_size(part) : bare_upload_size(request);
     if (!bytes) return BARE_BAD_INPUT;
     if (bytes > APP_UPLOAD_LIMIT) return BARE_TOO_LARGE;
     bare_status status = bare_db_read(app->db, request, check_create, query);
@@ -128,7 +130,7 @@ static bare_status publish_upload(bare_request *request, app_state *app, file_qu
     query->record.bytes = (int64_t)bytes;
     bare_str key = app_string(query->record.key);
     bare_blob_driver storage = bare_local_blobs_interface(app->files);
-    status = bare_upload_to_blob(request, &storage, key);
+    status = part ? bare_part_to_blob(part, &storage, key) : bare_upload_to_blob(request, &storage, key);
     if (status == BARE_OK) status = bare_db_write(app->db, request, create_record, query);
     if (status != BARE_OK) remove_blob(app, key);
     return status;
@@ -139,7 +141,7 @@ bare_response *files_create(bare_request *request)
     app_state *app = bare_request_app_context(request);
     file_query query;
     bare_status status = file_request(request, app, &query);
-    if (status == BARE_OK) status = publish_upload(request, app, &query);
+    if (status == BARE_OK) status = publish_upload(request, app, &query, NULL);
     return status == BARE_OK ? metadata(request, &query) : bare_error(request, status);
 }
 
@@ -292,9 +294,7 @@ bare_response *web_files(bare_request *request)
         status = web_view(request, "file_next", fields, COUNT(fields), &next);
         if (status != BARE_OK) return web_error(request, status);
     }
-    char max_bytes[24];
-    snprintf(max_bytes, sizeof(max_bytes), "%u", (unsigned)APP_UPLOAD_LIMIT);
-    const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("limit", app_string(max_bytes)),
+    const bare_html_field fields[] = {FIELD("workspace", workspace),
         FIELD("csrf", app_string(list.identity->csrf)), MARKUP("files", rows), MARKUP("next", next)};
     bare_str content;
     status = web_view(request, "files", fields, COUNT(fields), &content);
@@ -309,8 +309,48 @@ bare_response *web_file_upload(bare_request *request)
     bare_status status = file_request(request, app, &query);
     if (status == BARE_OK && !app_csrf(query.identity, bare_request_header(request, "X-CSRF-Token")))
         status = BARE_FORBIDDEN;
-    if (status == BARE_OK) status = publish_upload(request, app, &query);
+    if (status == BARE_OK) status = publish_upload(request, app, &query, NULL);
     return status == BARE_OK ? metadata(request, &query) : bare_error(request, status);
+}
+
+static bare_status text_part(const bare_multipart *form, const char *name, char *out,
+                             size_t capacity, bare_str *value)
+{
+    const bare_part *part = bare_multipart_field(form, name);
+    size_t size = bare_part_size(part);
+    if (!size || size > capacity || bare_part_filename(part).data) return BARE_BAD_INPUT;
+    size_t read = 0;
+    bare_status status = bare_part_read(part, 0, out, capacity, &read);
+    if (status == BARE_OK && read != size) return BARE_IO;
+    *value = (bare_str){out, read};
+    return status;
+}
+
+bare_response *web_file_form(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    if (!app->files) return web_error(request, BARE_NOT_FOUND);
+    workspace_input input;
+    bare_status status = workspace_input_bind(request, &input);
+    const bare_multipart *form = NULL;
+    if (status == BARE_OK) status = bare_multipart_parse(request, 3, &form);
+    const bare_part *upload = bare_multipart_field(form, "upload");
+    if (status == BARE_OK && (bare_multipart_count(form) != 3 || !bare_part_filename(upload).len))
+        status = BARE_BAD_INPUT;
+    char file_id[40], csrf[64];
+    bare_str slug, token;
+    if (status == BARE_OK) status = text_part(form, "file_id", file_id, sizeof(file_id), &slug);
+    if (status == BARE_OK) status = text_part(form, "csrf", csrf, sizeof(csrf), &token);
+    if (status != BARE_OK) return web_error(request, status);
+    const actor *identity = bare_request_actor(request);
+    if (!app_csrf(identity, token)) return web_error(request, BARE_FORBIDDEN);
+    if (!app_slug(slug)) return web_error(request, BARE_BAD_INPUT);
+    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = slug};
+    status = publish_upload(request, app, &query, upload);
+    if (status != BARE_OK) return web_error(request, status);
+    char path[80];
+    snprintf(path, sizeof(path), "/workspaces/%.*s/files", (int)query.workspace.len, query.workspace.data);
+    return bare_htmx_redirect(request, path);
 }
 
 bare_response *web_file_delete(bare_request *request)
@@ -330,8 +370,4 @@ bare_response *web_file_delete(bare_request *request)
     return bare_htmx_redirect(request, path);
 }
 
-bare_response *web_file_script(bare_request *request)
-{
-    return bare_reply(request, 200, "text/javascript; charset=utf-8", app_file_script);
-}
 #endif

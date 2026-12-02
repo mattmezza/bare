@@ -80,8 +80,8 @@ $(TAILWIND_STAMP): $(BARE_HOME)/tools/frontend/package-lock.json
 $(BUILD)/app.css: $(BUILD)/templates.list assets/app.css $(TEMPLATES) $(TAILWIND_STAMP) | $(BUILD)
 	NODE_PATH=$(abspath $(BARE_HOME)/tools/frontend/node_modules) $(TAILWIND) -i assets/app.css -o $@ --minify
 
-$(BUILD)/assets.gen.c: $(BUILD)/templates.list $(TEMPLATES) assets/file-upload.js $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
-	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --feature-templates features --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js --file-script assets/file-upload.js
+$(BUILD)/assets.gen.c: $(BUILD)/templates.list $(TEMPLATES) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
+	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --feature-templates features --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js
 
 $(BUILD)/%.o: %.c $(BUILD)/contracts.gen.h $(BUILD)/configuration
 	@mkdir -p $(@D)

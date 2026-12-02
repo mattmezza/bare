@@ -133,7 +133,7 @@ bare_response *web_css(bare_request *);
 bare_response *web_htmx(bare_request *);
 bare_response *web_files(bare_request *);
 bare_response *web_file_upload(bare_request *);
+bare_response *web_file_form(bare_request *);
 bare_response *web_file_delete(bare_request *);
-bare_response *web_file_script(bare_request *);
 #endif
 #endif

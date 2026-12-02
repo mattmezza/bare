@@ -1,4 +1,5 @@
 #include "bare_contract.h"
+#include "bare_files.h"
 #include "bare_html.h"
 #include "bare_identity.h"
 
@@ -41,6 +42,19 @@ static bare_response *render_template(bare_request *request)
     return bare_html(request, 200, &(bare_templates){content, 1}, "fuzz", defaults, 1);
 }
 
+static bare_response *parse_form(bare_request *request)
+{
+    const bare_multipart *form;
+    bare_status status = bare_multipart_parse(request, 8, &form);
+    if (status != BARE_OK) return bare_error(request, status);
+    const bare_part *part = bare_multipart_field(form, "data");
+    char bytes[16];
+    size_t read = 0;
+    if (part && bare_part_read(part, 0, bytes, sizeof(bytes), &read) != BARE_OK)
+        return bare_error(request, BARE_IO);
+    return bare_reply(request, 200, "text/plain", ((bare_str){bytes, read}));
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!size || size > 16384) return 0;
@@ -54,15 +68,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         {.method = BARE_POST, .path = "/bind", .access = BARE_PUBLIC, .handler = bind_input},
         {.method = BARE_POST, .path = "/render", .access = BARE_PUBLIC, .handler = render_template},
         {.method = BARE_POST, .path = "/target/{segment}", .access = BARE_PUBLIC, .handler = bind_input},
+        {.method = BARE_POST, .path = "/multipart", .access = BARE_PUBLIC, .handler = parse_form},
     };
     const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes)};
-    const char *type = data[0] & 1 ? "application/json" : "application/x-www-form-urlencoded";
+    const char *type = data[0] & 16 ? "multipart/form-data; boundary=example" :
+        data[0] & 1 ? "application/json" : "application/x-www-form-urlencoded";
     char target[256] = "/target/";
     size_t length = size - 1 < sizeof(target) - 9 ? size - 1 : sizeof(target) - 9;
     memcpy(target + 8, data + 1, length);
     target[8 + length] = 0;
     const bare_header header[] = {{"Content-Type", type}};
-    const char *path = data[0] & 4 ? target : data[0] & 2 ? "/render" : "/bind";
+    const char *path = data[0] & 16 ? "/multipart" : data[0] & 4 ? target : data[0] & 2 ? "/render" : "/bind";
     bare_test_input request = {.method = BARE_POST, .target = path, .headers = header,
                                .header_count = 1, .body = {(const char *)data + 1, size - 1}};
     bare_test_response response;

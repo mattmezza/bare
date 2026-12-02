@@ -318,7 +318,10 @@ static int request_policy(struct evhttp_request *http, void *argument)
 {
     bare_server *server = argument;
     const char *target = evhttp_request_get_uri(http);
-    if (!bare_route_spools(server->app, request_method(evhttp_request_get_command(http)), target)) return 0;
+    const bare_route *route = bare_spool_route(server->app, request_method(evhttp_request_get_command(http)), target);
+    if (!route) return 0;
+    size_t limit = server->options.upload_bytes;
+    if (route->spool_max_bytes && route->spool_max_bytes < limit) limit = route->spool_max_bytes;
     struct evhttp_connection *connection = evhttp_request_get_connection(http);
     network_peer *peer = server_peer(server, connection);
     if (!peer || !server->accept_uploads) return 503;
@@ -334,12 +337,12 @@ static int request_policy(struct evhttp_request *http, void *argument)
     if (!*length || strspn(length, "0123456789") != strlen(length)) return 400;
     errno = 0;
     unsigned long long bytes = strtoull(length, NULL, 10);
-    if (errno || bytes > server->options.upload_bytes) return 413;
+    if (errno || bytes > limit) return 413;
     if (!bytes) return 422;
     peer->upload = bare_spool_create(server->uploads);
     if (!peer->upload) return 503;
     peer->upload_size = (size_t)bytes;
-    evhttp_request_set_body_limit(http, server->options.upload_bytes);
+    evhttp_request_set_body_limit(http, limit);
     evhttp_request_set_chunked_cb(http, upload_chunk);
     bufferevent_setwatermark(evhttp_connection_get_bufferevent(connection), EV_READ, 0, BARE_SPOOL_CHUNK);
     return 0;

@@ -75,6 +75,23 @@ try {
   assert.equal((await page.request.put(filePage + '/wrong-origin', { data: Buffer.from([5, 0, 9]),
     headers: { Origin: 'https://other.invalid', 'Content-Type': 'application/octet-stream', 'X-CSRF-Token': csrf },
   })).status(), 403);
+  const formFile = { name: 'fixture.dat', mimeType: 'application/octet-stream',
+    buffer: Buffer.from([5, 0, 9]) };
+  assert.equal((await page.request.post(filePage, { headers: { Origin: 'https://other.invalid' },
+    multipart: { csrf, file_id: 'wrong-origin', upload: formFile } })).status(), 403);
+  assert.equal((await page.request.post(filePage, { headers: { Origin: base },
+    multipart: { csrf: 'forged', file_id: 'wrong-csrf', upload: formFile } })).status(), 403);
+  const prefix = '--example\r\nContent-Disposition: form-data; name="file_id"\r\n\r\n';
+  const malformed = await page.request.post(filePage, {
+    headers: { Origin: base, 'Content-Type': 'multipart/form-data; boundary="example"' },
+    data: prefix + 'bad\r\n' + prefix + 'bad\r\n--example--\r\n',
+  });
+  assert.equal(malformed.status(), 422);
+  const truncated = await page.request.post(filePage, {
+    headers: { Origin: base, 'Content-Type': 'multipart/form-data; boundary=example' },
+    data: prefix + 'incomplete',
+  });
+  assert.equal(truncated.status(), 422);
   const bytes = Buffer.alloc(160 * 1024);
   for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
   await page.getByLabel('File identifier').fill('browser-file');
@@ -96,7 +113,7 @@ try {
   await page.waitForURL('**/workspaces/acme/issues');
 
   await page.getByLabel('Issue identifier').fill('mine');
-  await page.getByLabel('Title').fill('First title');
+  await page.getByLabel('Title', { exact: true }).fill('First title');
   await page.getByRole('button', { name: 'Create issue' }).click();
   await page.waitForURL('**/workspaces/acme/issues/mine');
   await page.getByRole('heading', { name: 'First title' }).waitFor();

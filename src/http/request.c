@@ -306,19 +306,19 @@ const char *bare_method_name(bare_method method)
     return (unsigned)method < sizeof(names) / sizeof(*names) ? names[method] : "";
 }
 
-bool bare_route_spools(const bare_app *app, bare_method method, const char *target)
+const bare_route *bare_spool_route(const bare_app *app, bare_method method, const char *target)
 {
-    if (!target || target[0] != '/') return false;
+    if (!target || target[0] != '/') return NULL;
     size_t size = strcspn(target, "?");
-    if (size > BARE_LIMIT_TARGET) return false;
+    if (size > BARE_LIMIT_TARGET) return NULL;
     char path[BARE_LIMIT_TARGET + 1];
     memcpy(path, target, size);
     path[size] = '\0';
     for (size_t i = 0; i < app->route_count; ++i) {
         const bare_route *route = &app->routes[i];
-        if (route->method == method && route->spool_body && match(route->path, path, false, NULL)) return true;
+        if (route->method == method && route->spool_body && match(route->path, path, false, NULL)) return route;
     }
-    return false;
+    return NULL;
 }
 
 static bool valid_layers(const bare_layer *layers, size_t count)
@@ -346,6 +346,7 @@ bare_status bare_app_check(const bare_app *app)
             (route->api && (!route->input || (!route->output && !route->binary_output))) ||
             (route->binary_output && (!route->api || route->output || route->output_many)) ||
             (route->spool_body && route->method != BARE_POST && route->method != BARE_PUT && route->method != BARE_PATCH) ||
+            (route->spool_max_bytes && (!route->spool_body || route->spool_max_bytes > 64 * 1024 * 1024)) ||
             !valid_layers(route->layers, route->layer_count)) {
             return BARE_INVALID;
         }

@@ -8,6 +8,12 @@ Set `.spool_body = true` on a POST, PUT or PATCH route. Configure `.upload_direc
 
 The handler runs on a request worker after the body arrives. Use `bare_upload_size` and `bare_upload_read` for bounded reads, or `bare_upload_to_blob` to pass the body to a local or S3 blob driver. The request owns the temporary file and closes it after the worker returns. Apply application authorization and content checks before publishing durable data. The raw-body API accepts a single file per request. Use a separate metadata contract for names, media types or application fields.
 
+## Receive a native multipart form
+
+Set `enctype="multipart/form-data"` on the HTML form and enable spooling on its POST route. Use `bare_multipart_parse(request, 3, &form)` to validate the envelope, `bare_multipart_field(form, "upload")` to find the file, and `bare_part_to_blob` to publish an authorized part. Read text fields into small caller-owned buffers with `bare_part_read`. Apply CSRF and application validation before writing anything durable.
+
+The parser uses an 8 KiB scratch window and stores offsets into the existing body. The caller sets the part limit, with a maximum of 32 unique field names and a 2 KiB header block per part. Ordinary browser forms use a flat sequence of parts. Repeated names, nested parts, transfer encodings, and MIME preambles and epilogues are rejected. Size `.spool_max_bytes` for the whole envelope and check individual file sizes in the handler. Filenames and media types supplied by the browser are untrusted metadata. [File API](../include/bare_files.h) · [Starter handler](../starters/team/files.c)
+
 ## Send a download
 
 Enable `.file_io` and open a regular file after checking workspace and resource access. Pass the descriptor to `bare_file_reply`. It consumes the descriptor on success and failure. Downloads support HEAD, a single byte range, `If-Range` and exact `If-None-Match` when the handler supplies an ETag. Keep the contents immutable while a response is active. Pass a safe attachment display name and serve user-provided content as `application/octet-stream` by default.
@@ -23,7 +29,7 @@ install -d -m 700 files
 BARE_FILE_DIR="$PWD/files" ./build/app serve
 ```
 
-Sign in and select **Files** on the workspace issue list. Enter a file identifier, choose a file, and select **Upload file**. The browser sends the file directly as the request body with the session's CSRF token. The app streams it into the same spool as API uploads. Members can download attachments. The author, a workspace admin, or a workspace owner can delete one. Both entry points recheck membership in the storage transaction. [Browser test](../tools/browser/team.mjs)
+Sign in and select **Files** on the workspace issue list. Enter a file identifier, choose a file, and select **Upload file**. The native form works with JavaScript disabled and submits the session's CSRF token alongside the file. The app streams it into the same spool as API uploads. Members can download attachments. The author, a workspace admin, or a workspace owner can delete one. Both entry points recheck membership in the storage transaction. [Browser test](../tools/browser/team.mjs)
 
 For automation, use a workspace bearer token and the configured origin. This example assumes a bootstrap user with ID `1` in `demo`.
 

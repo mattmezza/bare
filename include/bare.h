@@ -65,7 +65,8 @@ typedef struct {
     const char *source;
     const bare_layer *layers;
     size_t layer_count;
-    bool spool_body; /* POST, PUT or PATCH with an explicitly sized raw body. */
+    bool spool_body; /* POST, PUT or PATCH with an explicitly sized body. */
+    size_t spool_max_bytes; /* Optional smaller route limit, including any multipart envelope. */
     bool binary_output; /* API route with an application/octet-stream response. */
 } bare_route;
 
@@ -116,7 +117,7 @@ typedef struct {
     bool log_requests;          /* Structured records to stderr, without paths or bodies. */
     unsigned trace_capacity;    /* Redacted request history. Disabled at zero. Maximum 512. */
     const char *upload_directory; /* Existing private local directory. NULL disables upload routes. */
-    size_t upload_bytes;          /* Per-file ceiling. Defaults to 8 MiB, maximum 64 MiB. */
+    size_t upload_bytes;          /* Spool body ceiling. Defaults to 8 MiB, maximum 64 MiB. */
     unsigned upload_slots;       /* Concurrent spooled bodies. Defaults to 4, maximum 32. */
     bool file_io;                /* Enable disk-backed downloads without uploads. */
 } bare_server_options;

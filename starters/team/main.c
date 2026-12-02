@@ -164,7 +164,7 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
         .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
         .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
         .trace_capacity = state->admin_enabled ? 128 : 0,
-        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = APP_UPLOAD_LIMIT};
+        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = APP_UPLOAD_LIMIT + 8192};
     bare_server *server;
     status = bare_server_start(app, &options, &server);
     if (status != BARE_OK) {
