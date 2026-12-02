@@ -125,7 +125,7 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
 
 enum { SERVER_WORKERS = 4 };
 
-static bare_status serve(app_state *state, const bare_app *app, const app_settings *settings, sigset_t *signals)
+static bare_status serve(app_state *state, const app_settings *settings, sigset_t *signals)
 {
     if (!app_settings_exposure_ready(settings)) return BARE_INVALID;
     bool pending = false;
@@ -158,8 +158,13 @@ static bare_status serve(app_state *state, const bare_app *app, const app_settin
         .log_requests = settings->log_requests, .trace_capacity = state->admin_enabled ? 128 : 0,
         .upload_directory = (state->files || state->s3.put) ? settings->upload_directory : NULL,
         .upload_bytes = APP_UPLOAD_LIMIT + 8192};
+    bare_rate_limiter *limit;
+    status = app_rate_open(state, settings->actor_requests, settings->actor_window,
+                           settings->actor_scope, settings->actor_shared, &limit);
+    if (status != BARE_OK) goto release_storage;
+    const bare_app app = app_routes(state);
     bare_server *server;
-    status = bare_server_start(app, &options, &server);
+    status = bare_server_start(&app, &options, &server);
     if (status != BARE_OK) goto release_storage;
     printf("listening %s://%s\n", settings->certificate ? "https" : "http", bare_server_address(server));
     fflush(stdout);
@@ -174,16 +179,17 @@ static bare_status serve(app_state *state, const bare_app *app, const app_settin
     status = bare_server_destroy(server);
     if (status != BARE_OK) return status;
 release_storage:
+    bare_rate_close(limit);
     if (state->download_directory >= 0) close(state->download_directory);
     bare_local_blobs_close(state->files);
     state->files = NULL;
     return status;
 }
 
-static bare_status operate(app_state *state, const bare_app *app, const app_settings *settings,
+static bare_status operate(app_state *state, const app_settings *settings,
                            int argc, char **argv, sigset_t *signals)
 {
-    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"))) return serve(state, app, settings, signals);
+    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "serve"))) return serve(state, settings, signals);
     if (argc == 3 && !strcmp(argv[1], "migrate")) {
         bare_migration_mode mode;
         if (!strcmp(argv[2], "status")) mode = BARE_MIGRATE_STATUS;
@@ -344,7 +350,7 @@ int main(int argc, char **argv)
                                     .cache_kib = settings.cache_kib};
         status = bare_db_open(&db, &state.db);
         if (status == BARE_OK) {
-            status = operate(&state, &app, &settings, argc, argv, &signals);
+            status = operate(&state, &settings, argc, argv, &signals);
             bare_status closed = bare_db_close(state.db);
             if (status == BARE_OK) status = closed;
         }

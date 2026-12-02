@@ -20,7 +20,7 @@ ifneq ($(filter 1,$(TLS) $(NETWORK)),)
 TLS_LIBS ?= $(shell $(PKG_CONFIG) --libs libssl)
 endif
 override LDLIBS += $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
-LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o yyjson.o io/drivers.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o)
+LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o yyjson.o io/drivers.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o)
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include

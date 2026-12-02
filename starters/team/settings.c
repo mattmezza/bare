@@ -97,6 +97,15 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_SCHEDULE_RETENTION", false, &out->recurring_retention)) return "BARE_SCHEDULE_RETENTION must be 0 or 1";
     if (!decimal(environment("BARE_DB_CACHE_KIB", "512"), 65536, &out->cache_kib))
         return "BARE_DB_CACHE_KIB must be an integer from 0 to 65536";
+    if (!decimal(environment("BARE_ACTOR_REQUESTS", "0"), 1000000, &out->actor_requests))
+        return "BARE_ACTOR_REQUESTS must be an integer from 0 to 1000000";
+    if (!decimal(environment("BARE_ACTOR_WINDOW", "60"), 3600, &out->actor_window) || !out->actor_window)
+        return "BARE_ACTOR_WINDOW must be 1–3600 seconds";
+    const char *scope = environment("BARE_ACTOR_SCOPE", "account");
+    if (!strcmp(scope, "credential")) out->actor_scope = APP_RATE_CREDENTIAL;
+    else if (!strcmp(scope, "workspace")) out->actor_scope = APP_RATE_WORKSPACE;
+    else if (strcmp(scope, "account")) return "BARE_ACTOR_SCOPE must be account, credential or workspace";
+    if (!flag("BARE_ACTOR_SHARED", false, &out->actor_shared)) return "BARE_ACTOR_SHARED must be 0 or 1";
     if (strcmp(out->locale, "en") && strcmp(out->locale, "de")) return "BARE_LOCALE must be en or de";
     bool loopback;
     if (!listen_valid(out->listen, &loopback)) return "BARE_LISTEN must be an IPv4 address and port";

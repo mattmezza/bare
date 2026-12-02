@@ -39,6 +39,7 @@ nav:
       - Design and C17: architecture.md
   - Build:
       - HTTP and middleware: http.md
+      - Per-actor rate limits: rate-limits.md
       - Input validation: validation.md
       - Build an issue editor: issue-editor.md
       - Write correctness: write-correctness.md

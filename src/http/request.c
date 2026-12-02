@@ -587,11 +587,15 @@ static bare_response *dispatch_route(bare_request *request)
         return bare_error(request, status);
     }
     const bare_route *route = request->route;
-    size_t entered = 0;
-    bare_response *response = enter_layers(request, route->layers, route->layer_count, &entered);
+    size_t authenticated = 0, entered = 0;
+    const bare_layer *authorized = &request->app->authorized;
+    bare_response *response = route->access == BARE_PUBLIC ? NULL :
+        enter_layers(request, authorized, 1, &authenticated);
+    if (!response) response = enter_layers(request, route->layers, route->layer_count, &entered);
     if (!response) response = route->handler(request);
     if (!response) response = bare_error(request, BARE_INTERNAL);
     leave_layers(request, response, route->layers, entered);
+    leave_layers(request, response, authorized, authenticated);
     return response;
 }
 

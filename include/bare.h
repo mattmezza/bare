@@ -85,6 +85,7 @@ typedef struct {
     void *context;
     const bare_layer *layers;
     size_t layer_count;
+    bare_layer authorized; /* After successful guard, before protected route layers. */
 } bare_app;
 
 typedef void (*bare_host_task)(void *argument);

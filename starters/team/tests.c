@@ -2,6 +2,7 @@
 #include "workspace_controls.h"
 #include "embedded.h"
 #include "testkit.h"
+#include "rate.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -101,6 +102,38 @@ static void write_safety(app_state *state, const bare_app *app, const bare_heade
     expect_body(request(app, BARE_PATCH, path, headers, 3, input, 412), NULL);
     assert(number(state->db, "SELECT count(*) FROM bare_jobs") == jobs + 1);
     assert(number(state->db, "SELECT count(*) FROM bare_idempotency") == 1);
+}
+
+static void actor_rate_cases(void)
+{
+    app_test test;
+    assert(app_test_open(&test, 100000) == BARE_OK);
+    const char *path = "/api/workspaces/acme/issues";
+    bare_rate_limiter *limit, *other_limit;
+    assert(app_rate_open(&test.app, 1, 60, APP_RATE_ACCOUNT, true, &limit) == BARE_OK);
+    bare_db *other;
+    assert(bare_db_open(&(bare_db_options){.path = test.database}, &other) == BARE_OK);
+    app_state second = test.app;
+    second.db = other;
+    assert(app_rate_open(&second, 1, 60, APP_RATE_ACCOUNT, true, &other_limit) == BARE_OK);
+    test.routes = app_routes(&test.app);
+    bare_test_response response;
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 401);
+    expect_body(response, NULL);
+    assert(app_test_as(&test, TEST_OWNER, TEST_API) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 200);
+    expect_body(response, NULL);
+    test.routes = app_routes(&second);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 429);
+    assert(bare_test_header(&response, "Retry-After").data);
+    expect_body(response, NULL);
+    assert(app_test_as(&test, TEST_MEMBER, TEST_API) == BARE_OK);
+    assert(app_test_send(&test, BARE_GET, path, (bare_str){0}, &response) == BARE_OK && response.code == 200);
+    expect_body(response, NULL);
+    bare_rate_close(other_limit);
+    bare_rate_close(limit);
+    assert(bare_db_close(other) == BARE_OK);
+    app_test_close(&test);
 }
 
 static bare_status record_token(const bare_row *row, void *context)
@@ -381,6 +414,7 @@ int main(int argc, char **argv)
         return 2;
     }
     app_testkit_cases();
+    actor_rate_cases();
     const char *tmp = getenv("TMPDIR");
     char directory[PATH_MAX];
     int bytes = snprintf(directory, sizeof(directory), "%s/bare-app-test-XXXXXX", tmp && *tmp ? tmp : "/tmp");

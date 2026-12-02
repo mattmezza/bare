@@ -6,6 +6,7 @@
 #include "bare_write.h"
 #include "bare_drivers.h"
 #include "bare_jobs.h"
+#include "bare_middleware.h"
 #include "bare_identity.h"
 #include "bare_session.h"
 #include "bare_webhook.h"
@@ -17,6 +18,7 @@
 typedef struct {
     bare_db *db;
     bare_clock clock;
+    bare_layer actor_limit;
     const char *broker_key, *issuer, *metrics_key;
     const char *default_locale;
     bool secure_cookie;

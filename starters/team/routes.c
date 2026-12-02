@@ -154,7 +154,7 @@ static const bare_route routes[] = {
 bare_app app_routes(app_state *state)
 {
     return (bare_app){.routes = routes, .route_count = COUNT(routes), .context = state,
-        .authorize = app_authorize,
+        .authorize = app_authorize, .authorized = state->actor_limit,
 #ifdef BARE_DEV
         .before = app_dev_prepare,
 #endif

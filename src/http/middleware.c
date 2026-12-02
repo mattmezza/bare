@@ -1,9 +1,7 @@
 #include "bare_middleware.h"
 #include "internal.h"
 
-#include <pthread.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -124,99 +122,4 @@ static void cors_after(bare_request *request, bare_response *response, void *con
 bare_layer bare_cors(const bare_cors_options *options)
 {
     return (bare_layer){.before = cors_before, .after = cors_after, .context = (void *)options};
-}
-
-typedef struct {
-    char key[96];
-    size_t length;
-    uint64_t expires;
-    unsigned used;
-} rate_entry;
-
-struct bare_rate_limiter {
-    pthread_mutex_t mutex;
-    bare_rate_options options;
-    rate_entry *entries;
-};
-
-bare_status bare_rate_open(const bare_rate_options *options, bare_rate_limiter **out)
-{
-    if (!out) return BARE_INVALID;
-    *out = NULL;
-    if (!options || !options->requests || !options->window_ms ||
-        !options->capacity || options->capacity > 4096) return BARE_INVALID;
-    bare_rate_limiter *limit = calloc(1, sizeof(*limit));
-    if (!limit) return BARE_INTERNAL;
-    limit->entries = calloc(options->capacity, sizeof(*limit->entries));
-    if (!limit->entries || pthread_mutex_init(&limit->mutex, NULL)) {
-        free(limit->entries);
-        free(limit);
-        return BARE_INTERNAL;
-    }
-    limit->options = *options;
-    *out = limit;
-    return BARE_OK;
-}
-
-void bare_rate_close(bare_rate_limiter *limit)
-{
-    if (!limit) return;
-    pthread_mutex_destroy(&limit->mutex);
-    free(limit->entries);
-    free(limit);
-}
-
-static unsigned rate_retry_ms(bare_rate_limiter *limit, bare_str key, uint64_t now)
-{
-    rate_entry *available = NULL;
-    unsigned retry = limit->options.window_ms;
-    pthread_mutex_lock(&limit->mutex);
-    for (size_t i = 0; i < limit->options.capacity; ++i) {
-        rate_entry *entry = &limit->entries[i];
-        if (entry->expires <= now) {
-            if (!available) available = entry;
-        } else if (entry->length == key.len && !memcmp(entry->key, key.data, key.len)) {
-            if (entry->used < limit->options.requests) {
-                ++entry->used;
-                retry = 0;
-            } else {
-                retry = (unsigned)(entry->expires - now);
-            }
-            available = NULL;
-            break;
-        }
-    }
-    if (available) {
-        memcpy(available->key, key.data, key.len);
-        available->length = key.len;
-        available->expires = now + limit->options.window_ms;
-        available->used = 1;
-        retry = 0;
-    }
-    pthread_mutex_unlock(&limit->mutex);
-    return retry;
-}
-
-static bare_response *rate_before(bare_request *request, void *context)
-{
-    bare_rate_limiter *limit = context;
-    if (!limit) return bare_error(request, BARE_INVALID);
-    bare_str key = limit->options.key ? limit->options.key(request, limit->options.context)
-                                       : bare_request_peer(request);
-    if (!key.data && !limit->options.key) key = BARE_STR("local");
-    if (!key.data || !key.len || key.len > sizeof(limit->entries[0].key))
-        return bare_error(request, BARE_INVALID);
-    unsigned retry = rate_retry_ms(limit, key, bare_now_ms());
-    if (!retry) return NULL;
-    bare_response *response = bare_reply(request, 429, "application/json",
-                                         BARE_STR("{\"error\":{\"status\":429}}\n"));
-    char seconds[16];
-    snprintf(seconds, sizeof(seconds), "%u", retry / 1000 + (retry % 1000 != 0));
-    return bare_response_header(response, "Retry-After", seconds) == BARE_OK
-        ? response : bare_error(request, BARE_INTERNAL);
-}
-
-bare_layer bare_rate_limit(bare_rate_limiter *limit)
-{
-    return (bare_layer){.before = rate_before, .context = limit};
 }

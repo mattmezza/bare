@@ -12,3 +12,7 @@ python3 tools/file_smoke.py build/team/app
 ```
 
 Follow the [embedded echo route](../../../examples/embedded/main.c) for an authorized WebSocket upgrade. Use nonblocking reactor callbacks and handle `BARE_BUSY` from `bare_ws_send`. Verify the transport with `make test` from the framework. Configure `BARE_ADMIN=1` and grant an existing local account with `app admin grant USER_ID` to inspect counters, jobs and redacted request history. [Operator console](../../../docs/operations.md)
+
+## Limit verified actors
+
+Apply migrations and configure `BARE_ACTOR_REQUESTS=120 BARE_ACTOR_WINDOW=60 BARE_ACTOR_SCOPE=account`. Use `BARE_ACTOR_SHARED=1` to share the limit across local server processes using the same SQLite database. The [starter policy](../../../starters/team/rate.c) installs `bare_rate_limit()` after the guard and uses only verified identity. Run `bare test` to verify that one actor gets 429 across instances while another can continue.

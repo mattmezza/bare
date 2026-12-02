@@ -1,7 +1,7 @@
 #ifndef BARE_MIDDLEWARE_H
 #define BARE_MIDDLEWARE_H
 
-#include "bare.h"
+#include "bare_db.h"
 
 /* Layer configs are immutable and borrowed through successful server stop. */
 typedef struct {
@@ -32,8 +32,15 @@ typedef struct {
      * use the immediate peer. Install after auth to use a verified actor. */
     bare_str (*key)(bare_request *, void *context);
     void *context;
+    bool skip_without_key; /* Explicit exemption when the callback returns an empty view. */
+    bare_db *shared;       /* Optional migrated SQLite ledger shared by same-host processes. */
+    const char *bucket;    /* Required with shared. Same policy and name across processes. */
 } bare_rate_options;
 bare_status bare_rate_open(const bare_rate_options *, bare_rate_limiter **out);
+/* Consume one request for a trusted key (1–96 bytes). On BARE_OK, zero means
+ * admitted and a positive retry interval means throttled. The request may be
+ * NULL for a native caller. The key is only borrowed for the call. */
+bare_status bare_rate_take(bare_rate_limiter *, const bare_request *, bare_str key, unsigned *retry_ms);
 bare_layer bare_rate_limit(bare_rate_limiter *);
 void bare_rate_close(bare_rate_limiter *); /* Only after the layer stops. */
 

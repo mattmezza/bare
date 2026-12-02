@@ -1,7 +1,7 @@
 #ifndef APP_SETTINGS_H
 #define APP_SETTINGS_H
 
-#include "app.h"
+#include "rate.h"
 
 typedef enum { MAIL_OFF, MAIL_CAPTURE, MAIL_SMTP } app_mail_mode;
 
@@ -12,6 +12,9 @@ typedef struct {
     bare_curl_endpoint smtp, webhook;
     bare_s3_options s3;
     unsigned cache_kib;
+    unsigned actor_requests, actor_window;
+    app_rate_scope actor_scope;
+    bool actor_shared;
     app_mail_mode mail_mode;
     bool standalone, secure_cookie, log_requests, admin, link, recurring_retention;
 #ifdef BARE_DEV
