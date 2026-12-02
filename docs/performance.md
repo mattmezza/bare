@@ -26,6 +26,20 @@ A stripped static Linux amd64 team starter served 4,000 authenticated operations
 
 This is one run of commit `59cac13`. Each edit includes two HTTP requests in its latency. The worker, optional image and network builds, and rate limiting were outside this measurement. Existing benchmark releases use different workloads. [Raw run](evidence/conditional-write-workload.json)
 
+## Observability overhead
+
+The same static amd64 binary ran three interleaved trials per setting on a shared development machine. Each trial used the conditional write workload above and handled 4,400 HTTP requests. The enabled setting recorded stage histograms and wrote JSON request logs to a local file. The comparison covers the web server process. OTLP export, the collector and the job worker were outside the measurement.
+
+| Median across trials | Metrics and logging off | Metrics and logging on |
+| --- | ---: | ---: |
+| Peak sampled RSS | 7.70 MiB | 7.84 MiB |
+| Server CPU time | 1.80 s | 2.33 s |
+| HTTP requests per second | 1,106.5 | 919.5 |
+| Operation p50 / p95 / p99 | 6.318 / 16.998 / 24.636 ms | 7.144 / 20.786 / 33.697 ms |
+| Failed HTTP requests across trials | 0 | 0 |
+
+The median memory increase was 152 KiB. The enabled trials dropped seven log records in total, all in one trial. Throughput varied between trials on the shared machine, so treat the CPU and latency numbers as observations under that workload. [Raw runs and binary checksum](evidence/observability-workload.json)
+
 ## Earlier memory comparison
 
 The v0.4.0 work lowered peak sampled RSS to **6.90 MiB**, about **24% less** than v0.3.0, with similar throughput and tail latency. These are medians of three interleaved runs per build on an Intel Core Ultra 5 235U running Linux 7.2.11. Both binaries were stripped, static amd64 musl builds. The load used the same request mix and limits described above.
@@ -56,9 +70,11 @@ python3 tools/benchmark.py starters/team/build/static/app \
 
 For the conditional write workload above, pass `--seed-issues 3000 --requests 4000 --clients 8 --cpus 2 --idempotent-writes`. The `--requests` argument sets the number of logical operations. Each conditional edit adds its ETag lookup to the reported HTTP request count.
 
+Add `--observability both` to enable HTTP histograms and JSON request logs during a measurement. Use `--observability off` for the baseline.
+
 The Python driver uses independent connections and reports client-side p50, p95 and p99 wall latency, throughput, status failures, application CPU time and SQLite checkpoint results. It samples Linux `smaps_rollup` before seeding, during the measured load and after it. RSS counts resident pages mapped to the process. PSS apportions shared pages. Private memory is the sum of private clean and dirty resident pages. The periodic sample may miss short peaks, so the report includes the kernel's RSS high-water estimate as well.
 
-The amd64 CI job checks a smaller mixed workload against a 12 MiB sampled RSS budget with `--max-rss-kib 12288`. That budget applies to the static team process under the CI workload.
+The amd64 CI job checks a smaller mixed workload against a 12 MiB sampled RSS budget with `--max-rss-kib 12288`. It runs the static team process with observability off and again with metrics and logs enabled.
 
 Measurements apply to the bare server process. The driver, reverse proxy, identity broker, standalone job worker, kernel page cache outside the process and remote hops are outside the measurement. Run the same workload on the same host when comparing changes. The test exercises ordinary requests. Measure long-lived streams, uploads and your own query mix separately.
 

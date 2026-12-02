@@ -22,8 +22,9 @@ docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" bare-b
 docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" migrate apply
 docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" bootstrap acme Acme https://fixture.invalid owner owner@example.test
 token=$(docker run --rm --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" token acme 1)
+metrics_key=$(openssl rand -hex 32)
 container=$(docker run -d --mount "type=volume,src=$volume,dst=/data,volume-nocopy" --read-only --cap-drop=ALL --security-opt=no-new-privileges \
-    -p 127.0.0.1::8080 -e BARE_HOST=bare.test -e BARE_ORIGIN=https://bare.test -e BARE_LOG_REQUESTS=0 "$tag")
+    -p 127.0.0.1::8080 -e BARE_HOST=bare.test -e BARE_ORIGIN=https://bare.test -e BARE_METRICS_KEY="$metrics_key" "$tag")
 address=$(docker port "$container" 8080/tcp)
 url="http://$address"
 curl --max-time 3 --retry 10 --retry-connrefused -fsS -H 'Host: bare.test' "$url/health/ready"
@@ -34,6 +35,9 @@ curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
     "$url/api/workspaces/acme/issues/scratch"
 curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $token" \
     "$url/api/workspaces/acme/issues?q=SQLite" | grep -F '"issue_id":"scratch"'
+test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Host: bare.test' "$url/metrics")" = 401
+curl --max-time 3 -fsS -H 'Host: bare.test' -H "Authorization: Bearer $metrics_key" "$url/metrics" |
+    grep '^bare_http_duration_seconds_count{stage="queue"} [1-9]'
 scratch_command() {
     docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" \
         -e BARE_HOST=bare.test -e BARE_ORIGIN=https://bare.test "$tag" "$@"
@@ -47,6 +51,7 @@ scratch_command schedule status | grep '^nightly-retention'
 scratch_command worker --once
 scratch_command worker --once
 scratch_command export read "$archive" 1 | grep -F '"issue_id":"scratch"'
+docker logs "$container" 2>&1 | grep '"event":"http.request.completed".*"route":"/api/workspaces/{workspace_id}/issues"'
 test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Host: bare.test' "$url/__bare/events")" = 404
 test "$(curl --max-time 3 -s -o /dev/null -w '%{http_code}' -H 'Host: bare.test' \
     -H 'X-Test-Identity: invitee' "$url/auth/confirm")" = 303

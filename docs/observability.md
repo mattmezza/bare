@@ -87,3 +87,5 @@ From the framework checkout, verify the complete setup against real Prometheus a
 make -C starters/team BUILD="$PWD/build/observe" NETWORK=1
 python3 tools/observability_smoke.py build/observe/app
 ```
+
+See the [observability benchmark](performance.md#observability-overhead) for peak RSS, CPU time, latency and log drops with metrics and request logging enabled.

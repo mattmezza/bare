@@ -61,7 +61,7 @@ def memory_under_load(pid, load, interval):
     return results, elapsed, cpu, memory
 
 
-def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, idempotent_writes):
+def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, idempotent_writes, observability):
     with tempfile.TemporaryDirectory(prefix="bare-benchmark-") as directory:
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -70,8 +70,14 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, id
         broker_key = "local-benchmark-secret-" * 3
         host_environment = {key: value for key, value in os.environ.items() if not key.startswith("BARE_")}
         environment = dict(host_environment, BARE_DB=str(Path(directory) / "app.db"), BARE_LOG_REQUESTS="0",
+                           BARE_LOG_LEVEL="off",
                            BARE_INSECURE_LOOPBACK="1", BARE_LISTEN=f"127.0.0.1:{port}",
                            BARE_BROKER_KEY=broker_key, BARE_OIDC_ISSUER="https://benchmark.invalid")
+        if observability in ("metrics", "both"):
+            environment["BARE_METRICS_KEY"] = "c" * 64
+        logging = observability in ("logs", "both")
+        if logging:
+            environment.update(BARE_LOG_REQUESTS="1", BARE_LOG_LEVEL="info")
         if cache_kib is not None:
             environment["BARE_DB_CACHE_KIB"] = str(cache_kib)
 
@@ -83,7 +89,8 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, id
         token = run("token", "acme", "1")
         affinity = sorted(os.sched_getaffinity(0))[:cpus]
         command = ["taskset", "-c", ",".join(str(cpu) for cpu in affinity), app, "serve"]
-        with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, text=True) as server:
+        with (Path(directory) / "server.log").open("wb") as log, subprocess.Popen(
+                command, env=environment, stdout=subprocess.PIPE, stderr=log if logging else None, text=True) as server:
             try:
                 if not select.select([server.stdout], [], [], 10)[0] or not server.stdout.readline().startswith("listening "):
                     raise RuntimeError("benchmark app failed to report readiness")
@@ -154,8 +161,18 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, id
                     after, peak = process_stats(server.pid)
                     return results, elapsed, round(after - before, 3), peak
 
+                def log_counts():
+                    if observability != "both":
+                        return {}
+                    status, _, body = call("GET", "/metrics", {"Authorization": "Bearer " + environment["BARE_METRICS_KEY"]})
+                    assert status == 200
+                    return {key.removeprefix("bare_log_records_").removesuffix("_total"): int(value) for key, value in
+                            (line.split() for line in body.decode().splitlines() if line.startswith("bare_log_records_"))}
+
+                before_logs = log_counts()
                 after_seed = memory_snapshot(server.pid)
                 results, elapsed, cpu, memory = memory_under_load(server.pid, measured_load, interval)
+                observed_logs = {key: value - before_logs[key] for key, value in log_counts().items()}
                 memory.update(after_start=at_start, after_seed=after_seed)
                 milliseconds = [value for values, _, _ in results for value in values]
                 round_trips = sum(count for _, _, count in results)
@@ -169,6 +186,7 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib, id
                         "cache_kib_override": cache_kib,
                         "mix": "70% HTML fragments, 20% JSON lists, 10% JSON detail and conditional write with job enqueue",
                         "idempotent_writes": idempotent_writes,
+                        "observability": observability, "log_records_during_measurement": observed_logs,
                         "duration_seconds": round(elapsed, 3), "requests_per_second": round(round_trips / elapsed, 1),
                         "operations_per_second": round(requests / elapsed, 1),
                         "p50_ms": percentile(milliseconds, 0.50), "p95_ms": percentile(milliseconds, 0.95),
@@ -185,6 +203,8 @@ def main():
     parser.add_argument("app", type=Path)
     parser.add_argument("--requests", type=int, default=5000, help="Number of logical operations")
     parser.add_argument("--idempotent-writes", action="store_true", help="Record successful writes in the replay ledger")
+    parser.add_argument("--observability", choices=("off", "metrics", "logs", "both"), default="off",
+                        help="Enable runtime histograms and/or JSON request logs to a temporary file. OTLP stays disabled.")
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--cpus", type=int, default=2)
     parser.add_argument("--seed-issues", type=int, default=100)
@@ -201,7 +221,7 @@ def main():
     if args.idempotent_writes and args.requests // 10 > 4096:
         parser.error("The fixture uses one replay key per write and the ledger holds 4096 live keys.")
     results = benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus,
-                        args.seed_issues, args.sample_ms / 1000, args.cache_kib, args.idempotent_writes)
+                        args.seed_issues, args.sample_ms / 1000, args.cache_kib, args.idempotent_writes, args.observability)
     print(json.dumps(results, indent=2))
     peak_rss = results["memory"]["sampled_peak"]["rss_kib"]
     if args.max_rss_kib is not None and peak_rss > args.max_rss_kib:
