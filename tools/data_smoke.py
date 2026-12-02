@@ -28,7 +28,8 @@ def exercise(app, folder):
         db.execute("INSERT INTO issues(workspace,slug,title,author_id,private,status) VALUES"
                    " ('acme','private',?,1,1,'draft'), ('other','foreign',?,2,0,'draft')",
                    ("Private 'quoted' ☁", "Cross-workspace issue"))
-        db.execute("INSERT INTO workspace_files VALUES ('acme','attachment','mock',1,150)")
+        db.execute("INSERT INTO workspace_files(workspace,slug,storage_key,author_id,bytes)"
+                   " VALUES ('acme','attachment','mock',1,150)")
         db.execute("INSERT INTO memberships VALUES ('acme',2,'member')")
     assert not cli("export", "request", "acme", "2", expected=1)
     archive = cli("export", "request", "acme", "1")
