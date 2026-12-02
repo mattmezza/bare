@@ -2,6 +2,8 @@
 
 The team starter includes an opt-in console at `/admin`. Its overview shows workspace and user counts, job backlog and failures, current socket and queue pressure, and recent requests. The Requests and Jobs views can refresh in place. SQLite holds operator grants independently from workspace ownership.
 
+![The operator console shows workspace, user and job totals above a table of recent request timings.](assets/operator-console.png)
+
 Apply migrations, grant a specific existing user, then start the app with the console enabled.
 
 ```sh
