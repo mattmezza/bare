@@ -4,7 +4,7 @@
 
 **Build and embed web applications in C.** bare is a Linux-first C17 framework for teams that want SQLite, typed HTTP APIs, server-rendered HTML, and a release that can ship as one executable. The `bare` command scaffolds and builds projects. `libbare` is the C library. Your project compiles to an executable named `app`.
 
-[Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://mattmezza.github.io/bare/) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
+[Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://matteo.merola.co/bare/) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
 
 ## Contents
 

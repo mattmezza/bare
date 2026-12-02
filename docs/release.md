@@ -4,6 +4,8 @@
 
 The first public release carries the MIT license and publishes ready-to-run Linux amd64, arm64, and network-enabled amd64 downloads. It adds reusable input rules, checked binders with field-level 422 responses, native typed validation and matching OpenAPI metadata. The starter applies those rules to form and JSON input, and keeps resource authorization in the issue service. [GitHub release](https://github.com/mattmezza/bare/releases/tag/v0.3.0) · [Validation guide](validation.md)
 
+The 0.3.0 amd64 musl build completed three runs of the authenticated workload described below. Each run sent 5,000 requests from eight clients with two server CPUs, four workers, a queue of 32 and a connection ceiling of 128. SQLite used WAL and FULL synchronization. The median throughput was **1,985 requests/s**, with p50/p95/p99 of **3.753 / 6.375 / 7.809 ms**. Server CPU time was 1.09 seconds over 2.519 seconds of wall time. Resident and peak resident memory were 7,228 and 7,272 KiB. No request or transport failures occurred. The median passive checkpoint copied 536 frames in 2 ms. [Raw runs](https://github.com/mattmezza/bare/releases/download/v0.3.0/benchmark.json)
+
 ## 0.2.0-dev preview
 
 The local preview delivers a C17 library, the bare project CLI, the team and API-only starter profiles, the embedded host example, and musl binaries for Linux amd64 and arm64. This preview adds composable middleware, WebSockets, workspace files, independent session storage, browser account linking, an operator console and a searchable documentation site.
