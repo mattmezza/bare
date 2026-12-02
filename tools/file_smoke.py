@@ -54,6 +54,8 @@ def exercise(app, root):
             item = collection + "/report"
             download = item + "/download"
             content = bytes(range(256)) * 600
+            oversized = request("PUT", item, data=b"", **{"Content-Length": str(8 * 1024 * 1024 + 1)})
+            assert oversized[0] == 413 and json.loads(oversized[2]) == {"error": {"status": 413}}
             assert request("PUT", item, data=content, **{"Content-Type": "multipart/form-data"})[0] == 422
             status, _, body = request("PUT", item, data=content)
             assert status == 200 and json.loads(body)["bytes"] == len(content), (status, body)

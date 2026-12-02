@@ -418,6 +418,30 @@ static bool json_response(yyjson_mut_doc *doc, yyjson_mut_val *success, const ba
     return object_add(doc, json, "schema", schema);
 }
 
+static bool error_response(yyjson_mut_doc *doc, yyjson_mut_val *root)
+{
+    yyjson_mut_val *content = object_child(doc, root, "content");
+    yyjson_mut_val *json = object_child(doc, content, "application/json");
+    yyjson_mut_val *schema = object_child(doc, json, "schema");
+    return yyjson_mut_obj_add_str(doc, root, "description", "HTTP error") &&
+        yyjson_mut_obj_add_str(doc, schema, "$ref", "#/components/schemas/BareError");
+}
+
+static bool error_schema(yyjson_mut_doc *doc, yyjson_mut_val *components)
+{
+    yyjson_mut_val *schemas = object_child(doc, components, "schemas");
+    yyjson_mut_val *error = object_child(doc, schemas, "BareError");
+    yyjson_mut_val *details = object_child(doc, object_child(doc, error, "properties"), "error");
+    yyjson_mut_val *status = object_child(doc, object_child(doc, details, "properties"), "status");
+    yyjson_mut_val *outer_required = yyjson_mut_arr(doc);
+    yyjson_mut_val *inner_required = yyjson_mut_arr(doc);
+    return yyjson_mut_obj_add_str(doc, error, "type", "object") &&
+        yyjson_mut_arr_add_str(doc, outer_required, "error") && object_add(doc, error, "required", outer_required) &&
+        yyjson_mut_obj_add_str(doc, details, "type", "object") &&
+        yyjson_mut_arr_add_str(doc, inner_required, "status") && object_add(doc, details, "required", inner_required) &&
+        yyjson_mut_obj_add_str(doc, status, "type", "integer");
+}
+
 static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *route)
 {
     if (!valid_spec(route->input, false) || (!route->binary_output && !valid_spec(route->output, true))) return NULL;
@@ -465,7 +489,7 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
     yyjson_mut_val *error = object_child(doc, responses, "default");
     if (!yyjson_mut_obj_add_str(doc, success, "description", "Success") ||
         !(route->binary_output ? binary_responses(doc, responses, success) : json_response(doc, success, route)) ||
-        !yyjson_mut_obj_add_str(doc, error, "description", "Error")) return NULL;
+        !error_response(doc, error)) return NULL;
     return op;
 }
 
@@ -489,7 +513,7 @@ char *bare_openapi(const bare_app *app, const char *title, size_t *length)
         yyjson_mut_obj_add_str(doc, bearer, "scheme", "bearer") &&
         yyjson_mut_obj_add_str(doc, session, "type", "apiKey") &&
         yyjson_mut_obj_add_str(doc, session, "in", "cookie") &&
-        yyjson_mut_obj_add_str(doc, session, "name", "bare_session");
+        yyjson_mut_obj_add_str(doc, session, "name", "bare_session") && error_schema(doc, components);
     for (size_t i = 0; ok && i < app->route_count; ++i) {
         const bare_route *route = &app->routes[i];
         if (!route->api) continue;

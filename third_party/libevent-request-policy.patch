@@ -1,6 +1,6 @@
 --- a/http.c
 +++ b/http.c
-@@ -2477,6 +2477,20 @@
+@@ -2477,6 +2477,28 @@
  		return;
  	}
  
@@ -13,7 +13,15 @@
 +			evcon->state = EVCON_WRITING;
 +			evhttp_add_header(req->output_headers, "Connection", "close");
 +			evhttp_add_header(req->output_headers, "Cache-Control", "no-store");
-+			evhttp_send_reply(req, status, NULL, NULL);
++			evhttp_add_header(req->output_headers, "Content-Type", "application/json");
++			if (status == 503)
++				evhttp_add_header(req->output_headers, "Retry-After", "1");
++			struct evbuffer *error = evbuffer_new();
++			if (error && req->type != EVHTTP_REQ_HEAD)
++				evbuffer_add_printf(error, "{\"error\":{\"status\":%d}}\n", status);
++			evhttp_send_reply(req, status, NULL, error);
++			if (error)
++				evbuffer_free(error);
 +			return;
 +		}
 +	}
@@ -21,7 +29,7 @@
  	/* Callback can shut down connection with negative return value */
  	if (req->header_cb != NULL) {
  		if ((*req->header_cb)(req, req->cb_arg) < 0) {
-@@ -4541,6 +4555,27 @@
+@@ -4541,6 +4563,27 @@
  }
  
  void

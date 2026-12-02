@@ -33,3 +33,5 @@ Keep the options and arrays alive until stop completes. The app's `authorize` ca
 - **Rate limits.** Open a bounded limiter and attach its layer. The default key is the immediate peer. If you use a reverse proxy, apply per-client limits at the edge or derive a stable key from a verified actor after authorization. A full bucket returns 429 with `Retry-After`.
 
 Responses with session or identity data default to private storage policy. Protect JSON and HTML with the same tenant and resource predicates.
+
+API errors from route dispatch use `{"error":{"status":422}}` with the matching HTTP status. OpenAPI describes this shared envelope. The server also uses it for admission and upload policy failures. Malformed HTTP may be rejected by the protocol parser before an application route exists. Use the `X-Request-Id` response header on dispatched requests to correlate failures with server logs.
