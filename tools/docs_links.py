@@ -24,7 +24,8 @@ def on_page_markdown(markdown, *, page, config, files):
             return f"`{resolved.relative_to(ROOT)}`"
         view = "tree" if resolved.is_dir() else "blob"
         path = quote(resolved.relative_to(ROOT).as_posix())
-        target = f"{config.repo_url.rstrip('/')}/{view}/main/{path}"
+        revision = quote(config.extra["repo_ref"], safe="")
+        target = f"{config.repo_url.rstrip('/')}/{view}/{revision}/{path}"
         return f"[{text}]({target}{separator}{anchor})"
 
     return LINK.sub(link, markdown)

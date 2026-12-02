@@ -11,8 +11,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: read
     steps:
       - uses: actions/checkout@v6
+      - id: pages
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -20,6 +26,8 @@ jobs:
       - name: Build and check links
         env:
           BARE_DOCS_REPO: ${{ github.server_url }}/${{ github.repository }}
+          BARE_DOCS_REF: ${{ github.sha }}
+          BARE_DOCS_URL: ${{ steps.pages.outputs.base_url }}
         run: python -m mkdocs build --strict
       - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v4

@@ -9,6 +9,7 @@ bare is a Linux-first C17 framework with routing, SQLite, typed API contracts an
 | [HTTP and middleware](http.md) | Routes, input contracts, authorization, request filters and response headers |
 | [File transfers and WebSockets](connections.md) | Disk-backed uploads, range downloads and bidirectional connections |
 | [SQLite and jobs](storage.md) | Transactional updates, migrations, rollback and background work |
+| [Edit and test locally](development.md) | Fast rebuilds, live reload and the feature development loop |
 | [Native embedding](embedding.md) | Independent instances and calls into a host event loop |
 | [Deployment](deployment.md) | Static binaries, HTTPS, identity and recovery |
 | [Operator console](operations.md) | Live request activity, saturation counters and job delivery state |

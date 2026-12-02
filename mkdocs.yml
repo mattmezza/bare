@@ -3,6 +3,8 @@ site_description: Build and embed web applications in C.
 site_dir: build/docs
 site_url: !ENV [BARE_DOCS_URL, '']
 repo_url: !ENV [BARE_DOCS_REPO, '']
+extra:
+  repo_ref: !ENV [BARE_DOCS_REF, main]
 theme:
   name: mkdocs
   color_mode: auto
@@ -31,6 +33,7 @@ nav:
       - HTTP and middleware: http.md
       - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md
+      - Edit and test locally: development.md
       - Embedding: embedding.md
   - Run an app:
       - Deployment and recovery: deployment.md

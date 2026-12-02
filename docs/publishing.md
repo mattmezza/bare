@@ -11,4 +11,4 @@ build/docs-env/bin/python -m mkdocs serve
 
 Open http://127.0.0.1:8000. Static output is written to `build/docs`.
 
-When the GitHub repository is ready, choose **Settings → Pages → Build and deployment → Source → GitHub Actions**. The Documentation workflow builds on pull requests and deploys from `main`. It uses the repository URL for reference links to C source and examples. In a local build those references print checkout paths. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
+When the GitHub repository is ready, choose **Settings → Pages → Build and deployment → Source → GitHub Actions**. The Documentation workflow builds on pull requests and deploys from `main`. It takes the site address from GitHub Pages and anchors C source and example links to the revision that built the site. In a local build those references print checkout paths. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
