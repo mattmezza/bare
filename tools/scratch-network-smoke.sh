@@ -9,6 +9,7 @@ if [[ ${1:-} == s3 || ${1:-} == smtp ]]; then
     fi
     exec docker run --rm --network host --read-only --cap-drop ALL --security-opt no-new-privileges \
         "${certificates[@]}" -e BARE_TEST_USER -e BARE_TEST_PASSWORD -e BARE_TEST_S3 \
+        -e BARE_TEST_S3_REGION -e BARE_TEST_S3_KEY \
         -e BARE_TEST_SMTP -e BARE_TEST_FROM -e BARE_TEST_TO "${BARE_PROBE_IMAGE:?}" "$1"
 fi
 
