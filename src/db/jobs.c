@@ -105,6 +105,17 @@ bare_status bare_job_fail(bare_db *db, int64_t now, const bare_job *job)
     return finish(db, now, job, true);
 }
 
+bare_status bare_job_retry(bare_tx *tx, int64_t id, int64_t now)
+{
+    if (!tx || id <= 0 || now < 0) return BARE_INVALID;
+    const bare_value values[] = {bare_i64(id), bare_i64(now)};
+    int64_t changed = 0;
+    bare_status status = bare_tx_exec(tx,
+        "UPDATE bare_jobs SET state='pending', available_at=?2, lease_until=0, max_attempts=attempts+1"
+        " WHERE id=?1 AND state='failed' AND attempts<30", values, 2, &changed);
+    return status == BARE_OK && !changed ? BARE_CONFLICT : status;
+}
+
 int64_t bare_clock_system(void *context)
 {
     (void)context;

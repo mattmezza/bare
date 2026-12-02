@@ -103,6 +103,10 @@
     "csrf": {"type": "text", "max": 64},
     "subject": {"type": "text", "max": 255}
   }},
+  "job_retry_input": {"kind": "input", "fields": {
+    "job_id": {"type": "i64", "source": "path"},
+    "csrf": {"type": "text", "max": 64}
+  }},
   "workspace_input": {"kind": "input", "fields": {
     "workspace_id": {"type": "text", "max": 40, "source": "path"}
   }},

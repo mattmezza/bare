@@ -16,7 +16,7 @@ Sign in with that user's browser account and visit `/admin`. Revoke the grant wi
 
 The console shows a recent per-instance ring, newest first. Receive covers the HTTP request, queue measures wait for a worker, handler measures application work and send covers the response lifetime. For streaming and WebSockets, send can include the time the connection stays open. Cancelled requests carry a result marker and may have no response status.
 
-Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. For a host application, set `.trace_capacity` and use `bare_server_traces` to copy a snapshot. [Diagnostic API](../include/bare_debug.h)
+Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. Operators can retry a terminal failure after resolving its cause. A retry grants one more delivery using the same job ID and a new attempt number, up to 30 lifetime attempts. For a host application, set `.trace_capacity` and use `bare_server_traces` to copy a snapshot. [Diagnostic API](../include/bare_debug.h)
 
 ## Health and metrics
 

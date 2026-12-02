@@ -101,9 +101,19 @@ static bare_status job_row(const bare_row *row, void *context)
 {
     rows *jobs = context;
     char id[24], attempts[24];
+    bare_str state = bare_row_get(row, 2).bytes;
+    int64_t count = bare_row_get(row, 3).i64;
+    bare_str retry = {0};
+    bare_str job_id = number(id, (uint64_t)bare_row_get(row, 0).i64);
+    if (app_equals(state, "failed") && count < 30) {
+        const actor *identity = bare_request_actor(jobs->request);
+        const bare_html_field form[] = {FIELD("id", job_id), FIELD("csrf", app_string(identity->csrf))};
+        bare_status status = web_view(jobs->request, "admin_job_retry", form, COUNT(form), &retry);
+        if (status != BARE_OK) return status;
+    }
     const bare_html_field fields[] = {
-        FIELD("id", number(id, (uint64_t)bare_row_get(row, 0).i64)), FIELD("kind", bare_row_get(row, 1).bytes),
-        FIELD("state", bare_row_get(row, 2).bytes), FIELD("attempts", number(attempts, (uint64_t)bare_row_get(row, 3).i64)),
+        FIELD("id", job_id), FIELD("kind", bare_row_get(row, 1).bytes), FIELD("state", state),
+        FIELD("attempts", number(attempts, (uint64_t)count)), MARKUP("retry", retry),
     };
     return append_row(jobs, "admin_job", fields, COUNT(fields));
 }
@@ -227,4 +237,28 @@ bare_response *web_admin_jobs(bare_request *request)
     const bare_html_field fields[] = {MARKUP("jobs", jobs),
         FIELD("empty", view.jobs.length ? BARE_STR("") : BARE_STR("No jobs in the queue."))};
     return admin_page(request, "admin_jobs", fields, COUNT(fields));
+}
+
+typedef struct { int64_t operator_id, job_id, now; } retry_job;
+
+static bare_status retry_failed(bare_tx *tx, void *context)
+{
+    const retry_job *job = context;
+    bare_status status = operator_allowed(tx, job->operator_id);
+    return status == BARE_OK ? bare_job_retry(tx, job->job_id, job->now) : status;
+}
+
+bare_response *web_admin_retry(bare_request *request)
+{
+    dashboard view;
+    bare_status status = begin_view(request, &view);
+    if (status != BARE_OK) return web_error(request, status);
+    job_retry_input input;
+    status = job_retry_input_bind(request, &input);
+    if (status != BARE_OK || input.job_id <= 0) return web_error(request, BARE_BAD_INPUT);
+    if (!app_csrf(bare_request_actor(request), input.csrf)) return web_error(request, BARE_FORBIDDEN);
+    app_state *app = bare_request_app_context(request);
+    retry_job job = {.operator_id = view.operator_id, .job_id = input.job_id, .now = app_now(app)};
+    status = bare_db_write(app->db, request, retry_failed, &job);
+    return status == BARE_OK ? bare_htmx_redirect(request, "/admin/jobs") : web_error(request, status);
 }

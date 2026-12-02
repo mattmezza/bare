@@ -24,6 +24,10 @@ bare_status bare_job_enqueue(bare_tx *, const bare_job_input *);
 bare_status bare_job_claim(bare_db *, int64_t now, unsigned lease_seconds, bare_job *);
 bare_status bare_job_ack(bare_db *, int64_t now, const bare_job *);
 bare_status bare_job_fail(bare_db *, int64_t now, const bare_job *);
+/* Allow one more delivery of a failed job in a caller-owned write tx.
+ * The job ID and attempts survive the transition. Returns BARE_CONFLICT
+ * if unavailable or the lifetime cap of 30 attempts is exhausted. */
+bare_status bare_job_retry(bare_tx *, int64_t id, int64_t now);
 
 typedef int64_t (*bare_clock_now)(void *context);
 typedef struct { bare_clock_now now; void *context; } bare_clock;

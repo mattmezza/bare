@@ -81,6 +81,44 @@ static const verified_identity invitee = {
 };
 
 #ifndef BARE_API_ONLY
+static bare_status seed_failed_job(bare_tx *tx, void *context)
+{
+    (void)context;
+    return bare_job_enqueue(tx, &(bare_job_input){.kind = BARE_STR("operator-test"), .payload = BARE_STR("fixture"),
+        .locale = BARE_STR("de"), .available_at = 0, .max_attempts = 1});
+}
+
+static void retry_cases(app_state *state, const bare_app *app, const char *owner_session)
+{
+    assert(bare_db_write(state->db, NULL, seed_failed_job, NULL) == BARE_OK);
+    bare_job first;
+    assert(bare_job_claim(state->db, app_now(state), 10, &first) == BARE_OK);
+    assert(!strcmp(first.kind, "operator-test") && first.attempt == 1);
+    assert(bare_job_fail(state->db, app_now(state), &first) == BARE_OK);
+    state->admin_enabled = true;
+    char cookie[90], path[100], form[75];
+    snprintf(cookie, sizeof(cookie), "bare_session=%s", owner_session);
+    snprintf(path, sizeof(path), "/admin/jobs/%lld/retry", (long long)first.id);
+    const bare_header headers[] = {{"Cookie", cookie}, {"Content-Type", "application/x-www-form-urlencoded"}};
+    assert(app_admin_operator(state, 1, true) == BARE_OK);
+    expect_body(request(app, BARE_POST, path, headers, 2, "csrf=invalid", 403), NULL);
+    bare_test_response response = request(app, BARE_GET, "/admin/jobs", headers, 1, NULL, 200);
+    assert(strstr(response.body.data, path));
+    const char *csrf = strstr(response.body.data, "name=\"csrf\" value=\"");
+    assert(csrf);
+    snprintf(form, sizeof(form), "csrf=%.64s", csrf + strlen("name=\"csrf\" value=\""));
+    bare_test_response_destroy(&response);
+    assert(app_admin_operator(state, 1, false) == BARE_OK);
+    expect_body(request(app, BARE_POST, path, headers, 2, form, 404), NULL);
+    assert(app_admin_operator(state, 1, true) == BARE_OK);
+    expect_body(request(app, BARE_POST, path, headers, 2, form, 303), NULL);
+    expect_body(request(app, BARE_POST, path, headers, 2, form, 409), NULL);
+    assert(number(state->db, "SELECT attempts FROM bare_jobs WHERE kind='operator-test' AND state='pending'") == 1);
+    assert(bare_job_ack(state->db, app_now(state), &first) == BARE_CONFLICT);
+    assert(app_admin_operator(state, 1, false) == BARE_OK);
+    state->admin_enabled = false;
+}
+
 static void browser_cases(app_state *state, const bare_app *app, const char *member_session, const char *owner_session)
 {
     char member_cookie[90], owner_cookie[90];
@@ -240,6 +278,9 @@ int main(void)
     assert(bare_job_ack(state.db, now + 5, &first) == BARE_CONFLICT);
     assert(bare_job_ack(state.db, now + 5, &repeated) == BARE_OK);
     assert(bare_job_ack(state.db, now + 5, &repeated) == BARE_CONFLICT);
+#ifndef BARE_API_ONLY
+    retry_cases(&state, &app, owner_session);
+#endif
 
     actor owning = {.user_id = 1}, belonging = {.user_id = 3};
     assert(app_change_member(&state, NULL, &belonging, BARE_STR("acme"), 1, false) == BARE_FORBIDDEN);
