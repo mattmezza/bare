@@ -11,6 +11,7 @@ import re
 import select
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -176,14 +177,23 @@ def main():
     parser.add_argument("--seed-issues", type=int, default=100)
     parser.add_argument("--sample-ms", type=int, default=50)
     parser.add_argument("--cache-kib", type=int, help="Override the starter's suggested SQLite cache size per connection")
+    parser.add_argument("--max-rss-kib", type=int, help="Fail if sampled peak RSS exceeds this budget")
     args = parser.parse_args()
     if not 1 <= args.clients <= args.requests or min(args.cpus, args.seed_issues, args.sample_ms) < 1:
         parser.error("require positive counts and at least one request per client")
     if args.cache_kib is not None and not 0 <= args.cache_kib <= 65536:
         parser.error("--cache-kib must be between 0 and 65536")
-    print(json.dumps(benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus,
-                               args.seed_issues, args.sample_ms / 1000, args.cache_kib), indent=2))
+    if args.max_rss_kib is not None and args.max_rss_kib < 1:
+        parser.error("--max-rss-kib must be positive")
+    results = benchmark(str(args.app.resolve()), args.requests, args.clients, args.cpus,
+                        args.seed_issues, args.sample_ms / 1000, args.cache_kib)
+    print(json.dumps(results, indent=2))
+    peak_rss = results["memory"]["sampled_peak"]["rss_kib"]
+    if args.max_rss_kib is not None and peak_rss > args.max_rss_kib:
+        print(f"Peak sampled RSS {peak_rss} KiB exceeded {args.max_rss_kib} KiB.", file=sys.stderr)
+        return 1
+    return int(bool(results["failures"]))
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

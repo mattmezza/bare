@@ -110,6 +110,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: tools/static.sh starters/team
       - run: tools/scratch-smoke.sh
+      - name: Static team memory budget
+        if: matrix.arch == 'amd64'
+        shell: bash
+        run: |
+          python3 tools/benchmark.py starters/team/build/static/app --seed-issues 3000 --requests 4000 \
+            --max-rss-kib 12288 | tee starters/team/build/static/memory-smoke.json
       - name: Static HTTPS and scratch egress fixtures
         if: matrix.arch == 'amd64'
         env:
