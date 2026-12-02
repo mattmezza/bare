@@ -1,6 +1,8 @@
 #include "app.h"
 #include "bare_files.h"
+#include "embedded.h"
 
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -64,6 +66,11 @@ static bare_status check_create(bare_tx *tx, void *context)
     return status == BARE_NOT_FOUND ? BARE_OK : status;
 }
 
+static bool can_remove(const actor *identity, workspace_role role, int64_t author)
+{
+    return role >= ROLE_ADMIN || identity->user_id == author;
+}
+
 static bare_status remove_record(bare_tx *tx, void *context)
 {
     file_query *query = context;
@@ -71,7 +78,7 @@ static bare_status remove_record(bare_tx *tx, void *context)
     bare_status status = app_membership(tx, query->identity, query->workspace, &role);
     if (status == BARE_OK) status = find_record(tx, query);
     if (status != BARE_OK) return status;
-    if (role < ROLE_ADMIN && query->identity->user_id != query->record.author) return BARE_NOT_FOUND;
+    if (!can_remove(query->identity, role, query->record.author)) return BARE_NOT_FOUND;
     const bare_value values[] = {bare_text(query->workspace), bare_text(query->slug)};
     return bare_tx_exec(tx, "DELETE FROM workspace_files WHERE workspace=?1 AND slug=?2", values, 2, NULL);
 }
@@ -108,27 +115,32 @@ static void remove_blob(app_state *app, bare_str key)
         fputs("Unable to remove a detached workspace file. Inspect the storage volume.\n", stderr);
 }
 
+static bare_status publish_upload(bare_request *request, app_state *app, file_query *query)
+{
+    bare_str media = bare_request_header(request, "Content-Type");
+    if (media.len != 24 || strncasecmp(media.data, "application/octet-stream", 24)) return BARE_BAD_INPUT;
+    size_t bytes = bare_upload_size(request);
+    if (!bytes) return BARE_BAD_INPUT;
+    if (bytes > APP_UPLOAD_LIMIT) return BARE_TOO_LARGE;
+    bare_status status = bare_db_read(app->db, request, check_create, query);
+    if (status == BARE_OK) status = app_secret(query->record.key);
+    if (status != BARE_OK) return status;
+    query->record.bytes = (int64_t)bytes;
+    bare_str key = app_string(query->record.key);
+    bare_blob_driver storage = bare_local_blobs_interface(app->files);
+    status = bare_upload_to_blob(request, &storage, key);
+    if (status == BARE_OK) status = bare_db_write(app->db, request, create_record, query);
+    if (status != BARE_OK) remove_blob(app, key);
+    return status;
+}
+
 bare_response *files_create(bare_request *request)
 {
     app_state *app = bare_request_app_context(request);
     file_query query;
     bare_status status = file_request(request, app, &query);
-    bare_str media = bare_request_header(request, "Content-Type");
-    if (status == BARE_OK && (media.len != 24 || strncasecmp(media.data, "application/octet-stream", 24)))
-        status = BARE_BAD_INPUT;
-    if (status == BARE_OK) status = bare_db_read(app->db, request, check_create, &query);
-    if (status == BARE_OK) status = app_secret(query.record.key);
-    if (status != BARE_OK) return bare_error(request, status);
-    query.record.bytes = (int64_t)bare_upload_size(request);
-    bare_str key = app_string(query.record.key);
-    bare_blob_driver storage = bare_local_blobs_interface(app->files);
-    status = bare_upload_to_blob(request, &storage, key);
-    if (status == BARE_OK) status = bare_db_write(app->db, request, create_record, &query);
-    if (status != BARE_OK) {
-        remove_blob(app, key);
-        return bare_error(request, status);
-    }
-    return metadata(request, &query);
+    if (status == BARE_OK) status = publish_upload(request, app, &query);
+    return status == BARE_OK ? metadata(request, &query) : bare_error(request, status);
 }
 
 bare_response *files_download(bare_request *request)
@@ -146,14 +158,20 @@ bare_response *files_download(bare_request *request)
     return bare_file_reply(request, fd, &(bare_file_options){.attachment = name, .etag = etag});
 }
 
+static bare_status delete_blob(bare_request *request, app_state *app, file_query *query)
+{
+    bare_status status = bare_db_write(app->db, request, remove_record, query);
+    if (status == BARE_OK) remove_blob(app, app_string(query->record.key));
+    return status;
+}
+
 bare_response *files_delete(bare_request *request)
 {
     app_state *app = bare_request_app_context(request);
     file_query query;
     bare_status status = file_request(request, app, &query);
-    if (status == BARE_OK) status = bare_db_write(app->db, request, remove_record, &query);
+    if (status == BARE_OK) status = delete_blob(request, app, &query);
     if (status != BARE_OK) return bare_error(request, status);
-    remove_blob(app, app_string(query.record.key));
     health_output output = {.status = BARE_STR("deleted")};
     return bare_json(request, &health_output_spec, &output);
 }
@@ -163,6 +181,7 @@ typedef struct {
     file_list_input input;
     file_record records[50];
     size_t count;
+    workspace_role role;
 } listing;
 
 static bare_status list_row(const bare_row *row, void *context)
@@ -171,32 +190,36 @@ static bare_status list_row(const bare_row *row, void *context)
     if (list->count >= sizeof(list->records) / sizeof(*list->records)) return BARE_INTERNAL;
     file_record *record = &list->records[list->count++];
     record->bytes = bare_row_get(row, 1).i64;
+    record->author = bare_row_get(row, 2).i64;
     return app_copy_column(row, 0, record->slug, sizeof(record->slug));
 }
 
 static bare_status load_list(bare_tx *tx, void *context)
 {
     listing *list = context;
-    workspace_role role;
-    bare_status status = app_membership(tx, list->identity, list->input.workspace_id, &role);
+    bare_status status = app_membership(tx, list->identity, list->input.workspace_id, &list->role);
     if (status != BARE_OK) return status;
     const bare_value values[] = {bare_text(list->input.workspace_id),
         bare_text(list->input.has_after ? list->input.after : BARE_STR("")), bare_i64(list->input.limit)};
-    return bare_tx_query(tx, "SELECT slug,bytes FROM workspace_files WHERE workspace=?1 AND slug>?2"
+    return bare_tx_query(tx, "SELECT slug,bytes,author_id FROM workspace_files WHERE workspace=?1 AND slug>?2"
                          " ORDER BY slug LIMIT ?3", values, 3, list_row, list);
+}
+
+static bare_status list_files(bare_request *request, listing *list)
+{
+    app_state *app = bare_request_app_context(request);
+    if (!app->files) return BARE_NOT_FOUND;
+    list->identity = bare_request_actor(request);
+    bare_status status = file_list_input_bind(request, &list->input);
+    if (status != BARE_OK) return status;
+    if (!list->input.has_limit) list->input.limit = 25;
+    return bare_db_read(app->db, request, load_list, list);
 }
 
 bare_response *files_list(bare_request *request)
 {
-    app_state *app = bare_request_app_context(request);
-    if (!app->files) return bare_error(request, BARE_NOT_FOUND);
-    listing list = {.identity = bare_request_actor(request)};
-    bare_status status = file_list_input_bind(request, &list.input);
-    if (status != BARE_OK || (list.input.has_after && !app_slug(list.input.after)))
-        return bare_error(request, BARE_BAD_INPUT);
-    if (!list.input.has_limit) list.input.limit = 25;
-    if (list.input.limit <= 0 || list.input.limit > 50) return bare_error(request, BARE_BAD_INPUT);
-    status = bare_db_read(app->db, request, load_list, &list);
+    listing list = {0};
+    bare_status status = list_files(request, &list);
     if (status != BARE_OK) return bare_error(request, status);
     file_output output[50];
     for (size_t i = 0; i < list.count; ++i) {
@@ -205,3 +228,110 @@ bare_response *files_list(bare_request *request)
     }
     return bare_json_list(request, &file_output_spec, output, list.count);
 }
+
+#ifndef BARE_API_ONLY
+#define FIELD(key, text) {.name = (key), .value = (text)}
+#define MARKUP(key, text) {.name = (key), .value = (text), .trusted_html = true}
+#define COUNT(array) (sizeof(array) / sizeof(*(array)))
+
+static bare_status file_row(bare_request *request, const listing *list, const file_record *record,
+                            bare_str *out)
+{
+    bare_str slug = app_string(record->slug);
+    if (!app_slug(slug)) return BARE_INTERNAL;
+    bare_str workspace = list->input.workspace_id;
+    bare_str controls = {0};
+    if (can_remove(list->identity, list->role, record->author)) {
+        const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("file", slug),
+            FIELD("csrf", app_string(list->identity->csrf))};
+        bare_status status = web_view(request, "file_delete", fields, COUNT(fields), &controls);
+        if (status != BARE_OK) return status;
+    }
+    char bytes[24];
+    snprintf(bytes, sizeof(bytes), "%" PRId64, record->bytes);
+    const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("file", slug),
+        FIELD("bytes", app_string(bytes)), MARKUP("controls", controls)};
+    return web_view(request, "file_row", fields, COUNT(fields), out);
+}
+
+static bare_status file_rows(bare_request *request, const listing *list, bare_str *out)
+{
+    bare_str rows[COUNT(list->records)];
+    size_t length = 0;
+    for (size_t i = 0; i < list->count; ++i) {
+        bare_status status = file_row(request, list, &list->records[i], &rows[i]);
+        if (status != BARE_OK) return status;
+        if (rows[i].len > SIZE_MAX - length) return BARE_TOO_LARGE;
+        length += rows[i].len;
+    }
+    if (!length) return BARE_OK;
+    char *data = bare_request_alloc(request, length);
+    if (!data) return BARE_INTERNAL;
+    char *cursor = data;
+    for (size_t i = 0; i < list->count; ++i) {
+        memcpy(cursor, rows[i].data, rows[i].len);
+        cursor += rows[i].len;
+    }
+    *out = (bare_str){data, length};
+    return BARE_OK;
+}
+
+bare_response *web_files(bare_request *request)
+{
+    listing list = {0};
+    bare_status status = list_files(request, &list);
+    bare_str rows = {0}, next = {0};
+    if (status == BARE_OK) status = file_rows(request, &list, &rows);
+    if (status != BARE_OK) return web_error(request, status);
+    bare_str workspace = list.input.workspace_id;
+    if (list.count == (size_t)list.input.limit) {
+        char limit[8];
+        snprintf(limit, sizeof(limit), "%u", (unsigned)list.input.limit);
+        const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("limit", app_string(limit)),
+            FIELD("after", app_string(list.records[list.count - 1].slug))};
+        status = web_view(request, "file_next", fields, COUNT(fields), &next);
+        if (status != BARE_OK) return web_error(request, status);
+    }
+    char max_bytes[24];
+    snprintf(max_bytes, sizeof(max_bytes), "%u", (unsigned)APP_UPLOAD_LIMIT);
+    const bare_html_field fields[] = {FIELD("workspace", workspace), FIELD("limit", app_string(max_bytes)),
+        FIELD("csrf", app_string(list.identity->csrf)), MARKUP("files", rows), MARKUP("next", next)};
+    bare_str content;
+    status = web_view(request, "files", fields, COUNT(fields), &content);
+    return status == BARE_OK ? web_frame(request, 200, BARE_STR("Files"), content, "layout")
+                             : web_error(request, status);
+}
+
+bare_response *web_file_upload(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    file_query query;
+    bare_status status = file_request(request, app, &query);
+    if (status == BARE_OK && !app_csrf(query.identity, bare_request_header(request, "X-CSRF-Token")))
+        status = BARE_FORBIDDEN;
+    if (status == BARE_OK) status = publish_upload(request, app, &query);
+    return status == BARE_OK ? metadata(request, &query) : bare_error(request, status);
+}
+
+bare_response *web_file_delete(bare_request *request)
+{
+    app_state *app = bare_request_app_context(request);
+    if (!app->files) return web_error(request, BARE_NOT_FOUND);
+    file_delete_input input;
+    bare_status status = file_delete_input_bind(request, &input);
+    if (status != BARE_OK) return web_error(request, status);
+    const actor *identity = bare_request_actor(request);
+    if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
+    file_query query = {.identity = identity, .workspace = input.workspace_id, .slug = input.file_id};
+    status = delete_blob(request, app, &query);
+    if (status != BARE_OK) return web_error(request, status);
+    char path[80];
+    snprintf(path, sizeof(path), "/workspaces/%.*s/files", (int)query.workspace.len, query.workspace.data);
+    return bare_htmx_redirect(request, path);
+}
+
+bare_response *web_file_script(bare_request *request)
+{
+    return bare_reply(request, 200, "text/javascript; charset=utf-8", app_file_script);
+}
+#endif

@@ -77,6 +77,7 @@ def changes(folder):
         fingerprint([*folder.glob("*.c"), *folder.glob("*.h"), folder / "Makefile",
                      *folder.glob("features/**/*.c"), *folder.glob("features/**/*.h"),
                      *folder.glob("features/**/*.inc"),
+                     *folder.glob("assets/*.js"),
                      folder / "contracts.json", *ROOT.glob("src/**/*.c"), *ROOT.glob("src/**/*.h"),
                      *ROOT.glob("include/*.h")]),
         fingerprint([*folder.glob("templates/*.html"), *folder.glob("features/*/*.html"),

@@ -33,6 +33,7 @@ typedef struct {
 } actor;
 
 typedef enum { ROLE_NONE, ROLE_MEMBER, ROLE_ADMIN, ROLE_OWNER } workspace_role;
+enum { APP_UPLOAD_LIMIT = 8 * 1024 * 1024 };
 typedef bare_verified_identity verified_identity;
 
 typedef struct {
@@ -130,5 +131,9 @@ bare_response *web_remove(bare_request *);
 bare_response *web_transfer(bare_request *);
 bare_response *web_css(bare_request *);
 bare_response *web_htmx(bare_request *);
+bare_response *web_files(bare_request *);
+bare_response *web_file_upload(bare_request *);
+bare_response *web_file_delete(bare_request *);
+bare_response *web_file_script(bare_request *);
 #endif
 #endif

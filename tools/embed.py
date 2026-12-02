@@ -64,7 +64,7 @@ def template_paths(folder, features):
     return entries
 
 
-def web(folder, css, htmx, features):
+def web(folder, css, htmx, features, file_script):
     lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
     entries = template_paths(folder, features)
     for index, path in enumerate(entries):
@@ -73,7 +73,10 @@ def web(folder, css, htmx, features):
     for index, path in enumerate(entries):
         lines.append(f'    {{.name = "{path.stem}", .content = {{.data = template_{index}, .len = sizeof(template_{index}) - 1}}}},')
     lines.extend(["};", "const bare_templates app_templates = {templates, sizeof(templates) / sizeof(*templates)};"])
-    for name, path in [("app_css", css), ("app_htmx", htmx)]:
+    assets = [("app_css", css), ("app_htmx", htmx)]
+    if file_script:
+        assets.append(("app_file_script", file_script))
+    for name, path in assets:
         lines.extend(data_array(f"{name}_bytes", path))
         lines.append(f"const bare_str {name} = {{.data = {name}_bytes, .len = sizeof({name}_bytes) - 1}};")
     return lines
@@ -88,9 +91,10 @@ def main():
     parser.add_argument("--feature-templates", type=Path)
     parser.add_argument("--css", type=Path)
     parser.add_argument("--htmx", type=Path)
+    parser.add_argument("--file-script", type=Path)
     args = parser.parse_args()
     result = (migrations(args.migrations) if args.migrations else
-              web(args.templates, args.css, args.htmx, args.feature_templates))
+              web(args.templates, args.css, args.htmx, args.feature_templates, args.file_script))
     args.output.write_text("/* Generated. Edit the source assets. */\n" + "\n".join(result) + "\n")
 
 

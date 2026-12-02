@@ -4,7 +4,7 @@ Use bounded, disk-backed uploads for files that exceed the normal request body l
 
 ## Receive an upload
 
-Set `.spool_body = true` on a POST, PUT or PATCH route. Configure `.upload_directory` on the server with an existing private directory owned by the service user. Requests supply a `Content-Length`. When an upload has an Origin header, it must match the configured origin. Loopback and browser cookie writes always require it. The server checks per-upload and aggregate limits before storing bytes. Configure a volume or filesystem quota alongside the server limits.
+Set `.spool_body = true` on a POST, PUT or PATCH route. Configure `.upload_directory` on the server with an existing private directory owned by the service user. Requests supply a `Content-Length`. When an upload has an Origin header, it must match the configured origin. Loopback and browser cookie writes always require it. The server checks the per-upload byte limit and the number of active spool slots before storing bytes. Configure a volume or filesystem quota alongside the server limits.
 
 The handler runs on a request worker after the body arrives. Use `bare_upload_size` and `bare_upload_read` for bounded reads, or `bare_upload_to_blob` to pass the body to a local or S3 blob driver. The request owns the temporary file and closes it after the worker returns. Apply application authorization and content checks before publishing durable data. The raw-body API accepts a single file per request. Use a separate metadata contract for names, media types or application fields.
 
@@ -14,7 +14,7 @@ Enable `.file_io` and open a regular file after checking workspace and resource 
 
 Disk reads and writes use a separate server thread. Connection, deadline and buffer limits still apply. See the public [file API](../include/bare_files.h) and the real-socket tests. [Runtime tests](../tests/runtime.c)
 
-## Use the team starter's file API
+## Manage files in the team starter
 
 Create a private directory and set `BARE_FILE_DIR` when starting the app. The app stores files on that volume and metadata in SQLite. Set `BARE_UPLOAD_DIR` to use a separate temporary volume. Uploads accept one nonempty file up to 8 MiB. Keep both volumes private and back up the file directory together with SQLite while writes are stopped. An interruption between file publication and the metadata commit can leave unreferenced bytes. If storage cleanup reports an error, compare storage keys against `workspace_files` with writes stopped before removing any orphan.
 
@@ -23,7 +23,9 @@ install -d -m 700 files
 BARE_FILE_DIR="$PWD/files" ./build/app serve
 ```
 
-In another terminal, use a workspace bearer token and the configured origin. This example assumes a bootstrap user with ID `1` in `demo`.
+Sign in and select **Files** on the workspace issue list. Enter a file identifier, choose a file, and select **Upload file**. The browser sends the file directly as the request body with the session's CSRF token. The app streams it into the same spool as API uploads. Members can download attachments. The author, a workspace admin, or a workspace owner can delete one. Both entry points recheck membership in the storage transaction. [Browser test](../tools/browser/team.mjs)
+
+For automation, use a workspace bearer token and the configured origin. This example assumes a bootstrap user with ID `1` in `demo`.
 
 ```sh
 token=$(./build/app token demo 1)

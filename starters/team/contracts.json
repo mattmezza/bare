@@ -57,6 +57,11 @@
     "after": {"type": "text", "max": 40, "source": "query", "required": false, "format": "slug"},
     "limit": {"type": "i64", "source": "query", "required": false, "min": 1, "max": 50}
   }},
+  "file_delete_input": {"kind": "input", "fields": {
+    "workspace_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
+    "file_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
+    "csrf": {"type": "text", "max": 64}
+  }},
   "file_output": {"kind": "output", "fields": {
     "workspace_id": {"type": "text", "max": 40},
     "file_id": {"type": "text", "max": 40},

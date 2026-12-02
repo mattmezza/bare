@@ -7,7 +7,7 @@ description: Open v1 verification gates and proposed batteries-included modules 
 Current verified capabilities and the open credentialed lanes are in the [release notes](release.md). The following work would round out v1.
 
 - **Verify production integrations.** Exercise live sign-in and fresh account linking with a real provider, and run delivery against credentialed SMTP and S3 endpoints.
-- **Complete browser uploads.** Add a bounded multipart flow for a native form submission, from handler to browser tests. Add a resumable protocol when an app needs it.
+- **Evaluate multipart parsing.** The workspace file panel uses one raw file per request with the existing disk spool. Add native multipart forms when a maintained parser can meet the streaming limits and fit the static profile. Add a resumable protocol when an app needs it.
 - **Record release evidence.** Keep benchmarks, binary builds, browser flows, deployment and clean-project tooling checks ahead of any v1 tag.
 
 The [CRUD generator](crud.md) ships editable SQL, typed routes, browser forms and denial tests using the team starter. Review its example policy when the feature needs different permissions.

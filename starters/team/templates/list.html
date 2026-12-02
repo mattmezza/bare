@@ -1,6 +1,9 @@
 <div class="mb-6 flex items-center justify-between gap-3">
   <h1 class="text-3xl font-semibold">{{heading}}</h1>
-  <a class="rounded border border-indigo-600 px-3 py-2 font-medium text-indigo-700" href="/workspaces/{{workspace}}/settings" hx-boost="true">Workspace settings</a>
+  <div class="flex flex-wrap gap-2">
+    {{{file_nav}}}
+    <a class="rounded border border-indigo-600 px-3 py-2 font-medium text-indigo-700" href="/workspaces/{{workspace}}/settings" hx-boost="true">Workspace settings</a>
+  </div>
 </div>
 <ul class="mb-6 divide-y divide-slate-200 rounded border border-slate-200 bg-white">{{{items}}}</ul>
 {{{next_page}}}

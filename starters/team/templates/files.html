@@ -1,0 +1,23 @@
+<div class="mb-6 flex items-center justify-between gap-3">
+  <h1 class="text-3xl font-semibold">Files</h1>
+  <a class="font-medium text-indigo-700" href="/workspaces/{{workspace}}/issues">Workspace issues</a>
+</div>
+<ul class="mb-6 divide-y divide-slate-200 rounded border border-slate-200 bg-white">{{{files}}}</ul>
+{{{next}}}
+<section class="mt-8 rounded border border-slate-200 bg-white p-5">
+  <h2 class="mb-4 text-xl font-semibold">Upload a file</h2>
+  <form id="file-upload" class="grid gap-3" action="/workspaces/{{workspace}}/files" method="post" data-limit="{{limit}}">
+    <input type="hidden" name="csrf" value="{{csrf}}">
+    <label class="grid gap-1 font-medium">File identifier
+      <input class="rounded border border-slate-300 px-3 py-2" name="file_id" maxlength="40" pattern="[a-z0-9][a-z0-9-]*" required>
+    </label>
+    <label class="grid gap-1 font-medium">Choose a file
+      <input class="rounded border border-slate-300 px-3 py-2" name="upload" type="file" required>
+    </label>
+    <p class="text-sm text-slate-700">One nonempty file, up to 8 MiB.</p>
+    <button class="justify-self-start rounded bg-indigo-700 px-4 py-2 text-white disabled:opacity-50" disabled>Upload file</button>
+    <output role="status" class="text-sm text-slate-700"></output>
+  </form>
+  <noscript><p>Use a JavaScript-enabled browser or the file API to upload.</p></noscript>
+</section>
+<script src="/assets/file-upload.js" defer></script>

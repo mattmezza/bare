@@ -4,6 +4,8 @@
 
 The workspace CRUD generator now writes editable SQLite queries, JSON routes, browser forms and a loopback test. A clean project compiles and exercises the generated feature in native and API-only builds. Chromium covers create, edit, delete, escaping, and denied writes. [CRUD walkthrough](crud.md)
 
+The team starter exposes a file panel when storage is configured. Chromium verifies a cookie-authenticated upload and a byte-for-byte download of a 160 KiB file. The same test checks deletion rights and rejects wrong-origin and missing-CSRF requests. [Workspace file guide](connections.md#manage-files-in-the-team-starter)
+
 ## 0.4.0
 
 Operators can list and revoke API credentials by workspace and user. Removing a member revokes their workspace tokens in the same transaction. The new migration adds an index and preserves previously issued credentials until they expire or are revoked. The documentation site adds worked guides, searchable code examples, and plain-text copies.
@@ -74,7 +76,7 @@ The default public deployment uses Caddy and a separate least-privilege process.
 
 - Run the real Google or organization OIDC provider sign-in and fresh-linking flow, SMTP delivery, and S3 integration with deployment credentials. The local fixtures exercise the relevant protocols with controlled endpoints.
 
-The current file API accepts one raw file per request and one range per response. Multipart form uploads and resumable uploads remain extensions. Additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
+The browser and API file routes each use one raw file per request and one range per response. Native multipart form uploads and resumable uploads remain open. Additional database backends, enterprise identity integrations, generic host IPC and recurring jobs stay on the later roadmap.
 
 See [the roadmap](roadmap.md) for prioritized additions and the application work they would cover.
 

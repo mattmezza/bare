@@ -269,9 +269,15 @@ bare_response *web_list(bare_request *request)
         if (status != BARE_OK) return web_error(request, status);
     }
     bare_str title = app_string(app_translate(app->default_locale, "issues"));
+    bare_str file_nav = {0};
+    if (app->files) {
+        const bare_html_field fields[] = {FIELD("workspace", input.workspace_id)};
+        status = web_view(request, "file_nav", fields, COUNT(fields), &file_nav);
+        if (status != BARE_OK) return web_error(request, status);
+    }
     const bare_html_field fields[] = {FIELD("heading", title), FIELD("workspace", input.workspace_id),
         FIELD("csrf", app_string(identity->csrf)), MARKUP("items", ((bare_str){rendered.data, rendered.length})),
-        MARKUP("next_page", next)};
+        MARKUP("next_page", next), MARKUP("file_nav", file_nav)};
     return full(request, 200, title, "list", fields, COUNT(fields));
 }
 

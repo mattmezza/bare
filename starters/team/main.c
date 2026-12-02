@@ -129,7 +129,7 @@ static bare_status describe(const bare_app *app, int argc, char **argv)
     return BARE_OK;
 }
 
-enum { UPLOAD_LIMIT = 8 * 1024 * 1024, SERVER_WORKERS = 4 };
+enum { SERVER_WORKERS = 4 };
 
 static bare_status serve(app_state *state, const bare_app *app, sigset_t *signals)
 {
@@ -155,7 +155,7 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
     const char *file_directory = environment("BARE_FILE_DIR", NULL);
     const char *upload_directory = environment("BARE_UPLOAD_DIR", file_directory);
     if (file_directory) {
-        status = bare_local_blobs_open(file_directory, UPLOAD_LIMIT, &state->files);
+        status = bare_local_blobs_open(file_directory, APP_UPLOAD_LIMIT, &state->files);
         if (status != BARE_OK) return status;
     }
     bare_server_options options = {.listen_address = listen, .host = host, .origin = origin,
@@ -164,7 +164,7 @@ static bare_status serve(app_state *state, const bare_app *app, sigset_t *signal
         .exposure = standalone ? BARE_STANDALONE : BARE_LOOPBACK_ONLY,
         .log_requests = strcmp(environment("BARE_LOG_REQUESTS", "1"), "0") != 0,
         .trace_capacity = state->admin_enabled ? 128 : 0,
-        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = UPLOAD_LIMIT};
+        .upload_directory = state->files ? upload_directory : NULL, .upload_bytes = APP_UPLOAD_LIMIT};
     bare_server *server;
     status = bare_server_start(app, &options, &server);
     if (status != BARE_OK) {
