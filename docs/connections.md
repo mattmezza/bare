@@ -58,3 +58,5 @@ static bare_response *upgrade(bare_request *request)
 ```
 
 Upgrade happens after the route guard returns. Browser handshakes with cookies must supply the configured origin. Require an application credential on private routes. The reactor calls `open`, `message`, `tick` and `close` serially. Keep callbacks short and nonblocking. Copy borrowed message bytes before passing them to a separately managed worker. Pass request-owned context if it only needs to live until close. Queue capacity, idle timeout and connection limits are per instance. [WebSocket API](../include/bare_websocket.h)
+
+The embedded sample serves this echo protocol at `/ws`. Send its bearer credential in `Authorization`, offer `echo.v1` and connect from a native WebSocket client. The example uses close code `1013` when its outbound queue fills. [Embedded sample](../examples/embedded/main.c) · [Close code registry](https://www.iana.org/assignments/websocket/websocket.xhtml#close-code-number)

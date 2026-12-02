@@ -15,7 +15,7 @@ import urllib.request
 
 FILE = Path(__file__).resolve()
 ROOT = FILE.parents[1]
-VERSION = "0.1.0-dev"
+VERSION = "0.2.0-dev"
 
 
 def invoke(*args, cwd=None, env=None, stdout=None):
@@ -34,7 +34,7 @@ def scaffold(path, starter):
     shutil.copytree(ROOT / "starters" / starter, path, ignore=shutil.ignore_patterns("build", "*.db*"))
     makefile = path / "Makefile"
     makefile.write_text(makefile.read_text().replace("BARE_HOME ?= ../..", f"BARE_HOME ?= {ROOT}", 1))
-    (path / ".gitignore").write_text("/build/\n/*.db*\n/mail/\n")
+    (path / ".gitignore").write_text("/build/\n/*.db*\n/mail/\n/files/\n")
     install_skill(path)
     print(f"Created {path}. Run 'cd {path} && bare test'.")
 
@@ -45,9 +45,10 @@ def install_skill(path):
         raise SystemExit(f"{skills}: skill already exists")
     shutil.copytree(ROOT / "skills/bare", skills)
     for recipe in (skills / "references").glob("*.md"):
-        recipe.write_text(recipe.read_text().replace("../../../starters/team/", "../../../../")
-                          .replace("../../../examples/", f"{ROOT}/examples/")
-                          .replace("../../../docs/", f"{ROOT}/docs/"))
+        body = recipe.read_text().replace("../../../starters/team/", "../../../../")
+        for directory in ("examples", "docs", "include", "tools", "tests"):
+            body = body.replace(f"../../../{directory}/", f"{ROOT}/{directory}/")
+        recipe.write_text(body)
 
 
 

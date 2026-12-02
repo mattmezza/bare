@@ -5,7 +5,7 @@ description: Build and maintain bare C applications using the bare CLI, typed co
 
 # bare
 
-Framework version `0.1.0-dev`.
+Framework version `0.2.0-dev`.
 
 ```sh
 bare new issues --starter team
@@ -24,6 +24,7 @@ Start with the closest recipe.
 - [Schema, backfills, rollback and backups](references/schema.md)
 - [Broker login, invitation policy and denial tests](references/identity.md)
 - [Durable jobs and local mail capture](references/jobs.md)
+- [File transfers, WebSockets and request traces](references/connections.md)
 - [Embedding in a native or CUI host](references/embedding.md)
 - [Static build and deployment](references/deploy.md)
 

@@ -1,6 +1,6 @@
 # bare
 
-bare is a Linux-first C17 framework for SQLite applications, HTTP APIs, and native hosts. The project command is `bare`. Applications and embedders use `libbare`. The local release is `0.1.0-dev`. See the [release gates and measurements](docs/release.md).
+bare is a Linux-first C17 framework for SQLite applications, HTTP APIs, and native hosts. The project command is `bare`. Applications and embedders use `libbare`. Start with the [documentation](docs/index.md) or see the [release gates and measurements](docs/release.md).
 
 ## Build and boot the team starter
 
@@ -39,6 +39,8 @@ For a persistent project CLI installation, symlink `tools/bare.py` from the inst
 | `./build/app backup before.db` | A consistent SQLite snapshot to a new file |
 | `./build/app checkpoint` | Passive WAL checkpoint statistics |
 | `./build/app worker` | Poll and process durable jobs. Set `BARE_MAIL_DIR` to an existing private directory. |
+| `./build/app admin grant USER_ID` | Grant access to the operator console when served with `BARE_ADMIN=1` |
+| `python -m mkdocs build --strict` | Build and validate the [GitHub Pages documentation](docs/publishing.md) |
 
 The generated starter includes the [bundled skill](skills/bare/SKILL.md) at `.agents/skills/bare/`. In an existing bare application, run `bare skill install` from its root.
 
@@ -47,6 +49,8 @@ The generated starter includes the [bundled skill](skills/bare/SKILL.md) at `.ag
 - **Team and API.** Use the scaffold above. For a credential-free browser test, run `npm --prefix tools/browser ci`, `tools/browser/node_modules/.bin/playwright install chromium`, then `make -C starters/team BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1` and `node tools/browser/team.mjs` from the framework checkout.
 - **Embedded host.** Run `make`, then `BARE_EMBED_TOKEN="$(openssl rand -hex 32)" ./build/embedded`. It prints a loopback address. See the [embedding and CUI recipe](skills/bare/references/embedding.md) for requests and shutdown.
 - **Development loop.** With the generated app's migrations applied, run `bare dev`. Compiled changes restart the child after a successful build. Templates and CSS reload from published snapshots.
+- **Files and WebSockets.** Enable the starter's file REST endpoints with `BARE_FILE_DIR` or connect to the embedded echo route. [Connection examples](docs/connections.md)
+- **Operator console.** Set `BARE_ADMIN=1`, grant an existing local user, and visit `/admin`. [Console setup](docs/operations.md)
 - **Headless static and scratch.** Build with `bare build --profile static`. From the framework checkout run `tools/static.sh starters/team` and `tools/scratch-smoke.sh` to exercise the reference binary and image. The [deployment guide](docs/deployment.md) covers the bare host, reverse proxy and restore procedures.
 
 ## Repository map
@@ -54,7 +58,11 @@ The generated starter includes the [bundled skill](skills/bare/SKILL.md) at `.ag
 | Path | Contents |
 | --- | --- |
 | [include](include) | Public C interfaces and ownership rules |
-| [src](src) | Request runtime, storage, codecs, rendering and drivers |
+| [src/http](src/http) | Routing, request and socket lifecycle, middleware, downloads and WebSockets |
+| [src/auth](src/auth) | Verified identity adapter and reusable session store |
+| [src/db](src/db) | SQLite, migrations, backups and durable jobs |
+| [src/codec](src/codec), [src/html](src/html) | Typed binding, JSON, OpenAPI and server rendering |
+| [src/io](src/io) | Blocking upload spool, cache, storage, mail and optional network drivers |
 | [starters/team](starters/team) | Editable issue services, policies, templates, migrations and app tests |
 | [examples/embedded](examples/embedded) | Runnable host-thread dispatch example |
 | [tests](tests) | Socket, driver and fuzz fixtures |
@@ -62,3 +70,6 @@ The generated starter includes the [bundled skill](skills/bare/SKILL.md) at `.ag
 | [config](config) | Reverse-proxy configuration |
 | [skills/bare](skills/bare) | Versioned skill with verified recipes |
 | [third_party](third_party/NOTICE.md) | Dependency pins, notices and upgrade path |
+| [docs](docs) | Searchable guides and GitHub Pages source |
+
+Make builds one object per C translation unit and tracks included headers. Use separate `BUILD` directories when changing compiler or profile. The API profile omits the renderer, its templates and compiled browser assets.

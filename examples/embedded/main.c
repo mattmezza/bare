@@ -1,4 +1,5 @@
 #include "bare.h"
+#include "bare_websocket.h"
 
 #include <pthread.h>
 #include <signal.h>
@@ -77,6 +78,18 @@ static bare_response *update(bare_request *request)
                              : bare_error(request, status);
 }
 
+static void echo_message(bare_ws *socket, void *context, bare_ws_message_type type, bare_str payload)
+{
+    (void)context;
+    if (bare_ws_send(socket, type, payload) == BARE_BUSY) (void)bare_ws_close(socket, 1013);
+}
+
+static bare_response *echo_upgrade(bare_request *request)
+{
+    return bare_websocket(request, &(bare_websocket_options){.subprotocol = "echo.v1",
+        .message_bytes = 4096, .message = echo_message});
+}
+
 int main(void)
 {
     const char *token = getenv("BARE_EMBED_TOKEN");
@@ -94,6 +107,7 @@ int main(void)
     static const bare_route routes[] = {
         {.method = BARE_GET, .path = "/", .access = BARE_API_TOKEN, .handler = home},
         {.method = BARE_POST, .path = "/update", .access = BARE_API_TOKEN, .handler = update},
+        {.method = BARE_GET, .path = "/ws", .access = BARE_API_TOKEN, .handler = echo_upgrade},
     };
     bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes),
                     .context = &host, .authorize = authorize};

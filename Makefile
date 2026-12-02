@@ -2,6 +2,7 @@ CC ?= cc
 AR ?= ar
 PYTHON ?= python3
 PKG_CONFIG ?= pkg-config
+PROFILE ?= native
 BUILD ?= build
 override BUILD := $(abspath $(BUILD))
 CFLAGS ?= -O2 -g
@@ -48,7 +49,7 @@ $(BUILD)/deps/sqlite/.sha256: tools/dependencies.py third_party/versions.json | 
 $(BUILD)/deps/yyjson/.sha256: tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/dependencies.py yyjson $(BUILD)/deps/yyjson
 
-$(BUILD)/codec/contract.o: $(BUILD)/deps/yyjson/.sha256
+$(BUILD)/codec/contract.o $(BUILD)/auth/identity.o: $(BUILD)/deps/yyjson/.sha256
 $(BUILD)/yyjson.o: $(BUILD)/deps/yyjson/.sha256
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -c $(BUILD)/deps/yyjson/yyjson.c -o $@
 

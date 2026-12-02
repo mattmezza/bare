@@ -29,7 +29,7 @@ const char *bare_websocket_version(void) { return BARE_WSLAY_VERSION; }
 
 bare_response *bare_websocket(bare_request *request, const bare_websocket_options *options)
 {
-    if (!options || !options->message || options->message_bytes > WS_BUFFER ||
+    if (!request || !options || !options->message || options->message_bytes > WS_BUFFER ||
         (options->subprotocol && (strlen(options->subprotocol) > 128 ||
          !bare_valid_header(options->subprotocol, "")))) return NULL;
     if (request->method != BARE_GET)
@@ -244,8 +244,9 @@ bare_status bare_ws_send(bare_ws *ws, bare_ws_message_type type, bare_str bytes)
 
 bare_status bare_ws_close(bare_ws *ws, uint16_t code)
 {
+    /* Assigned wire codes above the reserved 1004–1006 range. */
     if (!ws || !((code >= 3000 && code <= 4999) || code == 1000 || code == 1001 ||
-         (code >= 1002 && code <= 1003) || (code >= 1007 && code <= 1011))) return BARE_INVALID;
+         (code >= 1002 && code <= 1003) || (code >= 1007 && code <= 1014 && code != 1010))) return BARE_INVALID;
     if (ws->failed || ws->close_at) return BARE_CANCELLED;
     if (wslay_event_queue_close(ws->framing, code, NULL, 0)) return BARE_INTERNAL;
     ws->close_at = bare_now_ms() + 1000;
