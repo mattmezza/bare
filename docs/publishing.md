@@ -22,4 +22,10 @@ The build produces `llms.txt` as a guide index and `llms-full.txt` as a single f
 
 Set `description` in a guide's Markdown metadata for its search and sharing description. Open Graph uses the guide title, canonical URL and the generated 1200×630 sharing image. Syntax highlighting is produced during the build. The code copy control uses the browser clipboard API. [Open Graph protocol](https://ogp.me/)
 
-The site serves Geist and Geist Mono as local variable WOFF2 files. The two fonts, original license and pinned package details are in [the font directory](assets/fonts/SOURCE.txt). The [SVG mark](assets/bare-mark.svg) supplies the header, favicon and layered hero. Match it when updating the sharing image and README banner.
+The site serves Geist and Geist Mono as local variable WOFF2 files. The two fonts, original license and pinned package details are in [the font directory](assets/fonts/SOURCE.txt). The [SVG mark](assets/bare-mark.svg) supplies the header, favicon and layered hero. To regenerate the sharing image and README banner from the same palette, install Chromium through Playwright and use ImageMagick 7 to export the screenshots.
+
+```sh
+npm --prefix tools/browser ci --no-audit --no-fund
+tools/browser/node_modules/.bin/playwright install chromium
+node tools/browser/docs-card.mjs
+```
