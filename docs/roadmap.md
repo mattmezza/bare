@@ -24,4 +24,16 @@ The next release also includes [conditional and retry-safe writes](write-correct
 | Account export and deletion | A person's records can span multiple workspaces, jobs and file stores. Deletion needs to respect shared records and workspace ownership. | Typed ownership rules and independently auditable export and deletion jobs |
 | Resumable uploads | Users on poor connections should be able to resume a large transfer from the last committed chunk. | An opt-in protocol with lease expiry, per-workspace limits and durable cleanup |
 
+## Ideas to revisit when an app needs them
+
+| Idea | Start with what already works | What would justify a battery |
+| --- | --- | --- |
+| Durable workflows and domain listeners | Enlist jobs and webhook deliveries in the write transaction. Use explicit C calls for synchronous reactions. | Several apps need durable multi-step progress, or the same domain event needs independent durable consumers. |
+| Signed links | Generate named URLs and keep sensitive invitations single-use in SQLite. | Public downloads or email actions need scoped expiring links with a clear revocation model. |
+| Session flash and additional cookie options | Store durable preferences in app records and render validation or confirmation in the same response. | Several flows need one-time state across redirects, or an app needs narrowly scoped cookie attributes. |
+| Error presentation and page metadata | Use the existing error envelope, custom HTML error handler and layout slots. | Add a small recipe for shared titles, canonical URLs and page metadata. Revisit helpers when templates repeat the same work across apps. |
+| Local calendar schedules | Use fixed UTC slots and an injected clock. | A job must follow a named time zone, including an explicit rule for skipped or repeated daylight-saving times. |
+| Sampling, string and URL utilities | Use stable rollout cohorts, trace sampling, string views and typed escaping. | A repeated application need calls for one narrow helper with clear ownership, Unicode or probability semantics. |
+| Multichannel notifications | Render localized email and deliver through durable SMTP or capture drivers. | An app needs delivery preferences and deduplication across email, in-app or another channel. |
+
 Keep these capabilities opt-in where they add threads, persistent state or network dependencies. The [architecture](architecture.md) and [performance guide](performance.md) describe the runtime boundaries and measurement method.
