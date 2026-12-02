@@ -9,7 +9,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-const char *app_environment(const char *name, const char *fallback)
+static const char *environment(const char *name, const char *fallback)
 {
     const char *value = getenv(name);
     return value && *value ? value : fallback;
@@ -17,7 +17,7 @@ const char *app_environment(const char *name, const char *fallback)
 
 static bool flag(const char *name, bool fallback, bool *out)
 {
-    const char *value = app_environment(name, fallback ? "1" : "0");
+    const char *value = environment(name, fallback ? "1" : "0");
     *out = !strcmp(value, "1");
     return *out || !strcmp(value, "0");
 }
@@ -67,23 +67,26 @@ static bool listen_valid(const char *value, bool *loopback)
 const char *app_settings_load(app_settings *out)
 {
     *out = (app_settings){
-        .database = app_environment("BARE_DB", "bare.db"), .listen = app_environment("BARE_LISTEN", "127.0.0.1:8080"),
-        .host = app_environment("BARE_HOST", NULL), .origin = app_environment("BARE_ORIGIN", NULL),
-        .broker_key = app_environment("BARE_BROKER_KEY", NULL), .issuer = app_environment("BARE_OIDC_ISSUER", NULL),
-        .metrics_key = app_environment("BARE_METRICS_KEY", NULL), .locale = app_environment("BARE_LOCALE", "en"),
-        .certificate = app_environment("BARE_TLS_CERT", NULL), .private_key = app_environment("BARE_TLS_KEY", NULL),
-        .file_directory = app_environment("BARE_FILE_DIR", NULL),
-        .mail_directory = app_environment("BARE_MAIL_DIR", "mail"), .export_directory = app_environment("BARE_EXPORT_DIR", "exports"),
-        .mail_from = app_environment("BARE_MAIL_FROM", NULL), .invite_key = app_environment("BARE_INVITE_MAIL_KEY", NULL),
-        .smtp = {.endpoint = app_environment("BARE_SMTP_ENDPOINT", NULL), .username = app_environment("BARE_SMTP_USERNAME", NULL),
-                 .password = app_environment("BARE_SMTP_PASSWORD", NULL), .ca_file = app_environment("BARE_SMTP_CA", NULL)},
-        .s3 = {.connection = {.endpoint = app_environment("BARE_S3_ENDPOINT", NULL), .username = app_environment("BARE_S3_ACCESS_KEY", NULL),
-                             .password = app_environment("BARE_S3_SECRET_KEY", NULL), .ca_file = app_environment("BARE_S3_CA", NULL)},
-               .region = app_environment("BARE_S3_REGION", "us-east-1"), .max_bytes = APP_UPLOAD_LIMIT},
-        .webhook = {.endpoint = app_environment("BARE_WEBHOOK_URL", NULL), .ca_file = app_environment("BARE_WEBHOOK_CA", NULL)},
-        .webhook_key = app_environment("BARE_WEBHOOK_SECRET", NULL),
+        .database = environment("BARE_DB", "bare.db"), .listen = environment("BARE_LISTEN", "127.0.0.1:8080"),
+        .host = environment("BARE_HOST", NULL), .origin = environment("BARE_ORIGIN", NULL),
+        .broker_key = environment("BARE_BROKER_KEY", NULL), .issuer = environment("BARE_OIDC_ISSUER", NULL),
+        .metrics_key = environment("BARE_METRICS_KEY", NULL), .locale = environment("BARE_LOCALE", "en"),
+        .certificate = environment("BARE_TLS_CERT", NULL), .private_key = environment("BARE_TLS_KEY", NULL),
+        .file_directory = environment("BARE_FILE_DIR", NULL),
+        .mail_directory = environment("BARE_MAIL_DIR", "mail"), .export_directory = environment("BARE_EXPORT_DIR", "exports"),
+        .mail_from = environment("BARE_MAIL_FROM", NULL), .invite_key = environment("BARE_INVITE_MAIL_KEY", NULL),
+        .smtp = {.endpoint = environment("BARE_SMTP_ENDPOINT", NULL), .username = environment("BARE_SMTP_USERNAME", NULL),
+                 .password = environment("BARE_SMTP_PASSWORD", NULL), .ca_file = environment("BARE_SMTP_CA", NULL)},
+        .s3 = {.connection = {.endpoint = environment("BARE_S3_ENDPOINT", NULL), .username = environment("BARE_S3_ACCESS_KEY", NULL),
+                             .password = environment("BARE_S3_SECRET_KEY", NULL), .ca_file = environment("BARE_S3_CA", NULL)},
+               .region = environment("BARE_S3_REGION", "us-east-1"), .max_bytes = APP_UPLOAD_LIMIT},
+        .webhook = {.endpoint = environment("BARE_WEBHOOK_URL", NULL), .ca_file = environment("BARE_WEBHOOK_CA", NULL)},
+        .webhook_key = environment("BARE_WEBHOOK_SECRET", NULL),
+#ifdef BARE_DEV
+        .dev_directory = environment("BARE_DEV_ROOT", NULL), .dev_secret = environment("BARE_RELOAD_SECRET", NULL),
+#endif
     };
-    out->upload_directory = app_environment("BARE_UPLOAD_DIR", out->file_directory);
+    out->upload_directory = environment("BARE_UPLOAD_DIR", out->file_directory);
     bool insecure;
     if (!flag("BARE_INSECURE_LOOPBACK", false, &insecure)) return "BARE_INSECURE_LOOPBACK must be 0 or 1";
     out->secure_cookie = !insecure;
@@ -92,7 +95,7 @@ const char *app_settings_load(app_settings *out)
     if (!flag("BARE_ADMIN", false, &out->admin)) return "BARE_ADMIN must be 0 or 1";
     if (!flag("BARE_ACCOUNT_LINK", false, &out->link)) return "BARE_ACCOUNT_LINK must be 0 or 1";
     if (!flag("BARE_SCHEDULE_RETENTION", false, &out->recurring_retention)) return "BARE_SCHEDULE_RETENTION must be 0 or 1";
-    if (!decimal(app_environment("BARE_DB_CACHE_KIB", "512"), 65536, &out->cache_kib))
+    if (!decimal(environment("BARE_DB_CACHE_KIB", "512"), 65536, &out->cache_kib))
         return "BARE_DB_CACHE_KIB must be an integer from 0 to 65536";
     if (strcmp(out->locale, "en") && strcmp(out->locale, "de")) return "BARE_LOCALE must be en or de";
     bool loopback;
@@ -112,7 +115,7 @@ const char *app_settings_load(app_settings *out)
         char digest[65];
         if (!app_digest(app_string(out->metrics_key), digest)) return "BARE_METRICS_KEY must be 64 lowercase hex characters";
     }
-    const char *mail = app_environment("BARE_MAIL_DRIVER", "off");
+    const char *mail = environment("BARE_MAIL_DRIVER", "off");
     if (!strcmp(mail, "capture")) out->mail_mode = MAIL_CAPTURE;
     else if (!strcmp(mail, "smtp")) out->mail_mode = MAIL_SMTP;
     else if (strcmp(mail, "off")) return "BARE_MAIL_DRIVER must be off, capture or smtp";
@@ -169,7 +172,8 @@ static bool database_writable(const char *path)
     char *parent = strdup(path);
     if (!parent) return false;
     char *slash = strrchr(parent, '/');
-    if (slash) slash[slash == parent] = '\0';
+    if (slash == parent) parent[1] = '\0';
+    else if (slash) *slash = '\0';
     struct stat info;
     bool result = directory_ready(slash ? parent : ".") &&
         stat(path, &info) == 0 && S_ISREG(info.st_mode) && access(path, R_OK | W_OK) == 0;
@@ -220,28 +224,45 @@ static bool probe_s3(const bare_blob_driver *blobs)
 
 bare_status app_doctor(const app_settings *settings, app_state *state, bool probe)
 {
-    bool db = database_writable(settings->database), consistent = true;
+    bool db = database_writable(settings->database), consistent = true, conflict = false;
     if (db) {
         bare_status status = bare_db_open(&(bare_db_options){.path = settings->database, .connections = 1,
                                                             .cache_kib = settings->cache_kib}, &state->db);
         if (status == BARE_OK) {
             status = bare_db_migrate(state->db, app_migrations, app_migration_count, BARE_MIGRATE_STATUS,
                                      migration_state, &consistent);
+            conflict = status == BARE_CONFLICT;
             if (bare_db_close(state->db) != BARE_OK) status = BARE_IO;
             state->db = NULL;
         }
         db = status == BARE_OK && consistent;
     }
-    puts(db ? "database ok" : "database fail • Check the volume and run ./app migrate plan and apply.");
+    if (db) puts("database ok");
+    else if (conflict) puts("database fail • Applied history differs from this build. Check the revision and migration ledger.");
+    else puts("database fail • Check the volume and run ./app migrate plan and apply.");
     bool files = (!settings->file_directory || directory_ready(settings->file_directory)) &&
                  (!settings->upload_directory || directory_ready(settings->upload_directory));
-    bool capture = settings->mail_mode != MAIL_CAPTURE || directory_ready(settings->mail_directory);
+    bool capture = (settings->mail_mode != MAIL_CAPTURE && !environment("BARE_MAIL_DIR", NULL)) ||
+                   directory_ready(settings->mail_directory);
+    bool exports = (!settings->recurring_retention && !environment("BARE_EXPORT_DIR", NULL)) ||
+                   directory_ready(settings->export_directory);
     bool tls = !settings->certificate || (access(settings->certificate, R_OK) == 0 && access(settings->private_key, R_OK) == 0);
-    printf("volumes %s\n", files && capture ? "ok" : "fail • Check configured file, upload and capture directories.");
+    if (files && capture && exports) puts("volumes ok");
+    if (!files) puts("volumes fail • Check BARE_FILE_DIR and BARE_UPLOAD_DIR.");
+    if (!capture) puts("volumes fail • Check BARE_MAIL_DIR.");
+    if (!exports) puts("volumes fail • Check BARE_EXPORT_DIR.");
     printf("direct TLS %s\n", !settings->certificate ? "off" : tls ? "configured" : "fail • Check certificate and key permissions.");
-    printf("origin %s\nOIDC %s\n", settings->origin ? "configured" : "off",
-           settings->issuer ? "configured • Register /oauth2/callback on BARE_ORIGIN." : "off");
-    if (settings->link) puts("account linking configured • Also register /oauth2-link/callback and verify fresh auth_time.");
+    printf("listen %s\norigin %s\n", settings->listen, settings->origin ? settings->origin : "off");
+    bool oidc = true;
+    if (!settings->issuer && !settings->link) puts("OIDC off");
+    else if (!settings->issuer || !settings->host || !settings->origin || strncmp(settings->origin, "https://", 8)) {
+        puts("OIDC fail • Configure BARE_OIDC_ISSUER, BARE_BROKER_KEY, BARE_HOST and an HTTPS BARE_ORIGIN.");
+        oidc = false;
+    } else {
+        printf("OIDC callback %s/oauth2/callback\n", settings->origin);
+        if (settings->link)
+            printf("OIDC linking callback %s/oauth2-link/callback • Verify fresh auth_time with the broker.\n", settings->origin);
+    }
     printf("invitation mail %s\n", settings->mail_mode == MAIL_SMTP ? "smtp" : settings->mail_mode == MAIL_CAPTURE ? "capture" : "off");
     printf("workspace storage %s\n", state->s3.put ? "s3" : settings->file_directory ? "local" : "off");
     printf("nightly retention %s\n", settings->recurring_retention ? "configured" : "off");
@@ -250,5 +271,5 @@ bare_status app_doctor(const app_settings *settings, app_state *state, bool prob
     bool s3 = !probe || !state->s3.put || probe_s3(&state->s3);
     if (probe && settings->mail_mode == MAIL_SMTP) printf("SMTP probe %s\n", smtp ? "ok" : "fail • Check TLS and SMTP credentials.");
     if (probe && state->s3.put) printf("S3 probe %s\n", s3 ? "ok" : "fail • Check TLS, region and write/read/delete permissions for bare-doctor-*.");
-    return db && files && capture && tls && smtp && s3 ? BARE_OK : BARE_INVALID;
+    return db && files && capture && exports && tls && oidc && smtp && s3 ? BARE_OK : BARE_INVALID;
 }

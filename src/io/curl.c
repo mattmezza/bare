@@ -13,8 +13,12 @@ static bool endpoint(const bare_curl_endpoint *config, const char *scheme)
         strncmp(config->endpoint, scheme, strlen(scheme)) ||
         strpbrk(config->endpoint, "?#@\\\r\n\t ") || config->timeout_ms > 60000 ||
         (!config->username != !config->password)) return false;
+    CURLU *url = curl_url();
+    if (!url) return false;
+    bool parsed = curl_url_set(url, CURLUPART_URL, config->endpoint, CURLU_DISALLOW_USER) == CURLUE_OK;
+    curl_url_cleanup(url);
     const curl_version_info_data *version = curl_version_info(CURLVERSION_NOW);
-    return version && version->ssl_version && !strncmp(version->ssl_version, "OpenSSL/", 8);
+    return parsed && version && version->ssl_version && !strncmp(version->ssl_version, "OpenSSL/", 8);
 }
 
 static int progress(void *context, curl_off_t total_in, curl_off_t current_in,

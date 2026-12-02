@@ -28,18 +28,18 @@ Download the Linux bundle for the target machine. These musl builds include SQLi
 
 | Download | Use it for |
 | --- | --- |
-| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.6.0/bare-0.6.0-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
-| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.6.0/bare-0.6.0-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
-| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.6.0/bare-0.6.0-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
-| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.6.0/bare-0.6.0-source.tar.gz) | The complete tagged framework source |
-| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.6.0/SHA256SUMS) | Verify the downloaded archives |
+| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.7.0/bare-0.7.0-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
+| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.7.0/bare-0.7.0-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
+| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.7.0/bare-0.7.0-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
+| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.7.0/bare-0.7.0-source.tar.gz) | The complete tagged framework source |
+| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.7.0/SHA256SUMS) | Verify the downloaded archives |
 
 After downloading the matching archive and `SHA256SUMS`, check the selected file. These commands use amd64.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf bare-0.6.0-linux-amd64.tar.gz
-cd bare-0.6.0-linux-amd64
+tar -xzf bare-0.7.0-linux-amd64.tar.gz
+cd bare-0.7.0-linux-amd64
 
 install -d -m 700 data
 export BARE_DB="$PWD/data/demo.db"
@@ -152,7 +152,7 @@ The 422 response contains up to 32 entries with a declared field name, input sou
 
 ## Work on a feature
 
-A generated team project contains editable routes, contracts, issue services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks.
+A generated team project contains editable routes, contracts, issue services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks. Use `bare demo` to seed a two-workspace database for manual testing. `bare test` uses a private fixture that exercises real dispatch with replaceable credentials, time and capture mail.
 
 - Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates editable JSON routes, SQLite queries, HTML forms, authorization tests and a draft migration. Review the policy, register the routes and apply the ordered migration using the [CRUD guide](docs/crud.md).
 - Draft an additive change with `bare schema diff old-model.json features/issue_label/model.json`. Review the SQL before adding it to the ordered migrations.
@@ -172,9 +172,9 @@ The team starter demonstrates how to build an invite-only application, with edit
 | API identity | `app token WORKSPACE USER_ID` issues a workspace bearer credential with a 24-hour lifetime. Use `app tokens list WORKSPACE USER_ID` to find an active token ID and `app tokens revoke WORKSPACE USER_ID TOKEN_ID` to revoke it. The API re-reads current membership. |
 | Workspaces | Bootstrap the first owner with `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Issue a one-time invitation with `app invite WORKSPACE EMAIL member` or from the workspace settings screen. Settings include member removal and ownership transfer. |
 | Resource policies | The issue service checks actor, action, workspace and row state. Lists apply visibility before pagination. Updates check current membership and permissions in the same transaction. |
-| Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. |
+| Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. The optional S3 driver can store new files in a private bucket. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. |
 | WebSockets and SSE | Upgrade a guarded GET route with `bare_websocket()`. Use bounded reactor callbacks for text and binary messages. Use SSE for one-way events that can wait without holding a request worker. |
-| Operator console | Start with `BARE_ADMIN=1`, grant an existing user via `app admin grant USER_ID`, and visit `/admin`. Inspect recent request timings, saturation and jobs. Retry terminal job failures from the authenticated UI. |
+| Operator console | Start with `BARE_ADMIN=1`, grant an existing user via `app admin grant USER_ID`, and visit `/admin`. Inspect recent request timings, saturation, job attempts, recurring schedules and the audit trail. Retry terminal job failures from the authenticated UI. |
 
 ![bare operator console showing request timing, saturation and jobs](docs/assets/operator-console.png)
 
@@ -196,7 +196,7 @@ Migrations run in order with checksummed ledger entries. Normal migrations and t
 
 Call `bare_job_enqueue()` with the business transaction to commit the record and job together. The separate `app worker` process claims jobs with leases and retries failed work. Delivery is at least once. Design handlers for duplicate execution and keep external I/O outside write transactions. The starter's mail worker captures messages when `BARE_MAIL_DIR` points to an existing private directory. Jobs persist their rendering locale. Local blobs, a bounded in-process cache, replaceable clocks and fake mail/network fixtures use explicit dependencies.
 
-The team starter ships workspace-scoped full-text issue search, storage and issue quotas, stable percentage rollouts, and private exports. Use `app quotas` and `app flags` to configure the controls, then `app export request WORKSPACE OWNER_ID` and `app worker` to produce an NDJSON snapshot. Schedule `app retention enqueue` to expire old archives and credentials. The network profile can also send signed webhooks from the durable SQLite outbox after the business commit.
+The team starter ships workspace-scoped full-text issue search, storage and issue quotas, stable percentage rollouts, and private exports. Use `app quotas` and `app flags` to configure the controls, then `app export request WORKSPACE OWNER_ID` and `app worker` to produce an NDJSON snapshot. Set `BARE_SCHEDULE_RETENTION=1` on the worker to expire old archives and credentials each night, or run `app retention enqueue` for an immediate pass. The network profile can also send signed webhooks from the durable SQLite outbox after the business commit.
 
 [SQLite, search and background jobs](docs/storage.md) · [Webhook API](include/bare_webhook.h) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
 
@@ -217,7 +217,7 @@ For a public service, run `app` as a separate least-privilege process and termin
 
 For a Linux single-executable release, use `bare build --profile static` with Docker. It writes `build/static/app`. The release bundles include a `scratch` Dockerfile that runs as UID/GID 65532. Provide a writable data volume, runtime configuration and secrets. Supply a CA bundle where the outbound TLS profile needs it. The optional TLS build also accepts a provisioned PEM certificate and key for direct HTTPS.
 
-Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path.
+Run `bare doctor` or `./app doctor` before starting a deployment to check configuration, writable volumes and pending migrations. Add `--probe` for the configured SMTP relay and S3 bucket. Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path.
 
 [Deployment guide](docs/deployment.md) · [Operator tools](docs/operations.md) · [Dependency versions and security updates](third_party/NOTICE.md)
 
@@ -226,6 +226,8 @@ Use `/health/live` for liveness, `/health/ready` for database readiness and `/me
 | Command | Run it from | Result |
 | --- | --- | --- |
 | `make -j4 test` | Framework | C runtime, embedding, socket and driver suites |
+| `bare demo` | Generated app | Seed `build/demo.db` with two workspaces and scoped example issues |
+| `bare doctor [--probe]` | Generated app or deployment | Readiness and optional credentialed driver checks |
 | `bare test` | Generated app | Application, identity, authorization, SQLite upgrade and job fixtures |
 | `bare test --profile api` | Generated app | App tests without the renderer and browser assets |
 | `bare check` | Generated app | Route contracts, generated output and OpenAPI |

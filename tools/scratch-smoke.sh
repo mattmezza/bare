@@ -38,6 +38,11 @@ scratch_command() {
     docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" "$tag" "$@"
 }
 archive=$(scratch_command export request acme 1)
+scratch_command doctor | grep -q '^database ok'
+scratch_command audit acme token.issued | grep -q 'token.issued'
+docker run --rm --read-only --cap-drop=ALL --mount "type=volume,src=$volume,dst=/data,volume-nocopy" \
+    -e BARE_SCHEDULE_RETENTION=1 "$tag" schedule tick
+scratch_command schedule status | grep -q '^nightly-retention'
 scratch_command worker --once
 scratch_command worker --once
 scratch_command export read "$archive" 1 | grep -q '"issue_id":"scratch"'

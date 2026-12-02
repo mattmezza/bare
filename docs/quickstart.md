@@ -54,12 +54,10 @@ From a generated app, run `bare demo` to build the fixture runner and create `bu
 bare demo
 export BARE_DB="$PWD/build/demo.db"
 bare doctor
-owner=$(./build/app token acme 1)
-member=$(./build/app token acme 3)
 ./build/app serve
 ```
 
-In another shell, issue the same tokens against that database or export the ones you created. A GET to `/api/workspaces/acme/issues/private-draft` succeeds with the owner token and returns 404 with the member token. The production executable still expects a real broker for browser sign-in.
+In another shell, set the same `BARE_DB` and issue a token with `./build/app token acme 1` for the owner or `./build/app token acme 3` for the member. A GET to `/api/workspaces/acme/issues/private-draft` succeeds with the owner token and returns 404 with the member token. The production executable expects a real broker for browser sign-in.
 
 [Write a feature test](development.md#write-a-feature-test)
 

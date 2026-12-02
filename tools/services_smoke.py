@@ -136,6 +136,7 @@ def oidc(app, broker, caddy, folder, cert, key, stack, mail=None):
 
     cli("migrate", "apply")
     cli("bootstrap", "acme", "Acme", issuer, "fixture-owner", "owner@example.test")
+    cli("bootstrap", "other", "Other", issuer, "other-owner", "other@example.test")
     invitation = cli("invite", "acme", invitee, "member")
     if mail:
         _, inbox = mail
@@ -199,6 +200,12 @@ def oidc(app, broker, caddy, folder, cert, key, stack, mail=None):
         urlsplit(url).path, re.search(rb"<title>(.*?)</title>", html, re.S)[1])
     with submit(primary, "/auth/login", invitation=invitation) as response:
         assert response.geturl().endswith("/workspaces/acme/issues")
+    with primary.open(base + "/workspaces/acme/issues", timeout=10) as response:
+        page = response.read()
+    csrf = re.search(rb'name="csrf" value="([0-9a-f]{64})"', page)[1].decode()
+    with submit(primary, "/workspaces/acme/issues", csrf=csrf, issue_id="staging", title="Live identity") as response:
+        assert b"Live identity" in response.read()
+    assert code(primary, base + "/workspaces/other/issues") == 404
 
     link = base + "/oauth2-link/start?rd=%2Fauth%2Flink%2Fconfirm"
     url, html = dex_login(primary, link, issuer, secondary, password)
@@ -215,6 +222,7 @@ def oidc(app, broker, caddy, folder, cert, key, stack, mail=None):
     assert b"Continue as additional@example.test" in html
     with submit(linked, "/auth/login") as response:
         assert response.geturl().endswith("/workspaces/acme/issues")
+        assert b"Live identity" in response.read()
     print("Dex: real authorization-code sign-in, invitation, fresh account linking and re-sign-in pass")
 
 
@@ -318,13 +326,28 @@ def drivers(app, probe, folder, cert, key, stack):
     command("worker", "--once")
     with sqlite3.connect(app_env["BARE_DB"]) as database:
         assert database.execute("SELECT state FROM bare_jobs WHERE kind='workspace_s3_delete'").fetchone() == ("done",)
-    check = subprocess.run(["curl", "--silent", "--show-error", "--cacert", cert, "--aws-sigv4",
-                            "aws:amz:us-east-1:s3", "--config", "-", "--output", os.devnull,
-                            "--write-out", "%{http_code}", bucket + "/" + name],
-                           input=f'user = "{user}:{password}"\n', text=True, capture_output=True, check=True, timeout=10)
-    assert check.stdout == "404"
+    def object_status(key):
+        check = subprocess.run(["curl", "--silent", "--show-error", "--cacert", cert, "--aws-sigv4",
+                                "aws:amz:us-east-1:s3", "--config", "-", "--output", os.devnull,
+                                "--write-out", "%{http_code}", bucket + "/" + key],
+                               input=f'user = "{user}:{password}"\n', text=True, capture_output=True, check=True, timeout=10)
+        return int(check.stdout)
+
+    assert object_status(name) == 404
+    with sqlite3.connect(app_env["BARE_DB"]) as database:
+        database.execute("CREATE TRIGGER reject_attachment BEFORE INSERT ON workspace_files "
+                         "BEGIN SELECT RAISE(ABORT,'fixture'); END")
+    aborted = Request(path + "-aborted", method="PUT", data=content, headers=headers)
+    assert code(opener, aborted) >= 400
+    with sqlite3.connect(app_env["BARE_DB"]) as database:
+        detached = database.execute("SELECT payload FROM bare_jobs WHERE state='pending'").fetchone()[0]
+        assert not database.execute("SELECT 1 FROM workspace_files").fetchone()
+        database.execute("UPDATE bare_jobs SET available_at=0 WHERE state='pending'")
+    assert object_status(detached) == 200
+    command("worker", "--once")
+    assert object_status(detached) == 404
     assert not list(uploads.iterdir())
-    print("Team starter: private RustFS upload, scoped range download and durable object removal pass")
+    print("Team starter: private RustFS upload, scoped ranges, object removal and recovery after rollback pass")
     return mail_settings, starttls_inbox
 
 

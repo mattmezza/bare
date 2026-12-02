@@ -26,6 +26,14 @@ Use `/health/live` for the HTTP process and `/health/ready` for an SQLite check.
 
 For delivery semantics and recovery, see [SQLite and jobs](storage.md#enqueue-in-the-commit).
 
+## Check a deployment before startup
+
+Run `bare doctor` in a generated app after building it, or run `./app doctor` with the deployed binary's environment. The command checks the typed startup settings, configured volumes, and SQLite migration ledger. If you have enabled an identity provider, it prints the exact callback URLs to register. It reports driver selections and omits credentials. It exits unsuccessfully for invalid settings, missing paths or pending migrations.
+
+Run `./app doctor --probe` to check SMTP authentication over TLS and a temporary S3 write, read and deletion. This sends no mail. The OIDC browser flow requires its own live check. Run the command as the service user so the filesystem checks reflect its access.
+
+[Provider checks](deployment.md#verify-live-integrations) · [Typed settings](../starters/team/settings.h)
+
 ## Review the audit trail
 
 The operator console's **Audit** page lists committed account, workspace and operator actions. Filter by exact workspace slug or action such as `member.removed`, `owner.transferred`, `token.revoked` or `quota.changed`. Local operators can also use `./app audit acme token.revoked` or `./app audit - identity.linked`.

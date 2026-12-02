@@ -14,9 +14,11 @@ typedef struct {
     unsigned cache_kib;
     app_mail_mode mail_mode;
     bool standalone, secure_cookie, log_requests, admin, link, recurring_retention;
+#ifdef BARE_DEV
+    const char *dev_directory, *dev_secret;
+#endif
 } app_settings;
 
-const char *app_environment(const char *name, const char *fallback);
 /* Returns an environment variable or invariant name on invalid input. */
 const char *app_settings_load(app_settings *);
 bare_status app_settings_drivers(const app_settings *, app_state *, bool *network);

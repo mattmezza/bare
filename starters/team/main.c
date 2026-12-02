@@ -68,7 +68,8 @@ static bare_status version(void)
     printf("{\"bare\":\"%s\",\"libevent\":\"%s\",\"sqlite\":\"%s\","
            "\"yyjson\":\"%s\",\"openssl\":\"%s\",\"wslay\":\"%s\",\"html\":%s,\"htmx\":%s,\"tailwind\":%s,"
            "\"sqlite_fts5\":true,\"multipart\":true,"
-           "\"tls\":%s,\"smtp\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
+           "\"audit\":true,\"scheduler\":true,"
+           "\"tls\":%s,\"smtp\":%s,\"smtp_starttls\":%s,\"s3\":%s,\"webhook_https\":%s,\"libcurl\":%s%s%s,\"broker_oidc\":%s,"
            "\"test_provider\":%s,\"dev_reload\":%s}\n",
            BARE_VERSION, bare_http_version(), bare_db_version(), bare_json_version(),
            OpenSSL_version(OPENSSL_VERSION), bare_websocket_version(),
@@ -78,7 +79,8 @@ static bare_status version(void)
            "true", "\"4.0.2\"", "\"4.1.18\"",
 #endif
            bare_http_tls_enabled() ? "true" : "false",
-           curl ? "true" : "false", curl ? "true" : "false", curl ? "true" : "false",
+           curl ? "true" : "false", curl ? "true" : "false",
+           curl ? "true" : "false", curl ? "true" : "false",
            curl ? "\"" : "", curl ? curl : "null", curl ? "\"" : "",
 #ifdef BARE_API_ONLY
            "false",
@@ -312,8 +314,8 @@ int main(int argc, char **argv)
     state.link_enabled = settings.link;
 #endif
 #ifdef BARE_DEV
-    state.dev_directory = app_environment("BARE_DEV_ROOT", NULL);
-    state.dev_secret = app_environment("BARE_RELOAD_SECRET", NULL);
+    state.dev_directory = settings.dev_directory;
+    state.dev_secret = settings.dev_secret;
 #endif
     sigset_t signals;
     sigemptyset(&signals);

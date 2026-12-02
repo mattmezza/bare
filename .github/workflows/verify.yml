@@ -34,6 +34,10 @@ jobs:
           bare test --profile api
           python3 "$GITHUB_WORKSPACE/tools/file_smoke.py" ./build/api/app
           python3 "$GITHUB_WORKSPACE/tools/data_smoke.py" ./build/api/app
+          python3 "$GITHUB_WORKSPACE/tools/operations_smoke.py" ./build/api/app
+          bare demo
+          BARE_DB="$PWD/build/demo.db" bare doctor
+          ! bare demo
           bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json | jq -e '.access == "workspace"'
           ./build/app migrate status
           ./build/app migrate plan
