@@ -1,6 +1,7 @@
 #include "bare_drivers.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,7 +92,7 @@ static void mail_cases(void)
     assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_TOO_LARGE && writes == 1);
 }
 
-int main(void)
+static void cache_driver_cases(void)
 {
     int64_t now = 10;
     bare_cache *cache;
@@ -109,7 +110,141 @@ int main(void)
     now += 3;
     assert(bare_cache_get(&stored, BARE_STR("two"), data, sizeof(data), &length) == BARE_NOT_FOUND);
     bare_cache_close(cache);
+}
 
+typedef struct {
+    bare_str value;
+    bare_status failure;
+    unsigned calls;
+} cache_source;
+
+static bare_status load_source(void *context, bare_cache_buffer *out)
+{
+    cache_source *source = context;
+    ++source->calls;
+    out->len = source->value.len;
+    if (source->failure != BARE_OK) return source->failure;
+    if (out->capacity < out->len) return BARE_TOO_LARGE;
+    if (out->len) memcpy(out->data, source->value.data, out->len);
+    return BARE_OK;
+}
+
+static void cache_remember_cases(void)
+{
+    int64_t now = 40;
+    bare_cache *cache, *other;
+    assert(bare_cache_open(&(bare_cache_options){.bytes = 4, .clock = {fake_time, &now}},
+                           &cache) == BARE_OK);
+    assert(bare_cache_open(NULL, &other) == BARE_OK);
+    const bare_str key = BARE_STR("public:v1");
+    char bytes[8] = {0};
+    bare_cache_buffer out = {.data = bytes, .capacity = sizeof(bytes)};
+    cache_source source = {.value = BARE_STR("a\0b")};
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 3 && !memcmp(bytes, "a\0b", 3) && source.calls == 1);
+    memset(bytes, '!', sizeof(bytes));
+    source.value = BARE_STR("new");
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 3 && !memcmp(bytes, "a\0b", 3) && source.calls == 1);
+    ++now;
+    bare_cache_buffer probe = {0};
+    assert(bare_cache_remember(cache, key, 60, load_source, &source, &probe) == BARE_TOO_LARGE);
+    assert(probe.len == 3 && source.calls == 1);
+    now += 4;
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 3 && !memcmp(bytes, "new", 3) && source.calls == 2);
+
+    source.value = BARE_STR("newer");
+    assert(bare_cache_remember(other, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 5 && source.calls == 3);
+    assert(bare_cache_forget(cache, key) == BARE_OK);
+    assert(bare_cache_forget(cache, key) == BARE_OK);
+    source.failure = BARE_IO;
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &out) == BARE_IO);
+    assert(out.len == 0 && source.calls == 4);
+    source.failure = BARE_OK;
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &probe) == BARE_TOO_LARGE);
+    assert(probe.len == 5 && source.calls == 5);
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 5 && !memcmp(bytes, "newer", 5) && source.calls == 6);
+    source.value = BARE_STR("");
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &probe) == BARE_OK);
+    assert(probe.len == 0 && source.calls == 7);
+    source.failure = BARE_IO;
+    assert(bare_cache_remember(cache, key, 5, load_source, &source, &probe) == BARE_OK);
+    assert(probe.len == 0 && source.calls == 7);
+    assert(bare_cache_remember(other, key, 5, load_source, &source, &out) == BARE_OK);
+    assert(out.len == 5 && source.calls == 7);
+    assert(bare_cache_remember(NULL, key, 5, load_source, &source, &out) == BARE_IO);
+    assert(out.len == 0 && source.calls == 8);
+    assert(bare_cache_remember(cache, key, 0, load_source, &source, &out) == BARE_INVALID);
+    assert(bare_cache_remember(cache, BARE_STR("a\0b"), 5, load_source, &source, &out) == BARE_INVALID);
+    assert(bare_cache_forget(cache, BARE_STR("")) == BARE_INVALID);
+    assert(bare_cache_forget(NULL, key) == BARE_OK);
+    bare_cache_close(other);
+    bare_cache_close(cache);
+}
+
+typedef struct {
+    bare_cache *cache;
+    pthread_barrier_t loaded, invalidated;
+} cache_race;
+
+static void rendezvous(pthread_barrier_t *barrier)
+{
+    int status = pthread_barrier_wait(barrier);
+    assert(status == 0 || status == PTHREAD_BARRIER_SERIAL_THREAD);
+}
+
+static bare_status load_old_value(void *context, bare_cache_buffer *out)
+{
+    cache_race *race = context;
+    cache_source source = {.value = BARE_STR("old")};
+    bare_status status = load_source(&source, out);
+    rendezvous(&race->loaded);
+    rendezvous(&race->invalidated);
+    return status;
+}
+
+static void *remember_old_value(void *context)
+{
+    cache_race *race = context;
+    char bytes[8];
+    bare_cache_buffer out = {.data = bytes, .capacity = sizeof(bytes)};
+    assert(bare_cache_remember(race->cache, BARE_STR("catalog"), 30, load_old_value, race,
+                               &out) == BARE_OK);
+    assert(out.len == 3 && !memcmp(bytes, "old", 3));
+    return NULL;
+}
+
+static void cache_invalidation_case(void)
+{
+    cache_race race;
+    assert(bare_cache_open(NULL, &race.cache) == BARE_OK);
+    assert(!pthread_barrier_init(&race.loaded, NULL, 2));
+    assert(!pthread_barrier_init(&race.invalidated, NULL, 2));
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, remember_old_value, &race));
+    rendezvous(&race.loaded);
+    assert(bare_cache_forget(race.cache, BARE_STR("catalog")) == BARE_OK);
+    rendezvous(&race.invalidated);
+    assert(!pthread_join(thread, NULL));
+    char bytes[8];
+    bare_cache_buffer out = {.data = bytes, .capacity = sizeof(bytes)};
+    cache_source source = {.value = BARE_STR("new")};
+    assert(bare_cache_remember(race.cache, BARE_STR("catalog"), 30, load_source, &source,
+                               &out) == BARE_OK);
+    assert(out.len == 3 && !memcmp(bytes, "new", 3) && source.calls == 1);
+    assert(!pthread_barrier_destroy(&race.loaded));
+    assert(!pthread_barrier_destroy(&race.invalidated));
+    bare_cache_close(race.cache);
+}
+
+int main(void)
+{
+    cache_driver_cases();
+    cache_remember_cases();
+    cache_invalidation_case();
     char folder[] = "/tmp/bare-blobs-XXXXXX";
     assert(mkdtemp(folder));
     bare_local_blobs *local;
@@ -129,6 +264,6 @@ int main(void)
     assert(!unlink(path) && !rmdir(folder));
 
     mail_cases();
-    puts("drivers: expiry, byte caps, atomic local publication, mail rendering and replaceable transport pass");
+    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic blobs and mail pass");
     return 0;
 }

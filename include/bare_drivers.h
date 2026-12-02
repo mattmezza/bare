@@ -1,24 +1,7 @@
 #ifndef BARE_DRIVERS_H
 #define BARE_DRIVERS_H
-#include "bare_jobs.h"
+#include "bare_cache.h"
 #include "bare_mail.h"
-
-typedef struct {
-    void *context;
-    bare_status (*get)(void *, bare_str key, char *out, size_t capacity, size_t *length);
-    bare_status (*put)(void *, bare_str key, bare_str value, unsigned ttl_seconds);
-} bare_cache_driver;
-
-typedef struct bare_cache bare_cache;
-typedef struct { size_t entries, bytes; bare_clock clock; } bare_cache_options;
-
-/* Shared between workers. The app closes after all users finish. Keys and
- * values copy on put. Get copies into caller-owned storage. */
-bare_status bare_cache_open(const bare_cache_options *, bare_cache **);
-bare_cache_driver bare_cache_interface(bare_cache *);
-void bare_cache_close(bare_cache *);
-bare_status bare_cache_get(const bare_cache_driver *, bare_str key, char *, size_t, size_t *);
-bare_status bare_cache_put(const bare_cache_driver *, bare_str key, bare_str value, unsigned ttl);
 
 typedef bare_status (*bare_blob_source)(void *, char *bytes, size_t capacity, size_t *read);
 typedef bare_status (*bare_blob_sink)(void *, bare_str bytes);

@@ -26,6 +26,7 @@ endif
 override LDLIBS += $(IMAGE_LIBS) $(TLS_LIBS) $(CRYPTO_LIBS) -pthread -lm
 LIB_OBJECTS = $(addprefix $(BUILD)/,http/request.o http/server.o telemetry/trace.o http/middleware.o http/rate.o http/websocket.o http/files.o http/multipart.o db/sqlite.o db/write.o db/audit.o db/jobs.o db/schedule.o db/outbox.o sqlite3.o codec/contract.o codec/validation.o codec/rollout.o yyjson.o io/drivers.o io/image.o io/mail.o io/spool.o template/render.o auth/identity.o auth/session.o auth/secrets.o)
 LIB_OBJECTS += $(BUILD)/telemetry/log.o $(BUILD)/telemetry/prometheus.o
+LIB_OBJECTS += $(BUILD)/io/cache.o
 ifeq ($(NETWORK),1)
 CURL_ARCHIVE = $(BUILD)/deps/curl/build/lib/libcurl.a
 override CPPFLAGS += -DBARE_ENABLE_CURL -I$(BUILD)/deps/curl/source/include
@@ -35,7 +36,7 @@ ifneq ($(PROFILE),api)
 LIB_OBJECTS += $(BUILD)/html/render.o
 endif
 
-.PHONY: all check test clean
+.PHONY: all check test clean cache-example
 all: $(BUILD)/libbare.a $(BUILD)/embedded $(BUILD)/bare
 
 $(BUILD):
@@ -100,6 +101,12 @@ $(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(WSLAY_ARCHIVE) $(CURL_ARCH
 $(BUILD)/embedded: examples/embedded/main.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+$(BUILD)/cache-example: examples/cache/main.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
+cache-example: $(BUILD)/cache-example
+	$(BUILD)/cache-example
+
 $(BUILD)/runtime-test: tests/runtime.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
@@ -123,7 +130,7 @@ $(BUILD)/network-probe: tests/network_probe.c $(BUILD)/libbare.a
 endif
 
 check: all
-test: check $(BUILD)/runtime-test $(BUILD)/drivers-test
+test: check $(BUILD)/runtime-test $(BUILD)/drivers-test cache-example
 	$(BUILD)/runtime-test
 	$(BUILD)/drivers-test
 clean:

@@ -4,159 +4,15 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <openssl/rand.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-typedef struct {
-    char key[129];
-    char *data;
-    size_t length;
-    int64_t expiry;
-    uint64_t sequence;
-} cache_entry;
-
-struct bare_cache {
-    pthread_mutex_t mutex;
-    bare_cache_options options;
-    cache_entry *entries;
-    size_t used;
-    uint64_t sequence;
-};
-
-bare_status bare_cache_open(const bare_cache_options *options, bare_cache **out)
-{
-    if (!out) return BARE_INVALID;
-    *out = NULL;
-    if (!options || !options->entries || options->entries > 10000 ||
-        !options->bytes || options->bytes > 64 * 1024 * 1024 || !options->clock.now)
-        return BARE_INVALID;
-    bare_cache *cache = calloc(1, sizeof(*cache));
-    if (!cache) return BARE_INTERNAL;
-    cache->options = *options;
-    cache->entries = calloc(options->entries, sizeof(*cache->entries));
-    if (!cache->entries || pthread_mutex_init(&cache->mutex, NULL)) {
-        free(cache->entries);
-        free(cache);
-        return BARE_INTERNAL;
-    }
-    *out = cache;
-    return BARE_OK;
-}
-
 static bool valid_key(bare_str key)
 {
     return key.data && key.len && key.len <= 128 && !memchr(key.data, 0, key.len);
-}
-
-static cache_entry *cache_find(bare_cache *cache, bare_str key)
-{
-    for (size_t i = 0; i < cache->options.entries; ++i) {
-        cache_entry *entry = &cache->entries[i];
-        if (key.len == strlen(entry->key) && !memcmp(entry->key, key.data, key.len)) return entry;
-    }
-    return NULL;
-}
-
-static void cache_remove(bare_cache *cache, cache_entry *entry)
-{
-    cache->used -= entry->length;
-    free(entry->data);
-    *entry = (cache_entry){0};
-}
-
-static cache_entry *oldest(bare_cache *cache, bool allow_free, int64_t now)
-{
-    cache_entry *selected = NULL;
-    for (size_t i = 0; i < cache->options.entries; ++i) {
-        cache_entry *entry = &cache->entries[i];
-        if (!entry->key[0]) {
-            if (allow_free) return entry;
-            continue;
-        }
-        if (entry->expiry <= now) return entry;
-        if (!selected || entry->sequence < selected->sequence) selected = entry;
-    }
-    return selected;
-}
-
-static bare_status cache_get(void *context, bare_str key, char *output, size_t size, size_t *length)
-{
-    bare_cache *cache = context;
-    int64_t now = cache->options.clock.now(cache->options.clock.context);
-    pthread_mutex_lock(&cache->mutex);
-    cache_entry *entry = cache_find(cache, key);
-    if (entry && entry->expiry <= now) {
-        cache_remove(cache, entry);
-        entry = NULL;
-    }
-    bare_status status = BARE_NOT_FOUND;
-    *length = 0;
-    if (entry) {
-        *length = entry->length;
-        status = size < entry->length ? BARE_TOO_LARGE : BARE_OK;
-        if (status == BARE_OK && entry->length) memcpy(output, entry->data, entry->length);
-    }
-    pthread_mutex_unlock(&cache->mutex);
-    return status;
-}
-
-static bare_status cache_put(void *context, bare_str key, bare_str value, unsigned ttl)
-{
-    bare_cache *cache = context;
-    if (value.len > cache->options.bytes) return BARE_TOO_LARGE;
-    int64_t now = cache->options.clock.now(cache->options.clock.context);
-    if (now > INT64_MAX - ttl) return BARE_INVALID;
-    char *data = malloc(value.len ? value.len : 1);
-    if (!data) return BARE_INTERNAL;
-    if (value.len) memcpy(data, value.data, value.len);
-    pthread_mutex_lock(&cache->mutex);
-    cache_entry *entry = cache_find(cache, key);
-    if (entry) cache_remove(cache, entry);
-    while (value.len > cache->options.bytes - cache->used)
-        cache_remove(cache, oldest(cache, false, now));
-    if (!entry) entry = oldest(cache, true, now);
-    cache_remove(cache, entry);
-    memcpy(entry->key, key.data, key.len);
-    entry->data = data;
-    entry->length = value.len;
-    entry->expiry = now + ttl;
-    entry->sequence = ++cache->sequence;
-    cache->used += value.len;
-    pthread_mutex_unlock(&cache->mutex);
-    return BARE_OK;
-}
-
-bare_cache_driver bare_cache_interface(bare_cache *cache)
-{
-    return (bare_cache_driver){cache, cache_get, cache_put};
-}
-
-void bare_cache_close(bare_cache *cache)
-{
-    if (!cache) return;
-    for (size_t i = 0; i < cache->options.entries; ++i) free(cache->entries[i].data);
-    free(cache->entries);
-    pthread_mutex_destroy(&cache->mutex);
-    free(cache);
-}
-
-bare_status bare_cache_get(const bare_cache_driver *driver, bare_str key, char *out, size_t capacity,
-                           size_t *length)
-{
-    if (!driver || !driver->get || !valid_key(key) || (capacity && !out) || !length)
-        return BARE_INVALID;
-    return driver->get(driver->context, key, out, capacity, length);
-}
-
-bare_status bare_cache_put(const bare_cache_driver *driver, bare_str key, bare_str value, unsigned ttl)
-{
-    if (!driver || !driver->put || !valid_key(key) || (value.len && !value.data) || !ttl)
-        return BARE_INVALID;
-    return driver->put(driver->context, key, value, ttl);
 }
 
 struct bare_local_blobs { int directory; size_t max_bytes; };
