@@ -35,3 +35,5 @@ Keep the options and arrays alive until stop completes. The app's `authorize` ca
 Responses with session or identity data default to private storage policy. Protect JSON and HTML with the same tenant and resource predicates.
 
 API errors from route dispatch use `{"error":{"status":422}}` with the matching HTTP status. OpenAPI describes this shared envelope. The server also uses it for admission and upload policy failures. Malformed HTTP may be rejected by the protocol parser before an application route exists. Use the `X-Request-Id` response header on dispatched requests to correlate failures with server logs.
+
+Use the [checked binding API](validation.md) when a client needs field-level 422 feedback.

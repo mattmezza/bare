@@ -1,4 +1,10 @@
-# bare 0.2.0-dev local preview
+# bare release notes
+
+## 0.3.0
+
+The first public release carries the MIT license and publishes ready-to-run Linux amd64, arm64, and network-enabled amd64 downloads. It adds reusable input rules, checked binders with field-level 422 responses, native typed validation and matching OpenAPI metadata. The starter applies those rules to form and JSON input, and keeps resource authorization in the issue service. [GitHub release](https://github.com/mattmezza/bare/releases/tag/v0.3.0) · [Validation guide](validation.md)
+
+## 0.2.0-dev preview
 
 The local preview delivers a C17 library, the bare project CLI, the team and API-only starter profiles, the embedded host example, and musl binaries for Linux amd64 and arm64. This preview adds composable middleware, WebSockets, workspace files, independent session storage, browser account linking, an operator console and a searchable documentation site.
 
@@ -52,7 +58,6 @@ The default public deployment uses Caddy and a separate least-privilege process.
 
 ## Remaining v1 gates
 
-- Run the native arm64 GitHub CI lane and verify GitHub Pages after creating the public repository.
 - Run the real Google or organization OIDC provider sign-in and fresh-linking flow, SMTP delivery, and S3 integration with deployment credentials. The local fixtures exercise the relevant protocols with controlled endpoints.
 - Build out higher-level CRUD route generation from the current typed contracts and schema drafts. Product policies and field access require app decisions.
 
@@ -60,4 +65,12 @@ The current file API accepts one raw file per request and one range per response
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.2.0-dev tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.3.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+
+For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
+
+```sh
+gh workflow run release.yml -f tag=v0.3.0 -f publish=false
+```
+
+[Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)

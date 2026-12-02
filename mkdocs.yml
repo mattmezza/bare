@@ -31,6 +31,7 @@ nav:
   - Get started: quickstart.md
   - Build an app:
       - HTTP and middleware: http.md
+      - Input validation: validation.md
       - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md
       - Edit and test locally: development.md

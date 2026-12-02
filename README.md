@@ -1,75 +1,255 @@
 # bare
 
-bare is a Linux-first C17 framework for SQLite applications, HTTP APIs, and native hosts. The project command is `bare`. Applications and embedders use `libbare`. Start with the [documentation](docs/index.md) or see the [release gates and measurements](docs/release.md).
+![Layers of stone, copper and green glass on a dark green background](docs/assets/bare-banner.webp)
 
-## Build and boot the team starter
+**Build and embed web applications in C.** bare is a Linux-first C17 framework for teams that want SQLite, typed HTTP APIs, server-rendered HTML, and a release that can ship as one executable. The `bare` command scaffolds and builds projects. `libbare` is the C library. Your project compiles to an executable named `app`.
 
-Install a C compiler, GNU Make 4.3+, CMake, Python 3.12+, `patch`, binutils, `pkg-config`, and OpenSSL 3 development files. Team HTML builds also use Node.js and npm. Make downloads and verifies the pinned C and browser dependencies.
+[Download bare](https://github.com/mattmezza/bare/releases/latest) · [Searchable documentation](https://mattmezza.github.io/bare/) · [Release notes and verification](docs/release.md) · [MIT license](LICENSE)
+
+## Contents
+
+- [Try the prebuilt app](#try-the-prebuilt-app)
+- [Build and scaffold a project](#build-and-scaffold-a-project)
+- [Write a route](#write-a-route)
+- [Validate input with contracts](#validate-input-with-contracts)
+- [Work on a feature](#work-on-a-feature)
+- [Use the team starter](#use-the-team-starter)
+- [Store data and run jobs](#store-data-and-run-jobs)
+- [Embed bare in a native host](#embed-bare-in-a-native-host)
+- [Deploy and operate](#deploy-and-operate)
+- [Test, build and release](#test-build-and-release)
+- [Repository map](#repository-map)
+
+## Try the prebuilt app
+
+Download the Linux bundle for the target machine. These musl builds include SQLite, templates, compiled Tailwind CSS, htmx and migrations. Each archive also includes the framework source and project CLI for building your own application.
+
+| Download | Use it for |
+| --- | --- |
+| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
+| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
+| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
+| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.3.0/bare-0.3.0-source.tar.gz) | The complete tagged framework source |
+| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.3.0/SHA256SUMS) | Verify the downloaded archives |
+
+After downloading the matching archive and `SHA256SUMS`, check the selected file. These commands use amd64.
 
 ```sh
-make -j4
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xzf bare-0.3.0-linux-amd64.tar.gz
+cd bare-0.3.0-linux-amd64
+
+install -d -m 700 data
+export BARE_DB="$PWD/data/demo.db"
+./app version --json
+./app migrate apply
+./app bootstrap demo Demo https://example.test operator operator@example.test
+./app serve
+```
+
+Open <http://127.0.0.1:8080/health/ready>. The example creates the first user in a new local database. Use the same database in another terminal to issue a short-lived workspace token, create an issue, and request a list.
+
+```sh
+export BARE_DB="$PWD/data/demo.db"
+token=$(./app token demo 1)
+origin=http://127.0.0.1:8080
+api="$origin/api/workspaces/demo/issues"
+
+curl -fsS -H "Authorization: Bearer $token" -H "Origin: $origin" \
+  -H 'Content-Type: application/json' \
+  -d '{"issue_id":"first","title":"Ship a C web app"}' "$api"
+
+curl -fsS -H "Authorization: Bearer $token" "$api?limit=10"
+```
+
+The loopback profile checks the matching `Origin` on writes. The bearer walkthrough needs no identity-provider credentials. Browser sign-in uses the configured OIDC broker and the starter's invitation or bootstrap records. [Identity setup](docs/deployment.md#caddy-and-broker)
+
+## Build and scaffold a project
+
+Use a C17 compiler (GCC or Clang), GNU Make 4.3+, CMake, Python 3.12+, `patch`, binutils, `pkg-config` and OpenSSL 3 development files. The browser build also uses Node.js and npm for Tailwind v4. The first build fetches pinned, checksum-verified dependencies.
+
+```sh
+git clone https://github.com/mattmezza/bare.git
+cd bare
+make -j4 test
 export PATH="$PWD/build:$PATH"
+
 bare new issues --starter team
 cd issues
+bare check
 bare test
 ./build/app migrate plan
 ./build/app migrate apply
-./build/app serve
+bare dev
 ```
 
-Open `http://127.0.0.1:8080/sign-in` or check readiness with `curl http://127.0.0.1:8080/health/ready`. For browser sign-in and invitation provisioning, configure the broker and operator commands in the [deployment guide](docs/deployment.md). Browser fixture tests use their own executable.
+Visit <http://127.0.0.1:8080/sign-in> after configuring browser identity, or run the bearer walkthrough above using `./build/app`. The app prints the listener address at startup. Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands.
 
-For a persistent project CLI installation, symlink `tools/bare.py` from the installed framework directory into a directory on `PATH`. Keep the source tree alongside the tool. The CLI records the framework path in generated projects, and `BARE_HOME` can override it after relocation.
+For a persistent CLI, symlink `tools/bare.py` from the framework directory into a directory on your `PATH`, such as `~/.local/bin/bare`. The CLI uses the source tree alongside it. Generated projects remember that location in their Makefile, and `BARE_HOME` overrides it after relocation. The prebuilt archive includes the same CLI at `tools/bare.py`.
 
-## Workflows
+## Write a route
 
-| Command | Result |
+The route states its method, path, access mode and input contract. A JSON route also declares its output contract. Keep authorization that depends on a resource in the application service, where both HTTP and native callers use it.
+
+```c
+static const bare_route route = {
+    .method = BARE_GET,
+    .path = "/api/workspaces/{workspace_id}/issues/{issue_id}",
+    .access = BARE_API_TOKEN,
+    .api = true,
+    .input = &issue_show_input_spec,
+    .output = &issue_output_spec,
+    .handler = issues_api_show,
+};
+```
+
+Startup rejects conflicting patterns and routes with missing access declarations. Named path parameters feed generated binders. HEAD falls back to GET with the body suppressed, and OPTIONS and 405 advertise allowed methods. The starter publishes `/openapi.json`. Inspect the registered routes and schemas from the project root.
+
+```sh
+bare explain route GET '/api/workspaces/{workspace_id}/issues/{issue_id}' --json
+./build/app openapi
+```
+
+Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Route source](starters/team/routes.c) · [Middleware and HTTP](docs/http.md)
+
+## Validate input with contracts
+
+An input contract declares the keys clients can send, their types and the accepted values. A separate response contract declares the fields clients may see. The generator produces typed C and OpenAPI metadata from the same declarations.
+
+```json
+{
+  "issue_list_input": {
+    "kind": "input",
+    "fields": {
+      "workspace_id": {"type": "text", "source": "path", "max": 40, "format": "slug"},
+      "limit": {"type": "i64", "source": "query", "required": false, "min": 1, "max": 50},
+      "sort": {"type": "text", "source": "query", "required": false, "max": 8, "choices": ["slug", "-slug"]}
+    }
+  }
+}
+```
+
+Use `text`, signed `i64` and `bool`. Text supports UTF-8 byte bounds, `nonblank`, simple slug and email formats, and exact choices. Integers support inclusive bounds. Optional fields generate `has_<field>`, so an omitted boolean and explicit `false` remain distinct. Binding rejects unknown and duplicate keys, wrong scalar types, nested JSON, and invalid form encodings.
+
+```c
+issue_update_json input;
+bare_validation errors;
+bare_status status = issue_update_json_bind_checked(request, &input, &errors);
+if (status == BARE_BAD_INPUT) {
+    return bare_validation_error(request, &errors);
+}
+if (status != BARE_OK) {
+    return bare_error(request, status);
+}
+/* Pass input to the issue service. */
+```
+
+The 422 response contains up to 32 entries with a declared field name, input source and stable code. For example, an invalid title can yield `{"field":"title","source":"body","code":"blank"}`. Use `issue_update_json_bind()` for status-only binding, or `issue_update_json_validate()` when a native caller already has a typed record. In an HTML handler, use the code to choose a localized message and re-render the form or its htmx fragment. Keep cross-field rules and resource permissions in the service. [Validation guide](docs/validation.md) · [Working handler](starters/team/api.c) · [Public API](include/bare_contract.h)
+
+## Work on a feature
+
+A generated team project contains editable routes, contracts, issue services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks.
+
+- Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates typed declarations and an editable model and migration draft. Wire the routes, policy, queries and templates using the issue feature as a model.
+- Draft an additive change with `bare schema diff old-model.json features/issue_label/model.json`. Review the SQL before adding it to the ordered migrations.
+- Use `bare dev` for the edit loop. Template and CSS changes publish independently. A passing C rebuild restarts the child. Failed builds leave the previous version serving. Reloads use same-origin SSE on development builds.
+- Render pages with the template layout, includes and named fragments. Slots escape text by default. Keep trusted markup explicit. Use the htmx helpers for history restoration, partial updates, redirects and `Vary`.
+- Use the bundled skill at `.agents/skills/bare/` in a generated project. In an existing bare app, run `bare skill install` from its root. The framework and archives also carry the original recipes in `skills/bare/`.
+
+[Development guide](docs/development.md) · [Route and CRUD recipe](skills/bare/references/feature.md) · [Bundled skill](skills/bare/SKILL.md)
+
+## Use the team starter
+
+The team starter demonstrates how to build an invite-only application, with editable workspace and issue screens and matching REST endpoints.
+
+| Capability | How it works |
 | --- | --- |
-| `make test` | Runtime socket, embedding and driver tests |
-| `bare check` | Generated-contract, route and OpenAPI checks |
-| `bare test` | Native application fixtures and upgrade tests |
-| `bare test --profile api` | API-only fixtures with a binary in `build/api/app` |
-| `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` | Route, security mode, source and contract metadata |
-| `bare generate crud issue_label --field label:text:80` | Typed declarations and an editable model and migration draft |
-| `bare schema diff old-model.json features/issue_label/model.json` | Additive SQL draft |
-| `bare dev` | Loopback supervisor with authenticated SSE reload |
-| `bare build --profile static` | Native musl executable in the project's `build/static/app`, using Docker |
-| `./build/app version --json` | Linked dependencies and enabled features |
-| `./build/app migrate status\|plan\|apply` | Applied history, pending plan or migration run |
-| `./build/app backup before.db` | A consistent SQLite snapshot to a new file |
-| `./build/app checkpoint` | Passive WAL checkpoint statistics |
-| `./build/app worker` | Poll and process durable jobs. Set `BARE_MAIL_DIR` to an existing private directory. |
-| `./build/app admin grant USER_ID` | Grant access to the operator console when served with `BARE_ADMIN=1` |
-| `python -m mkdocs build --strict` | Build and validate the [GitHub Pages documentation](docs/publishing.md) |
+| Browser identity | Caddy and an OIDC broker verify the provider flow. The app binds identities by issuer and subject, issues revocable sessions and protects browser writes with CSRF and origin checks. |
+| API identity | `app token WORKSPACE USER_ID` issues a workspace bearer credential with a 24-hour lifetime. The API re-reads current membership. |
+| Workspaces | Bootstrap the first owner with `app bootstrap SLUG NAME ISSUER SUBJECT EMAIL`. Issue a one-time invitation with `app invite WORKSPACE EMAIL member` or from the workspace settings screen. Settings include member removal and ownership transfer. |
+| Resource policies | The issue service checks actor, action, workspace and row state. Lists apply visibility before pagination. Updates check current membership and permissions in the same transaction. |
+| Files | Start with `BARE_FILE_DIR` pointing to an existing private directory. Use workspace-scoped binary PUT, metadata GET/list, download and DELETE. Uploads spool to disk and the starter accepts one file per request up to 8 MiB. Downloads support HEAD, a single range and ETag conditions. |
+| WebSockets and SSE | Upgrade a guarded GET route with `bare_websocket()`. Use bounded reactor callbacks for text and binary messages. Use SSE for one-way events that can wait without holding a request worker. |
+| Operator console | Start with `BARE_ADMIN=1`, grant an existing user via `app admin grant USER_ID`, and visit `/admin`. Inspect recent request timings, saturation and jobs. Retry terminal job failures from the authenticated UI. |
 
-The generated starter includes the [bundled skill](skills/bare/SKILL.md) at `.agents/skills/bare/`. In an existing bare application, run `bare skill install` from its root.
+![bare operator console showing request timing, saturation and jobs](docs/assets/operator-console.png)
 
-## Reference applications
+[Identity and deployment](docs/deployment.md) · [File and WebSocket examples](docs/connections.md) · [Operator console and diagnostics](docs/operations.md)
 
-- **Team and API.** Use the scaffold above. For a credential-free browser test, run `npm --prefix tools/browser ci`, `tools/browser/node_modules/.bin/playwright install chromium`, then `make -C starters/team BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1` and `node tools/browser/team.mjs` from the framework checkout.
-- **Embedded host.** Run `make`, then `BARE_EMBED_TOKEN="$(openssl rand -hex 32)" ./build/embedded`. It prints a loopback address. See the [embedding and CUI recipe](skills/bare/references/embedding.md) for requests and shutdown.
-- **Development loop.** With the generated app's migrations applied, run `bare dev`. Compiled changes restart the child after a successful build. Templates and CSS reload from published snapshots.
-- **Files and WebSockets.** Enable the starter's file REST endpoints with `BARE_FILE_DIR` or connect to the embedded echo route. [Connection examples](docs/connections.md)
-- **Operator console.** Set `BARE_ADMIN=1`, grant an existing local user, and visit `/admin`. [Console setup](docs/operations.md)
-- **Headless static and scratch.** Build with `bare build --profile static`. From the framework checkout run `tools/static.sh starters/team` and `tools/scratch-smoke.sh` to exercise the reference binary and image. The [deployment guide](docs/deployment.md) covers the bare host, reverse proxy and restore procedures.
+## Store data and run jobs
+
+bare uses prepared SQLite statements with bound parameters, foreign keys, WAL on local storage and `synchronous=FULL` for durability. The database API gives a connection to a transaction, bounds busy waits and coordinates local writers. Use `bare_db_read()` and `bare_db_write()` with callbacks for common service work. The lower-level transaction and row APIs cover parameterized joins and batched writes.
+
+```sh
+./build/app migrate status
+./build/app migrate plan
+./build/app migrate apply
+./build/app backup before.db
+./build/app checkpoint
+```
+
+Migrations run in order with checksummed ledger entries. Normal migrations and their ledger entries commit together. Back up into a new file, verify it with `migrate status`, and use the matching application version when restoring a pre-migration snapshot.
+
+Call `bare_job_enqueue()` with the business transaction to commit the record and job together. The separate `app worker` process claims jobs with leases and retries failed work. Delivery is at least once. Design handlers for duplicate execution and keep external I/O outside write transactions. The starter's mail worker captures messages when `BARE_MAIL_DIR` points to an existing private directory. Jobs persist their rendering locale. Local blobs, a bounded in-process cache, replaceable clocks and fake mail/network fixtures use explicit dependencies.
+
+[SQLite, migration and job guide](docs/storage.md) · [Restore procedure](docs/deployment.md#restore-a-pre-migration-snapshot) · [Database API](include/bare_db.h)
+
+## Embed bare in a native host
+
+The standalone app and embedders use the same library. The host chooses when to call `bare_server_start()`, can listen at `127.0.0.1:0` for an ephemeral port, and can send tasks back to its UI thread through a host dispatcher. Multiple servers can run in one process. Keep routes, callback context and other app state alive until stop completes. If stop returns a deadline result, continue draining accepted host callbacks and retry stop before destroying the instance.
+
+```sh
+make -j4
+BARE_EMBED_TOKEN="$(openssl rand -hex 32)" ./build/embedded
+```
+
+The example prints its loopback listener. Export a token separately if you want to send requests from another terminal. It serves the authenticated native status route and a WebSocket echo for the `echo.v1` subprotocol. [Runnable example](examples/embedded/main.c) · [Embedding and CUI integration](docs/embedding.md)
+
+## Deploy and operate
+
+For a public service, run `app` as a separate least-privilege process and terminate HTTPS at Caddy. Caddy can serve HTTP/2 and HTTP/3 while the bare listener uses HTTP/1.1. Set the exact trusted `BARE_HOST` and external `BARE_ORIGIN`, and keep the backend on a private interface or network. A native host and its embedded web server share an address space. Use an authenticated local IPC boundary when a public web process needs desktop operations.
+
+For a Linux single-executable release, use `bare build --profile static` with Docker. It writes `build/static/app`. The release bundles include a `scratch` Dockerfile that runs as UID/GID 65532. Provide a writable data volume, runtime configuration and secrets. Supply a CA bundle where the outbound TLS profile needs it. The optional TLS build also accepts a provisioned PEM certificate and key for direct HTTPS.
+
+Use `/health/live` for liveness, `/health/ready` for database readiness and `/metrics` with a separate `BARE_METRICS_KEY` bearer credential. Logs include request ID and timings for receive, queue, handler and send. The admin console can inspect a bounded recent trace. Request bodies and credentials are omitted. Inspect your build with `./app version --json`, and keep database and file backups on a tested restore path.
+
+[Deployment guide](docs/deployment.md) · [Operator tools](docs/operations.md) · [Dependency versions and security updates](third_party/NOTICE.md)
+
+## Test, build and release
+
+| Command | Run it from | Result |
+| --- | --- | --- |
+| `make -j4 test` | Framework | C runtime, embedding, socket and driver suites |
+| `bare test` | Generated app | Application, identity, authorization, SQLite upgrade and job fixtures |
+| `bare test --profile api` | Generated app | App tests without the renderer and browser assets |
+| `bare check` | Generated app | Route contracts, generated output and OpenAPI |
+| `node tools/browser/team.mjs` | Framework | Chromium navigation, sign-in fixture, htmx and admin flows |
+| `node tools/browser/dev.mjs` | Framework | Template, CSS and C reload, including build failure and recovery |
+| `tools/static.sh starters/team` | Framework | Native musl binary |
+| `tools/scratch-smoke.sh` | Framework | Non-root scratch image with an authenticated SQLite write |
+| `python3 tools/benchmark.py starters/team/build/static/app` | Framework | Authenticated SQLite and mixed HTML/JSON benchmark |
+| `build/docs-env/bin/python -m mkdocs build --strict` | Framework | Searchable documentation and checked links |
+
+For browser tests, install the pinned Playwright package with `npm --prefix tools/browser ci`, run `tools/browser/node_modules/.bin/playwright install chromium`, then build the test-only app with `make -C starters/team BUILD="$PWD/build/browser" BARE_LIB_DIR="$PWD/build" TESTING=1`. Fixture identity and asset reload are absent from static release builds.
+
+GitHub Actions defines compiler, sanitizer, browser, broker and static Linux lanes. The release page contains the platform archives and checksums. See the release notes for the tested environments, measured workload and open v1 gates, including the real Google or organization provider, external delivery credentials and features such as resumable or multipart uploads. [Verification workflow](.github/workflows/verify.yml) · [Release notes](docs/release.md) · [Publish the documentation](docs/publishing.md)
 
 ## Repository map
 
 | Path | Contents |
 | --- | --- |
-| [include](include) | Public C interfaces and ownership rules |
-| [src/http](src/http) | Routing, request and socket lifecycle, middleware, downloads and WebSockets |
-| [src/auth](src/auth) | Verified identity adapter and reusable session store |
-| [src/db](src/db) | SQLite, migrations, backups and durable jobs |
-| [src/codec](src/codec), [src/html](src/html) | Typed binding, JSON, OpenAPI and server rendering |
-| [src/io](src/io) | Blocking upload spool, cache, storage, mail and optional network drivers |
-| [starters/team](starters/team) | Editable issue services, policies, templates, migrations and app tests |
-| [examples/embedded](examples/embedded) | Runnable host-thread dispatch example |
-| [tests](tests) | Socket, driver and fuzz fixtures |
-| [tools](tools) | CLI, reproducible dependency build, code generation and diagnostics |
-| [config](config) | Reverse-proxy configuration |
-| [skills/bare](skills/bare) | Versioned skill with verified recipes |
-| [third_party](third_party/NOTICE.md) | Dependency pins, notices and upgrade path |
-| [docs](docs) | Searchable guides and GitHub Pages source |
+| [include](include) | Public C APIs, ownership and threading contracts |
+| [src/http](src/http) | Routing, middleware, lifecycle, diagnostics, files and WebSockets |
+| [src/codec](src/codec) | Validation, typed binding, JSON and OpenAPI |
+| [src/html](src/html) | Templates and htmx helpers |
+| [src/auth](src/auth) | Broker identity adapter and reusable sessions |
+| [src/db](src/db) | SQLite, migrations, backup and durable jobs |
+| [src/io](src/io) | Cache, upload spool, storage, mail and selectable network drivers |
+| [starters/team](starters/team) | Editable team app, settings, admin, migrations and app tests |
+| [examples/embedded](examples/embedded) | Native host and UI-thread dispatch example |
+| [tests](tests) | Runtime, driver and fuzz fixtures |
+| [tools](tools), [config](config) | Project CLI, generators, asset pipeline, test scripts and proxy config |
+| [skills/bare](skills/bare), [docs](docs) | Versioned agent recipes and searchable guides |
+| [third_party](third_party/NOTICE.md) | Dependency pins, notices and update procedure |
 
-Make builds one object per C translation unit and tracks included headers. Use separate `BUILD` directories when changing compiler or profile. The API profile omits the renderer, its templates and compiled browser assets.
+Make compiles each C translation unit separately and tracks included headers. Use separate `BUILD` directories for each compiler or profile. bare is available under the [MIT license](LICENSE). Third-party components carry their own [notices](third_party/NOTICE.md).
