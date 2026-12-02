@@ -79,6 +79,8 @@ bare_response *bare_validation_error(bare_request *, const bare_validation *);
 /* Render synchronously. The model and its views only need to live for the call. */
 bare_response *bare_json(bare_request *, const bare_contract *, const void *model);
 bare_response *bare_json_list(bare_request *, const bare_contract *, const void *models, size_t count);
+/* Serialize one output to heap-owned JSON. Release with free(). */
+char *bare_json_encode(const bare_contract *, const void *model, size_t *length);
 /* These build heap-owned documents. Release with free(). */
 char *bare_openapi(const bare_app *, const char *title, size_t *length);
 char *bare_explain_route(const bare_app *, bare_method, const char *path, size_t *length);

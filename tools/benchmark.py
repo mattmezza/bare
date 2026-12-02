@@ -127,8 +127,11 @@ def benchmark(app, requests, clients, cpus, seed_issues, interval, cache_kib):
                             elif index % 10 < 9:
                                 status, _, _ = call("GET", API + "?limit=20", api)
                             else:
-                                status, _, _ = call("PATCH", f"{API}/{issue}", api,
-                                                    json.dumps({"title": f"Changed {index}"}))
+                                status, headers, _ = call("GET", f"{API}/{issue}", api)
+                                if status == 200:
+                                    etag = next(value for key, value in headers if key.lower() == "etag")
+                                    status, _, _ = call("PATCH", f"{API}/{issue}", {**api, "If-Match": etag},
+                                                        json.dumps({"title": f"Changed {index}"}))
                         except (OSError, http.client.HTTPException) as error:
                             status = type(error).__name__
                         latencies.append(time.perf_counter_ns() - start)

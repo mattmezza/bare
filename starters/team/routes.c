@@ -78,6 +78,11 @@ static bare_response *openapi(bare_request *request)
     {.method = (verb), .path = (path_text), .access = (guard), .input = (input_spec), \
      .handler = (callback), .source = BARE_SOURCE}
 
+#define ISSUE_WRITE(verb, path_text, input_spec, output_spec, check_revision, callback) \
+    {.method = (verb), .path = (path_text), .access = BARE_API_TOKEN, .api = true, \
+     .conditional_write = (check_revision), .idempotent_write = true, \
+     .input = &(input_spec), .output = &(output_spec), .handler = (callback), .source = BARE_SOURCE}
+
 static const bare_route routes[] = {
     API(BARE_GET, "/health/live", BARE_PUBLIC, empty_input_spec, health_output_spec, false, live),
     API(BARE_GET, "/health/ready", BARE_PUBLIC, empty_input_spec, health_output_spec, false, ready),
@@ -85,14 +90,14 @@ static const bare_route routes[] = {
     WEB(BARE_GET, "/metrics", BARE_API_TOKEN, NULL, metrics),
     API(BARE_GET, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
         issue_list_input_spec, issue_output_spec, true, issues_api_list),
-    API(BARE_POST, "/api/workspaces/{workspace_id}/issues", BARE_API_TOKEN,
+    ISSUE_WRITE(BARE_POST, "/api/workspaces/{workspace_id}/issues",
         issue_create_json_spec, issue_output_spec, false, issues_api_create),
     API(BARE_GET, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
         issue_show_input_spec, issue_output_spec, false, issues_api_show),
-    API(BARE_PATCH, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
-        issue_update_json_spec, issue_output_spec, false, issues_api_update),
-    API(BARE_DELETE, "/api/workspaces/{workspace_id}/issues/{issue_id}", BARE_API_TOKEN,
-        issue_show_input_spec, health_output_spec, false, issues_api_delete),
+    ISSUE_WRITE(BARE_PATCH, "/api/workspaces/{workspace_id}/issues/{issue_id}",
+        issue_update_json_spec, issue_output_spec, true, issues_api_update),
+    ISSUE_WRITE(BARE_DELETE, "/api/workspaces/{workspace_id}/issues/{issue_id}",
+        issue_show_input_spec, health_output_spec, true, issues_api_delete),
     API(BARE_GET, "/api/workspaces/{workspace_id}/files", BARE_API_TOKEN,
         file_list_input_spec, file_output_spec, true, files_list),
     API(BARE_GET, "/api/workspaces/{workspace_id}/files/{file_id}", BARE_API_TOKEN,

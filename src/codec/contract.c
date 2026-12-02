@@ -307,25 +307,37 @@ static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *cont
     return object;
 }
 
-static bare_response *render(bare_request *request, const bare_contract *contract,
-                             const void *models, size_t count, bool many)
+static char *encode(const bare_contract *contract, const void *models, size_t count,
+                    bool many, size_t *length)
 {
     if (!bare_contract_valid(contract, true) || count > 1000 || (count && !models) ||
-        contract->size > SIZE_MAX / (count ? count : 1)) return bare_error(request, BARE_INTERNAL);
+        contract->size > SIZE_MAX / (count ? count : 1)) return NULL;
     yyjson_mut_doc *doc = yyjson_mut_doc_new(NULL);
-    if (!doc) return bare_error(request, BARE_INTERNAL);
+    if (!doc) return NULL;
     yyjson_mut_val *root = many ? yyjson_mut_arr(doc) : model_json(doc, contract, models);
     bool ok = root != NULL;
     for (size_t i = 0; ok && many && i < count; ++i) {
         yyjson_mut_val *item = model_json(doc, contract, (const char *)models + i * contract->size);
         ok = item && yyjson_mut_arr_append(root, item);
     }
-    size_t len = 0;
     yyjson_mut_doc_set_root(doc, root);
-    char *json = ok ? yyjson_mut_write(doc, 0, &len) : NULL;
+    char *json = ok ? yyjson_mut_write(doc, 0, length) : NULL;
+    yyjson_mut_doc_free(doc);
+    return json;
+}
+
+char *bare_json_encode(const bare_contract *contract, const void *model, size_t *length)
+{
+    return encode(contract, model, 1, false, length);
+}
+
+static bare_response *render(bare_request *request, const bare_contract *contract,
+                             const void *models, size_t count, bool many)
+{
+    size_t len = 0;
+    char *json = encode(contract, models, count, many, &len);
     bare_response *response = json ? bare_reply(request, 200, "application/json", (bare_str){json, len}) : NULL;
     free(json);
-    yyjson_mut_doc_free(doc);
     return response ? response : bare_error(request, BARE_INTERNAL);
 }
 
@@ -507,6 +519,18 @@ static bool error_schema(yyjson_mut_doc *doc, yyjson_mut_val *components)
         object_add(doc, field, "required", field_required);
 }
 
+static bool write_header(yyjson_mut_doc *doc, yyjson_mut_val *parameters, const char *name,
+                         bool required, const char *description)
+{
+    yyjson_mut_val *parameter = yyjson_mut_obj(doc);
+    return yyjson_mut_obj_add_str(doc, parameter, "name", name) &&
+        yyjson_mut_obj_add_str(doc, parameter, "in", "header") &&
+        yyjson_mut_obj_add_bool(doc, parameter, "required", required) &&
+        yyjson_mut_obj_add_str(doc, parameter, "description", description) &&
+        yyjson_mut_obj_add_str(doc, object_child(doc, parameter, "schema"), "type", "string") &&
+        yyjson_mut_arr_append(parameters, parameter);
+}
+
 static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *route)
 {
     if (!bare_contract_valid(route->input, false) ||
@@ -529,6 +553,10 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
             !object_add(doc, param, "schema", schema_field(doc, field)) ||
             !yyjson_mut_arr_append(params, param)) return NULL;
     }
+    if (route->conditional_write && !write_header(doc, params, "If-Match", true,
+            "Strong ETag observed on the resource")) return NULL;
+    if (route->idempotent_write && !write_header(doc, params, "Idempotency-Key", false,
+            "Reuse the same key, request body and preconditions when retrying")) return NULL;
     if (yyjson_mut_arr_size(params) && !object_add(doc, op, "parameters", params)) return NULL;
     if (!yyjson_mut_obj_add_str(doc, op, "x-bare-access", access_name(route->access))) return NULL;
     if (route->access != BARE_PUBLIC) {
@@ -557,6 +585,9 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
         !(route->binary_output ? binary_responses(doc, responses, success) : json_response(doc, success, route)) ||
         !error_response(doc, error)) return NULL;
     if (route->input->count && !error_response(doc, object_child(doc, responses, "422"))) return NULL;
+    if (route->conditional_write && (!error_response(doc, object_child(doc, responses, "412")) ||
+        !error_response(doc, object_child(doc, responses, "428")))) return NULL;
+    if (route->idempotent_write && !error_response(doc, object_child(doc, responses, "409"))) return NULL;
     return op;
 }
 

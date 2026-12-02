@@ -23,7 +23,12 @@ Create a record from the API example in the quick start. Then submit this reques
 
 ```sh
 url=http://127.0.0.1:8080
-curl -i -X PATCH "$url/api/workspaces/demo/issues/first" \
+issue="$url/api/workspaces/demo/issues/first"
+etag=$(curl -fsS -D - -o /dev/null -H "Authorization: Bearer $token" "$issue" |
+  tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: //p')
+curl -i -X PATCH "$issue" \
+  -H "If-Match: $etag" \
+  -H 'Idempotency-Key: first-issue-edit-1' \
   -H "Authorization: Bearer $token" \
   -H "Origin: $url" \
   -H 'Content-Type: application/json' \
@@ -32,9 +37,11 @@ curl -i -X PATCH "$url/api/workspaces/demo/issues/first" \
 
 The route binds `demo` and `first` from the URL, and binds `title` and `private` from the JSON body. Supplying `private: false` asks the service to make that issue public. Omitting `private` keeps its current setting. Only the workspace owner may change that setting on an existing issue. Try the same request with `"private":0` to see a field-level 422, or replace the workspace slug with one outside the token scope to see a 404 for a validly formed edit.
 
+An edit or delete requires a current strong tag. A missing tag returns 428 and a stale tag returns 412. Fetch the issue and reconcile your changes before retrying with a fresh tag. The [write correctness guide](write-correctness.md) explains durable retries.
+
 ## Follow the edit in a browser
 
-Sign in with the broker set up in the [deployment guide](deployment.md#caddy-and-broker), then open the issue from its workspace. The form submits to its HTML route. That handler checks the CSRF token before calling the issue service. On success it renders the updated editor. An invalid title causes HTTP 422 and renders the same editor with inline feedback. The full URL also loads as a page after a direct navigation or history restoration.
+Sign in with the broker set up in the [deployment guide](deployment.md#caddy-and-broker), then open the issue from its workspace. The form submits to its HTML route. That handler checks the CSRF token before calling the issue service. On success it renders the updated editor. The hidden revision detects conflicting edits and fetches the current editor for review. An invalid title causes HTTP 422 and renders the same editor with inline feedback. The full URL also loads as a page after a direct navigation or history restoration.
 
 For a reproducible browser session without external credentials, run the Chromium fixture from the bare checkout.
 

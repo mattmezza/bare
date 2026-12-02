@@ -22,7 +22,8 @@ typedef struct {
 typedef enum {
     BARE_OK, BARE_BAD_INPUT, BARE_UNAUTHENTICATED, BARE_FORBIDDEN,
     BARE_NOT_FOUND, BARE_CONFLICT, BARE_TOO_LARGE, BARE_BUSY,
-    BARE_DEADLINE, BARE_CANCELLED, BARE_IO, BARE_INVALID, BARE_INTERNAL
+    BARE_DEADLINE, BARE_CANCELLED, BARE_IO, BARE_INVALID, BARE_INTERNAL,
+    BARE_PRECONDITION_REQUIRED, BARE_PRECONDITION_FAILED
 } bare_status;
 
 typedef enum {
@@ -67,6 +68,7 @@ typedef struct {
     size_t layer_count;
     bool spool_body; /* POST, PUT or PATCH with an explicitly sized body. */
     size_t spool_max_bytes; /* Optional smaller route limit, including any multipart envelope. */
+    bool conditional_write, idempotent_write; /* Advertise write headers in OpenAPI. */
     bool binary_output; /* API route with an application/octet-stream response. */
 } bare_route;
 

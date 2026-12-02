@@ -3,6 +3,7 @@
 
 #include "bare.h"
 #include "bare_db.h"
+#include "bare_write.h"
 #include "bare_drivers.h"
 #include "bare_jobs.h"
 #include "bare_identity.h"
@@ -48,7 +49,7 @@ typedef bare_verified_identity verified_identity;
 typedef struct {
     issue_output value;
     int64_t author;
-    char workspace[41], slug[41], title[81], status[9];
+    char workspace[41], slug[41], title[81], status[9], revision[33];
 } issue_record;
 
 typedef enum { ISSUE_READ, ISSUE_WRITE, ISSUE_DELETE } issue_action;
@@ -98,10 +99,10 @@ bare_status issues_read_visible(app_state *, bare_request *, const actor *, cons
 bare_status issues_list_visible(app_state *, bare_request *, const actor *, const issue_list_input *,
                                 issue_record *, size_t capacity, size_t *count, bool *search_enabled);
 bare_status issues_update(app_state *, bare_request *, const actor *, const issue_update_input *,
-                          issue_record *);
+                          issue_record *, bare_write_result *);
 bare_status issues_create(app_state *, bare_request *, const actor *, const issue_create_input *,
-                          issue_record *);
-bare_status issues_delete(app_state *, bare_request *, const actor *, const issue_show_input *);
+                          issue_record *, bare_write_result *);
+bare_status issues_delete(app_state *, bare_request *, const actor *, const issue_show_input *, bare_write_result *);
 bare_response *issues_api_list(bare_request *);
 bare_response *issues_api_show(bare_request *);
 bare_response *issues_api_create(bare_request *);

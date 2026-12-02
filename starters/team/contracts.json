@@ -20,6 +20,7 @@
     "issue_id": {"type": "text", "max": 40, "source": "path", "format": "slug"},
     "title": {"type": "text", "max": 80, "min": 1, "nonblank": true},
     "private": {"type": "bool", "required": false},
+    "revision": {"type": "text", "max": 32, "required": false},
     "csrf": {"type": "text", "max": 64, "required": false}
   }},
   "issue_create_input": {"kind": "input", "fields": {

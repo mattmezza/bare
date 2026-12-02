@@ -41,6 +41,7 @@ nav:
       - HTTP and middleware: http.md
       - Input validation: validation.md
       - Build an issue editor: issue-editor.md
+      - Write correctness: write-correctness.md
       - Generate a workspace resource: crud.md
       - File transfers and WebSockets: connections.md
       - SQLite and jobs: storage.md

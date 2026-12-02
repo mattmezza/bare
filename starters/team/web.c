@@ -331,7 +331,7 @@ static bare_response *render_issue(bare_request *request, issue_record *issue, i
     if (issues_policy(&policy, issue)) {
         const bare_html_field fields[] = {FIELD("workspace", issue->value.workspace_id),
             FIELD("issue", issue->value.issue_id), FIELD("csrf", app_string(identity->csrf)),
-            FIELD("title", issue->value.title)};
+            FIELD("title", issue->value.title), FIELD("revision", app_string(issue->revision))};
         status = web_view(request, "edit_fields", fields, COUNT(fields), &editor);
         if (status != BARE_OK) return web_error(request, status);
     }
@@ -362,7 +362,7 @@ bare_response *web_edit(bare_request *request)
     issue_record issue;
     if (status == BARE_OK) {
         if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
-        status = issues_update(app, request, identity, &input, &issue);
+        status = issues_update(app, request, identity, &input, &issue, NULL);
     }
     if (status == BARE_OK) {
         if (bare_htmx_fragment(request)) return render_issue(request, &issue, 200, "");
@@ -370,10 +370,13 @@ bare_response *web_edit(bare_request *request)
         snprintf(path, sizeof(path), "/workspaces/%s/issues/%s", issue.workspace, issue.slug);
         return bare_htmx_redirect(request, path);
     }
-    if (status == BARE_BAD_INPUT) {
+    if (status == BARE_BAD_INPUT || status == BARE_PRECONDITION_REQUIRED ||
+        status == BARE_PRECONDITION_FAILED) {
         issue_show_input show = {bare_request_param(request, "workspace_id"), bare_request_param(request, "issue_id")};
         if (issues_read_visible(app, request, identity, &show, &issue) == BARE_OK)
-            return render_issue(request, &issue, 422, "Enter a title of 1–80 bytes.");
+            return status == BARE_BAD_INPUT ? render_issue(request, &issue, 422, "Enter a title of 1–80 bytes.")
+                : render_issue(request, &issue, status == BARE_PRECONDITION_FAILED ? 412 : 428,
+                    "This edit was based on an older copy. Review the current title before saving.");
     }
     return web_error(request, status);
 }
@@ -386,7 +389,7 @@ bare_response *web_create(bare_request *request)
     const actor *identity = bare_request_actor(request);
     if (!app_csrf(identity, input.csrf)) return web_error(request, BARE_FORBIDDEN);
     issue_record issue;
-    status = issues_create(bare_request_app_context(request), request, identity, &input, &issue);
+    status = issues_create(bare_request_app_context(request), request, identity, &input, &issue, NULL);
     if (status != BARE_OK) return web_error(request, status);
     char path[128];
     snprintf(path, sizeof(path), "/workspaces/%s/issues/%s", issue.workspace, issue.slug);

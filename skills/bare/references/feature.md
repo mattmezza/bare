@@ -29,3 +29,7 @@ Protected responses use `Cache-Control: private, no-store` automatically. Leave 
 Use `app_test_open()`, `app_test_as()` and `app_test_send()` to exercise actual app handlers from C. Select the same-workspace member, the outsider and the owner. Check denied responses and inspect the queue or captured mail after an allowed change. Verify with `bare test` and `bare test --profile api`. Run `bare demo` to seed equivalent data in `build/demo.db` for manual API calls.
 
 [Compiling fixture cases](../../../starters/team/tests.c) · [Test kit contract](../../../starters/team/testkit.h)
+
+## Protect edits and retries
+
+Read the resource and save its `ETag`. Send that value as `If-Match` on PATCH or DELETE. The HTML form carries the same revision. Return 412 for a stale copy and 428 for an absent tag. Check the revision inside the same writer transaction as current policy and the mutation. An optional `Idempotency-Key` for issue REST writes replays the success for identical input without repeating its job. Start with the [issue service](../../../starters/team/issues.c) and run `bare test` to verify the stale and replay paths.

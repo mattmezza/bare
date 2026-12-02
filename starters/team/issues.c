@@ -2,6 +2,8 @@
 #include "workspace_controls.h"
 
 #include <stdio.h>
+#include <stdlib.h>
+#include <inttypes.h>
 #include <string.h>
 
 bool issues_policy(const issue_policy *policy, const issue_record *issue)
@@ -27,6 +29,7 @@ static bare_status read_issue(const bare_row *row, void *argument)
     if (status == BARE_OK) status = app_copy_column(row, 1, record->slug, sizeof(record->slug));
     if (status == BARE_OK) status = app_copy_column(row, 2, record->title, sizeof(record->title));
     if (status == BARE_OK) status = app_copy_column(row, 3, record->status, sizeof(record->status));
+    if (status == BARE_OK) status = app_copy_column(row, 7, record->revision, sizeof(record->revision));
     if (status != BARE_OK) return status;
     record->author = bare_row_get(row, 4).i64;
     record->value = (issue_output){.workspace_id = app_string(record->workspace),
@@ -42,7 +45,7 @@ static bare_status fetch_issue(bare_tx *tx, bare_str workspace, bare_str slug,
     *issue = (issue_record){0};
     const bare_value values[] = {bare_text(workspace), bare_text(slug)};
     bare_status status = bare_tx_query(tx,
-        "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
+        "SELECT workspace,slug,title,status,author_id,private,priority,revision FROM issues"
         " WHERE workspace=?1 AND slug=?2", values, 2, read_issue, issue);
     if (status != BARE_OK) return status;
     issue_action action = policy->action;
@@ -107,7 +110,7 @@ static bare_status search_issues(bare_tx *tx, issue_list *list, const bare_value
     const bare_value values[] = {filters[0], filters[1], filters[2], filters[3], filters[4], filters[5],
                                   bare_text((bare_str){phrase, length})};
 #define SEARCH_SELECT \
-    "SELECT i.workspace,i.slug,i.title,i.status,i.author_id,i.private,i.priority" \
+    "SELECT i.workspace,i.slug,i.title,i.status,i.author_id,i.private,i.priority,i.revision" \
     " FROM issue_search JOIN issues i ON i.rowid=issue_search.rowid" \
     " WHERE issue_search MATCH ?7 AND i.workspace=?1 AND (i.private=0 OR i.author_id=?2 OR ?3=1)" \
     " AND (?5='' OR i.status=?5)"
@@ -137,10 +140,10 @@ static bare_status list_tx(bare_tx *tx, void *context)
         bare_i64((int64_t)list->limit)};
     if (input->has_q) return search_issues(tx, list, values);
     const char *sql = app_equals(input->sort, "-slug") ?
-        "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
+        "SELECT workspace,slug,title,status,author_id,private,priority,revision FROM issues"
         " WHERE workspace=?1 AND (private=0 OR author_id=?2 OR ?3=1)"
         " AND (?4='' OR slug<?4) AND (?5='' OR status=?5) ORDER BY slug DESC LIMIT ?6" :
-        "SELECT workspace,slug,title,status,author_id,private,priority FROM issues"
+        "SELECT workspace,slug,title,status,author_id,private,priority,revision FROM issues"
         " WHERE workspace=?1 AND (private=0 OR author_id=?2 OR ?3=1)"
         " AND slug>?4 AND (?5='' OR status=?5) ORDER BY slug LIMIT ?6";
     return bare_tx_query(tx, sql, values, 6, read_list_row, list);
@@ -165,8 +168,11 @@ bare_status issues_list_visible(app_state *app, bare_request *request, const act
 typedef struct {
     app_state *app;
     const actor *identity;
-    bare_str workspace, slug, title;
+    bare_request *request;
+    bare_str workspace, slug, title, revision;
     issue_record *issue;
+    bare_write_result *receipt;
+    issue_policy policy;
     bool privacy, change_privacy, create, remove;
 } issue_change;
 
@@ -196,18 +202,26 @@ static bare_status enqueue_webhook(bare_tx *tx, const issue_change *change)
     });
 }
 
-static bare_status change_tx(bare_tx *tx, void *context)
+static bare_status authorize_change(bare_tx *tx, issue_change *change)
+{
+    bare_status status = fetch_issue(tx, change->workspace, change->slug, &change->policy, change->issue);
+    if (status == BARE_OK && change->change_privacy &&
+        change->privacy != change->issue->value.private && change->policy.role != ROLE_OWNER)
+        return BARE_FORBIDDEN;
+    return status;
+}
+
+static bare_status apply_change(bare_tx *tx, void *context, bare_write_result *receipt)
 {
     issue_change *change = context;
-    issue_policy policy = {.actor = *change->identity, .workspace = change->workspace,
-                           .action = change->remove ? ISSUE_DELETE : ISSUE_WRITE};
-    bare_status status = app_membership(tx, change->identity, change->workspace, &policy.role);
-    if (status != BARE_OK) return status;
+    bare_status status;
     if (!change->create) {
-        status = fetch_issue(tx, change->workspace, change->slug, &policy, change->issue);
+        status = authorize_change(tx, change);
         if (status != BARE_OK) return status;
-        if (change->change_privacy && change->privacy != change->issue->value.private &&
-            policy.role != ROLE_OWNER) return BARE_FORBIDDEN;
+        bare_str current = app_string(change->issue->revision);
+        status = change->identity->api ? bare_if_match(change->request, current)
+                                       : bare_revision_match(change->revision, current);
+        if (status != BARE_OK) return status;
     }
     const bare_value values[] = {bare_text(change->workspace), bare_text(change->slug),
         bare_text(change->title), bare_i64(change->privacy), bare_i64(change->identity->user_id),
@@ -229,10 +243,49 @@ static bare_status change_tx(bare_tx *tx, void *context)
     if (status != BARE_OK) return status;
     status = enqueue_change(tx, change);
     if (status == BARE_OK && !change->remove) {
-        policy.action = ISSUE_READ;
-        status = fetch_issue(tx, change->workspace, change->slug, &policy, change->issue);
+        change->policy.action = ISSUE_READ;
+        status = fetch_issue(tx, change->workspace, change->slug, &change->policy, change->issue);
     }
-    return status == BARE_OK ? enqueue_webhook(tx, change) : status;
+    if (status == BARE_OK) status = enqueue_webhook(tx, change);
+    if (status != BARE_OK || !receipt || change->remove) return status;
+    size_t length = 0;
+    char *json = bare_json_encode(&issue_output_spec, &change->issue->value, &length);
+    if (!json || length > sizeof(receipt->bytes) - 32) status = BARE_INTERNAL;
+    if (status == BARE_OK) {
+        memcpy(receipt->bytes, change->issue->revision, 32);
+        memcpy(receipt->bytes + 32, json, length);
+        receipt->length = 32 + length;
+    }
+    free(json);
+    return status;
+}
+
+static bare_status change_tx(bare_tx *tx, void *context)
+{
+    issue_change *change = context;
+    change->policy = (issue_policy){.actor = *change->identity, .workspace = change->workspace,
+        .action = change->remove ? ISSUE_DELETE : ISSUE_WRITE};
+    bare_status status = app_membership(tx, change->identity, change->workspace, &change->policy.role);
+    if (status != BARE_OK) return status;
+    bare_str key = change->receipt ? bare_request_header(change->request, "Idempotency-Key") : (bare_str){0};
+    if (!key.data) return apply_change(tx, change, NULL);
+    char scope[80];
+    snprintf(scope, sizeof(scope), "issues/%.*s/%" PRId64, (int)change->workspace.len,
+             change->workspace.data, change->identity->user_id);
+    unsigned char fingerprint[BARE_FINGERPRINT_BYTES];
+    status = bare_write_fingerprint(change->request, fingerprint);
+    if (status != BARE_OK) return status;
+    const bare_idempotency options = {.scope = app_string(scope), .key = key, .fingerprint = fingerprint,
+        .now = app_now(change->app), .ttl_seconds = 86400};
+    status = bare_idempotent_write(tx, &options, apply_change, change, change->receipt);
+    if (status != BARE_OK || !change->receipt->replayed || change->remove) return status;
+    /* A replay must also be allowed to disclose the original snapshot. */
+    change->policy.action = change->create ? ISSUE_READ : ISSUE_WRITE;
+    status = authorize_change(tx, change);
+    if (status != BARE_OK) return status;
+    /* Do not replay a previously private record after it is replaced. */
+    return change->receipt->length > 32 &&
+           !memcmp(change->issue->revision, change->receipt->bytes, 32) ? BARE_OK : BARE_CONFLICT;
 }
 
 static bool title_controls_allowed(bare_str title)
@@ -248,36 +301,38 @@ static bare_status change_issue(bare_request *request, issue_change *change)
 {
     if (!change->identity || !app_slug(change->workspace) || !app_slug(change->slug))
         return BARE_NOT_FOUND;
+    change->request = request;
+    if (change->receipt) *change->receipt = (bare_write_result){0};
     return bare_db_write(change->app->db, request, change_tx, change);
 }
 
 bare_status issues_update(app_state *app, bare_request *request, const actor *identity,
-                          const issue_update_input *input, issue_record *issue)
+                          const issue_update_input *input, issue_record *issue, bare_write_result *receipt)
 {
     if (issue_update_input_validate(input, NULL) != BARE_OK || !title_controls_allowed(input->title))
         return BARE_BAD_INPUT;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
-        .slug = input->issue_id, .title = input->title, .issue = issue,
-        .privacy = input->private, .change_privacy = input->has_private};
+        .slug = input->issue_id, .title = input->title, .issue = issue, .receipt = receipt,
+        .revision = input->revision, .privacy = input->private, .change_privacy = input->has_private};
     return change_issue(request, &change);
 }
 
 bare_status issues_create(app_state *app, bare_request *request, const actor *identity,
-                          const issue_create_input *input, issue_record *issue)
+                          const issue_create_input *input, issue_record *issue, bare_write_result *receipt)
 {
     if (issue_create_input_validate(input, NULL) != BARE_OK || !title_controls_allowed(input->title))
         return BARE_BAD_INPUT;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
-        .slug = input->issue_id, .title = input->title, .issue = issue,
+        .slug = input->issue_id, .title = input->title, .issue = issue, .receipt = receipt,
         .privacy = input->has_private && input->private, .create = true};
     return change_issue(request, &change);
 }
 
 bare_status issues_delete(app_state *app, bare_request *request, const actor *identity,
-                          const issue_show_input *input)
+                          const issue_show_input *input, bare_write_result *receipt)
 {
     issue_record issue;
     issue_change change = {.app = app, .identity = identity, .workspace = input->workspace_id,
-        .slug = input->issue_id, .issue = &issue, .remove = true};
+        .slug = input->issue_id, .issue = &issue, .remove = true, .receipt = receipt};
     return change_issue(request, &change);
 }

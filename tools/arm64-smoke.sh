@@ -18,7 +18,9 @@ docker run --rm --platform linux/amd64 --mount "type=bind,src=$output,dst=/artif
     curl --max-time 4 -fsS -H "Authorization: Bearer $token" -H "Origin: http://127.0.0.1:8080" \
         -H "Content-Type: application/json" -d "{\"issue_id\":\"arm\",\"title\":\"ARM SQLite\"}" \
         http://127.0.0.1:8080/api/workspaces/acme/issues
-    curl --max-time 4 -fsS -X PATCH -H "Authorization: Bearer $token" -H "Origin: http://127.0.0.1:8080" \
+    etag=$(curl --max-time 4 -fsS -D - -o /dev/null -H "Authorization: Bearer $token" \
+        http://127.0.0.1:8080/api/workspaces/acme/issues/arm | tr -d "\r" | sed -n "s/^[Ee][Tt][Aa][Gg]: //p")
+    curl --max-time 4 -fsS -X PATCH -H "If-Match: $etag" -H "Authorization: Bearer $token" -H "Origin: http://127.0.0.1:8080" \
         -H "Content-Type: application/json" -d "{\"title\":\"ARM write verified\"}" \
         http://127.0.0.1:8080/api/workspaces/acme/issues/arm
     printf "\n"

@@ -130,9 +130,19 @@ try {
   assert.equal((await invalid).status(), 422);
   await page.getByRole('alert').getByText('Enter a title', { exact: false }).waitFor();
 
+  const stale = await context.newPage();
+  await stale.goto(page.url());
+  await stale.getByLabel('Title').fill('Stale draft');
   await page.getByLabel('Title').fill('Updated <title>');
   await page.getByRole('button', { name: 'Save issue' }).click();
   await page.getByRole('heading', { name: 'Updated <title>' }).waitFor();
+  const staleReply = stale.waitForResponse(response => response.request().method() === 'POST' &&
+    response.url().endsWith('/issues/mine'));
+  await stale.getByRole('button', { name: 'Save issue' }).click();
+  assert.equal((await staleReply).status(), 412);
+  await stale.getByRole('alert').getByText('Review the current title', { exact: false }).waitFor();
+  await stale.getByRole('heading', { name: 'Updated <title>' }).waitFor();
+  await stale.close();
   assert.equal(await page.locator('#issue-editor').count(), 1);
   await page.getByRole('link', { name: 'Workspaces' }).click();
   await page.waitForURL(`${base}/`);

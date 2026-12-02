@@ -167,7 +167,8 @@ bool bare_add_request_header(bare_request *request, const char *name, const char
     }
     if (!strcasecmp(name, "Host") || !strcasecmp(name, "Origin") ||
         !strcasecmp(name, "Authorization") || !strcasecmp(name, "Content-Type") ||
-        !strcasecmp(name, "Cookie")) {
+        !strcasecmp(name, "Cookie") || !strcasecmp(name, "If-Match") ||
+        !strcasecmp(name, "Idempotency-Key")) {
         if (bare_request_header(request, name).data) {
             return false;
         }
@@ -410,7 +411,7 @@ bool bare_request_cancelled(const bare_request *request)
 
 int bare_status_http(bare_status status)
 {
-    static const int codes[] = {200, 422, 401, 403, 404, 409, 413, 503, 504, 503, 500, 500, 500};
+    static const int codes[] = {200, 422, 401, 403, 404, 409, 413, 503, 504, 503, 500, 500, 500, 428, 412};
     return (unsigned)status < sizeof(codes) / sizeof(*codes) ? codes[status] : 500;
 }
 

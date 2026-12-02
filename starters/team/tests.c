@@ -71,6 +71,38 @@ static void expect_body(bare_test_response response, const char *text)
     bare_test_response_destroy(&response);
 }
 
+static void read_etag(const bare_app *app, const char *path, const bare_header *headers, char tag[35])
+{
+    bare_test_response response = request(app, BARE_GET, path, headers, 2, NULL, 200);
+    bare_str etag = bare_test_header(&response, "ETag");
+    assert(etag.len == 34);
+    memcpy(tag, etag.data, etag.len);
+    tag[etag.len] = 0;
+    bare_test_response_destroy(&response);
+}
+
+static void write_safety(app_state *state, const bare_app *app, const bare_header *base)
+{
+    const char *path = "/api/workspaces/acme/issues/private-draft";
+    const char *input = "{\"title\":\"Updated\"}";
+    char tag[35];
+    bare_header headers[] = {base[0], base[1], {"If-Match", tag}, {"Idempotency-Key", "edit-1"}};
+    read_etag(app, path, headers, tag);
+    int64_t jobs = number(state->db, "SELECT count(*) FROM bare_jobs");
+    expect_body(request(app, BARE_PATCH, path, headers, 2, input, 428), NULL);
+    bare_test_response first = request(app, BARE_PATCH, path, headers, 4, input, 200);
+    bare_test_response replay = request(app, BARE_PATCH, path, headers, 4, input, 200);
+    assert(app_equals(bare_test_header(&replay, "Idempotency-Replayed"), "true"));
+    assert(first.body.len == replay.body.len && !memcmp(first.body.data, replay.body.data, first.body.len));
+    assert(!app_equals(bare_test_header(&replay, "ETag"), tag));
+    expect_body(first, "Updated");
+    expect_body(replay, "Updated");
+    expect_body(request(app, BARE_PATCH, path, headers, 4, "{\"title\":\"Different\"}", 409), NULL);
+    expect_body(request(app, BARE_PATCH, path, headers, 3, input, 412), NULL);
+    assert(number(state->db, "SELECT count(*) FROM bare_jobs") == jobs + 1);
+    assert(number(state->db, "SELECT count(*) FROM bare_idempotency") == 1);
+}
+
 static bare_status record_token(const bare_row *row, void *context)
 {
     assert(bare_row_get(row, 1).i64 > 0);
@@ -252,8 +284,11 @@ static void browser_cases(app_state *state, const bare_app *app, const char *mem
     const char *csrf = strstr(response.body.data, "name=\"csrf\" value=\"");
     assert(csrf);
     csrf += strlen("name=\"csrf\" value=\"");
-    char form[180];
-    snprintf(form, sizeof(form), "csrf=%.64s&title=Escaped+%%3Ctag%%3E", csrf);
+    const char *revision = strstr(response.body.data, "name=\"revision\" value=\"");
+    assert(revision);
+    revision += strlen("name=\"revision\" value=\"");
+    char form[200];
+    snprintf(form, sizeof(form), "csrf=%.64s&revision=%.32s&title=Escaped+%%3Ctag%%3E", csrf, revision);
     bare_test_response_destroy(&response);
     bare_header partial[] = {owner_headers[0], {"Content-Type", "application/x-www-form-urlencoded"},
         {"HX-Request", "true"}, {"HX-Request-Type", "partial"}};
@@ -261,6 +296,8 @@ static void browser_cases(app_state *state, const bare_app *app, const char *mem
     assert(!strstr(response.body.data, "<!doctype html>"));
     assert(bare_test_header(&response, "Vary").data);
     expect_body(response, "Escaped &lt;tag&gt;");
+    expect_body(request(app, BARE_POST, "/workspaces/acme/issues/private-draft", partial, 4, form, 412),
+                "Review the current title");
     char *end = strstr(form, "&title=");
     assert(end);
     end[strlen("&title=")] = '\0';
@@ -294,8 +331,12 @@ static void app_testkit_cases(void)
     expect_body(response, NULL);
     assert(app_test_pending(&test, BARE_STR("issue_changed"), &job) == BARE_NOT_FOUND);
     assert(app_test_as(&test, TEST_OWNER, TEST_API) == BARE_OK);
-    assert(app_test_send(&test, BARE_PATCH, path, BARE_STR("{\"title\":\"Ready\"}"), &response) == BARE_OK &&
-           response.code == 200);
+    const bare_header authorization[] = {{"Authorization", test.credential}, {"Content-Type", "application/json"}};
+    char tag[35];
+    read_etag(&test.routes, path, authorization, tag);
+    const bare_header match = {"If-Match", tag};
+    assert(app_test_send_with_header(&test, BARE_PATCH, path, BARE_STR("{\"title\":\"Ready\"}"), match,
+                                     &response) == BARE_OK && response.code == 200);
     expect_body(response, "Ready");
     assert(app_test_pending(&test, BARE_STR("issue_changed"), &job) == BARE_OK && !strcmp(job.locale, "de"));
     assert(app_test_run_job(&test) == BARE_OK);
@@ -463,7 +504,7 @@ int main(int argc, char **argv)
     browser_cases(&state, &app, member_session, owner_session);
 #endif
     validation_cases(&app, authorized);
-    expect_body(request(&app, BARE_PATCH, private_path, authorized, 2, "{\"title\":\"Updated\"}", 200), "Updated");
+    write_safety(&state, &app, authorized);
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Confidential", authorized, 2, NULL, 200), "[]");
     expect_body(request(&app, BARE_GET, "/api/workspaces/acme/issues?q=Updated", authorized, 2, NULL, 200), "private-draft");
     expect_body(request(&app, BARE_POST, "/api/workspaces/acme/issues", member, 2,

@@ -1,6 +1,7 @@
 <form class="grid gap-3" method="post" action="/workspaces/{{workspace}}/issues/{{issue}}"
       hx-post="/workspaces/{{workspace}}/issues/{{issue}}" hx-target="#issue-editor" hx-swap="outerHTML">
   <input type="hidden" name="csrf" value="{{csrf}}">
+  <input type="hidden" name="revision" value="{{revision}}">
   <label class="grid gap-1 font-medium">Title
     <input class="rounded border border-slate-300 px-3 py-2" name="title" value="{{title}}" maxlength="80" required>
   </label>

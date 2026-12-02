@@ -26,6 +26,8 @@ bare_status app_test_as(app_test *, app_test_actor, app_test_channel);
 /* Sends through the real application dispatch path. The caller destroys out.
  * Body encodes JSON (API) or urlencoded form (browser), as in the actual app. */
 bare_status app_test_send(app_test *, bare_method, const char *path, bare_str body, bare_test_response *out);
+bare_status app_test_send_with_header(app_test *, bare_method, const char *path, bare_str body,
+                                       bare_header extra, bare_test_response *out);
 bare_status app_test_pending(app_test *, bare_str kind, bare_job *out);
 bare_status app_test_run_job(app_test *);
 /* Copies one captured message into caller storage, including a terminating NUL. */

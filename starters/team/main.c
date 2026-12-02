@@ -45,7 +45,7 @@ static const char *status_name(bare_status status)
 {
     static const char *const names[] = {"ok", "invalid input", "authentication required", "forbidden",
         "not found", "conflict or migration history mismatch", "limit exceeded", "busy",
-        "deadline expired", "cancelled", "I/O failure", "invalid configuration or statement", "internal error"};
+        "deadline expired", "cancelled", "I/O failure", "invalid configuration or statement", "internal error", "precondition required", "stale revision"};
     return (unsigned)status < sizeof(names) / sizeof(*names) ? names[status] : "unknown error";
 }
 

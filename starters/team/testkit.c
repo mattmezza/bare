@@ -149,16 +149,22 @@ bare_status app_test_as(app_test *test, app_test_actor actor, app_test_channel c
     return status;
 }
 
-bare_status app_test_send(app_test *test, bare_method method, const char *path, bare_str body, bare_test_response *out)
+bare_status app_test_send_with_header(app_test *test, bare_method method, const char *path, bare_str body,
+                                       bare_header extra, bare_test_response *out)
 {
     if (!test || !test->app.db) return BARE_INVALID;
     bool api = test->channel == TEST_API;
-    const bare_header headers[] = {
-        {"Content-Type", api ? "application/json" : "application/x-www-form-urlencoded"},
-        {api ? "Authorization" : "Cookie", test->credential},
-    };
+    bare_header headers[3] = {{"Content-Type", api ? "application/json" : "application/x-www-form-urlencoded"}};
+    size_t count = 1;
+    if (test->credential[0]) headers[count++] = (bare_header){api ? "Authorization" : "Cookie", test->credential};
+    if (extra.name) headers[count++] = extra;
     return bare_test_request(&test->routes, &(bare_test_input){.method = method, .target = path, .body = body,
-        .headers = headers, .header_count = test->credential[0] ? 2 : 1}, out);
+        .headers = headers, .header_count = count}, out);
+}
+
+bare_status app_test_send(app_test *test, bare_method method, const char *path, bare_str body, bare_test_response *out)
+{
+    return app_test_send_with_header(test, method, path, body, (bare_header){0}, out);
 }
 
 typedef struct { bare_str kind; bare_job *job; } job_sample;

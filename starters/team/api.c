@@ -7,6 +7,24 @@ static bare_response *input_error(bare_request *request, bare_status status,
                                     : bare_error(request, status);
 }
 
+static bare_response *issue_reply(bare_request *request, const issue_record *issue,
+                                  const bare_write_result *receipt)
+{
+    bare_str revision = app_string(issue->revision);
+    bare_response *response;
+    if (receipt && receipt->length > 32) {
+        revision = (bare_str){receipt->bytes, 32};
+        response = bare_reply(request, 200, "application/json",
+            (bare_str){receipt->bytes + 32, receipt->length - 32});
+    } else {
+        response = bare_json(request, &issue_output_spec, &issue->value);
+    }
+    if (bare_response_revision(response, revision) != BARE_OK ||
+        (receipt && receipt->replayed && bare_response_header(response, "Idempotency-Replayed", "true") != BARE_OK))
+        return bare_error(request, BARE_INTERNAL);
+    return response;
+}
+
 bare_response *issues_api_show(bare_request *request)
 {
     issue_show_input input;
@@ -16,7 +34,7 @@ bare_response *issues_api_show(bare_request *request)
     issue_record issue;
     status = issues_read_visible(bare_request_app_context(request), request,
                                  bare_request_actor(request), &input, &issue);
-    return status == BARE_OK ? bare_json(request, &issue_output_spec, &issue.value)
+    return status == BARE_OK ? issue_reply(request, &issue, NULL)
                              : bare_error(request, status);
 }
 
@@ -45,9 +63,10 @@ bare_response *issues_api_update(bare_request *request)
     issue_update_input input = {.workspace_id = body.workspace_id, .issue_id = body.issue_id,
         .title = body.title, .private = body.private, .has_private = body.has_private};
     issue_record issue;
+    bare_write_result receipt;
     status = issues_update(bare_request_app_context(request), request,
-                           bare_request_actor(request), &input, &issue);
-    return status == BARE_OK ? bare_json(request, &issue_output_spec, &issue.value)
+                           bare_request_actor(request), &input, &issue, &receipt);
+    return status == BARE_OK ? issue_reply(request, &issue, &receipt)
                              : bare_error(request, status);
 }
 
@@ -60,9 +79,10 @@ bare_response *issues_api_create(bare_request *request)
     issue_create_input input = {.workspace_id = body.workspace_id, .issue_id = body.issue_id,
         .title = body.title, .private = body.private, .has_private = body.has_private};
     issue_record issue;
+    bare_write_result receipt;
     status = issues_create(bare_request_app_context(request), request,
-                           bare_request_actor(request), &input, &issue);
-    return status == BARE_OK ? bare_json(request, &issue_output_spec, &issue.value)
+                           bare_request_actor(request), &input, &issue, &receipt);
+    return status == BARE_OK ? issue_reply(request, &issue, &receipt)
                              : bare_error(request, status);
 }
 
@@ -72,9 +92,13 @@ bare_response *issues_api_delete(bare_request *request)
     bare_validation errors;
     bare_status status = issue_show_input_bind_checked(request, &input, &errors);
     if (status != BARE_OK) return input_error(request, status, &errors);
+    bare_write_result receipt;
     status = issues_delete(bare_request_app_context(request), request,
-                           bare_request_actor(request), &input);
+                           bare_request_actor(request), &input, &receipt);
     health_output output = {.status = BARE_STR("deleted")};
-    return status == BARE_OK ? bare_json(request, &health_output_spec, &output)
-                             : bare_error(request, status);
+    if (status != BARE_OK) return bare_error(request, status);
+    bare_response *response = bare_json(request, &health_output_spec, &output);
+    if (receipt.replayed && bare_response_header(response, "Idempotency-Replayed", "true") != BARE_OK)
+        return bare_error(request, BARE_INTERNAL);
+    return response;
 }
