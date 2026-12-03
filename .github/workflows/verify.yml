@@ -19,6 +19,27 @@ jobs:
           node-version: "24"
       - run: sudo apt-get update && sudo apt-get install -y libssl-dev clang cmake patch
       - run: make -j4 CC=${{ matrix.cc }} test
+      - name: Scaffold and test the lightweight starters
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          set -eu
+          export PATH="$PWD/build:$PATH"
+          export BARE_LIB_DIR="$PWD/build/starter-api"
+          bare new "$RUNNER_TEMP/minimal"
+          bare new "$RUNNER_TEMP/rest" --starter rest-api
+          mkdir "$RUNNER_TEMP/no-node"
+          printf '#!/bin/sh\nexit 127\n' > "$RUNNER_TEMP/no-node/npm"
+          cp "$RUNNER_TEMP/no-node/npm" "$RUNNER_TEMP/no-node/node"
+          chmod +x "$RUNNER_TEMP"/no-node/*
+          export PATH="$RUNNER_TEMP/no-node:$PATH"
+          for project in minimal rest; do
+            cd "$RUNNER_TEMP/$project"
+            bare test
+            ./build/app version --json | jq -e --arg project "$project" \
+              '(.html | not) and .starter == (if $project == "rest" then "rest-api" else $project end)'
+            ! nm ./build/app | grep -q ' bare_html'
+          done
       - name: Exercise project workflows
         env:
           CC: ${{ matrix.cc }}
@@ -65,6 +86,7 @@ jobs:
           make -C "$RUNNER_TEMP/issues" -j4 TESTING=1 all
           node tools/browser/crud.mjs "$RUNNER_TEMP/issues/build/app"
           node tools/browser/dev.mjs
+          BARE_LIB_DIR="$PWD/build" node tools/browser/webmaster.mjs
 
   sanitizers:
     runs-on: ubuntu-24.04
@@ -140,6 +162,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: tools/static.sh starters/team
+      - name: Build and boot a static minimal app
+        if: matrix.arch == 'amd64'
+        run: |
+          make cli
+          build/bare new "$RUNNER_TEMP/hello"
+          tools/static.sh "$RUNNER_TEMP/hello"
+          "$RUNNER_TEMP/hello/build/static/app" version --json | jq -e '.starter == "minimal" and (.html | not)'
+          app="$RUNNER_TEMP/hello/build/static/app"
+          BARE_LISTEN=127.0.0.1:0 "$app" serve > "$RUNNER_TEMP/hello.log" &
+          server=$!
+          trap 'kill "$server"; wait "$server"' EXIT
+          for attempt in {1..30}; do
+            url=$(sed -n 's/^listening //p' "$RUNNER_TEMP/hello.log")
+            if [ -n "$url" ]; then break; fi
+            sleep 0.1
+          done
+          test "$(curl -fsS "$url/")" = 'Hello from bare'
       - run: python3 tools/mail_smoke.py starters/team/build/static/app
       - run: tools/scratch-smoke.sh
       - name: Static team memory budget

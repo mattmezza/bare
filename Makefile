@@ -37,8 +37,9 @@ ifneq ($(PROFILE),api)
 LIB_OBJECTS += $(BUILD)/html/render.o
 endif
 
-.PHONY: all check test clean cache-example http-client-example
+.PHONY: all cli check test clean cache-example http-client-example
 all: $(BUILD)/libbare.a $(BUILD)/embedded $(BUILD)/bare
+cli: $(BUILD)/bare
 
 $(BUILD):
 	mkdir -p $@

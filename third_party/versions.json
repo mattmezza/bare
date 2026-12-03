@@ -51,5 +51,14 @@
     "files": {
       "COPYING": "wslay-release-1.1.1/COPYING"
     }
+  },
+  "alpine": {
+    "version": "3.17.6",
+    "url": "https://registry.npmjs.org/@alpinejs/csp/-/csp-3.17.6.tgz",
+    "sha256": "b15aa0c44fef72a1caa3e796c76d57055399b04bd7b50003ed3aa1bfd9937f2b",
+    "files": {
+      "alpine.js": "package/dist/cdn.min.js",
+      "package.json": "package/package.json"
+    }
   }
 }

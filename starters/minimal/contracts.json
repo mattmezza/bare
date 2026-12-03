@@ -1,0 +1,4 @@
+{
+  "empty_input": {"kind": "input", "fields": {}},
+  "health_output": {"kind": "output", "fields": {"status": {"type": "text", "max": 16}}}
+}

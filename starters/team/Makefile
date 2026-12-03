@@ -35,7 +35,7 @@ ifneq ($(PROFILE),native)
 $(error DEV=1 requires the native profile)
 endif
 SOURCES += dev.c
-override CPPFLAGS += -DBARE_DEV
+override CPPFLAGS += -DBARE_DEV -I$(BARE_HOME)/tools/scaffolds/reload
 endif
 ifeq ($(TESTING),1)
 ifeq ($(PROFILE),static)
@@ -93,6 +93,9 @@ $(BUILD)/app.css: $(BUILD)/templates.list assets/app.css $(TEMPLATES) $(TAILWIND
 
 $(BUILD)/assets.gen.c: $(BUILD)/templates.list $(TEMPLATES) $(BARE_HOME)/tools/embed.py $(BUILD)/app.css $(BUILD)/htmx/.sha256
 	$(PYTHON) $(BARE_HOME)/tools/embed.py $@ --templates templates --feature-templates features --css $(BUILD)/app.css --htmx $(BUILD)/htmx/htmx.js
+
+$(BUILD)/dev.o: $(BARE_HOME)/tools/scaffolds/reload/dev.c $(BUILD)/contracts.gen.h $(BUILD)/configuration
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/%.o: %.c $(BUILD)/contracts.gen.h $(BUILD)/configuration
 	@mkdir -p $(@D)

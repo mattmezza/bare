@@ -1,0 +1,15 @@
+{
+  "empty_input": {"kind": "input", "fields": {}},
+  "health_output": {"kind": "output", "fields": {"status": {"type": "text", "max": 16}}},
+  "note_lookup": {"kind": "input", "fields": {
+    "id": {"type": "text", "source": "path", "max": 40, "format": "slug"}
+  }},
+  "note_write": {"kind": "input", "fields": {
+    "id": {"type": "text", "source": "path", "max": 40, "format": "slug"},
+    "title": {"type": "text", "max": 80, "nonblank": true}
+  }},
+  "note_view": {"kind": "output", "fields": {
+    "id": {"type": "text", "max": 40},
+    "title": {"type": "text", "max": 80}
+  }}
+}

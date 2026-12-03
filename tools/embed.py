@@ -65,7 +65,7 @@ def template_paths(folder, features):
     return entries
 
 
-def web(folder, css, htmx, features, file_script):
+def web(folder, css, htmx, features, file_script, alpine):
     lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
     entries = template_paths(folder, features)
     for index, path in enumerate(entries):
@@ -77,6 +77,12 @@ def web(folder, css, htmx, features, file_script):
     assets = [("app_css", css), ("app_htmx", htmx)]
     if file_script:
         assets.append(("app_file_script", file_script))
+    if alpine:
+        version = json.loads((alpine / "package.json").read_text())["version"]
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+            raise SystemExit(f"{alpine}: invalid Alpine version")
+        assets.append(("app_alpine", alpine / "alpine.js"))
+        lines.append(f'const char app_alpine_version[] = "{version}";')
     for name, path in assets:
         lines.extend(data_array(f"{name}_bytes", path))
         lines.append(f"const bare_str {name} = {{.data = {name}_bytes, .len = sizeof({name}_bytes) - 1}};")
@@ -131,10 +137,11 @@ def main():
     parser.add_argument("--css", type=Path)
     parser.add_argument("--htmx", type=Path)
     parser.add_argument("--file-script", type=Path)
+    parser.add_argument("--alpine", type=Path)
     args = parser.parse_args()
     result = (migrations(args.migrations) if args.migrations else
               mail(args.mail) if args.mail else
-              web(args.templates, args.css, args.htmx, args.feature_templates, args.file_script))
+              web(args.templates, args.css, args.htmx, args.feature_templates, args.file_script, args.alpine))
     args.output.write_text("/* Generated. Edit the source assets. */\n" + "\n".join(result) + "\n")
 
 

@@ -17,6 +17,12 @@ import urllib.request
 FILE = Path(__file__).resolve()
 ROOT = FILE.parents[1]
 VERSION = "0.7.1"
+STARTERS = {
+    "minimal": "a small C server and a route test (default)",
+    "rest-api": "typed JSON, bearer authentication, SQLite, and OpenAPI",
+    "webmaster": "HTML, htmx, SQLite, Tailwind, and Alpine",
+    "team": "the issue tracker with sign-in, workspaces, and jobs",
+}
 
 
 def invoke(*args, cwd=None, env=None, stdout=None):
@@ -32,12 +38,18 @@ def make(folder, out, *targets, profile="native", extra=(), stdout=None):
 def scaffold(path, starter):
     if path.exists():
         raise SystemExit(f"{path}: destination already exists")
-    shutil.copytree(ROOT / "starters" / starter, path, ignore=shutil.ignore_patterns("build", "*.db*"))
+    ignore = shutil.ignore_patterns("build", "*.db*")
+    source = ROOT / "starters"
+    if starter in ("rest-api", "webmaster"):
+        shutil.copytree(source / "minimal", path, ignore=ignore)
+        shutil.copytree(source / starter, path, ignore=ignore, dirs_exist_ok=True)
+    else:
+        shutil.copytree(source / starter, path, ignore=ignore)
     makefile = path / "Makefile"
     makefile.write_text(makefile.read_text().replace("BARE_HOME ?= ../..", f"BARE_HOME ?= {ROOT}", 1))
     (path / ".gitignore").write_text("/build/\n/*.db*\n/mail/\n/files/\n/exports/\n")
     install_skill(path)
-    print(f"Created {path}. Run 'cd {path} && bare test'.")
+    print(f"Created {path} from {starter}. Run 'cd {shlex.quote(str(path))} && bare test'.")
 
 
 def install_skill(path):
@@ -45,8 +57,9 @@ def install_skill(path):
     if skills.exists():
         raise SystemExit(f"{skills}: skill already exists")
     shutil.copytree(ROOT / "skills/bare", skills)
+    team_source = f"{ROOT}/starters/team/" if (path / "starter.mk").is_file() else "../../../../"
     for recipe in (skills / "references").glob("*.md"):
-        body = recipe.read_text().replace("../../../starters/team/", "../../../../")
+        body = recipe.read_text().replace("../../../starters/team/", team_source)
         for directory in ("config", "examples", "docs", "include", "tools", "tests"):
             body = body.replace(f"../../../{directory}/", f"{ROOT}/{directory}/")
         recipe.write_text(body)
@@ -57,8 +70,6 @@ def project():
     current = Path.cwd()
     if (current / "contracts.json").is_file() and (current / "Makefile").is_file():
         return current
-    if current == ROOT:
-        return ROOT / "starters/team"
     raise SystemExit("Run this command in a bare project containing contracts.json and Makefile.")
 
 
@@ -75,13 +86,13 @@ def fingerprint(files):
 
 def changes(folder):
     return (
-        fingerprint([*folder.glob("*.c"), *folder.glob("*.h"), folder / "Makefile",
+        fingerprint([*folder.glob("*.c"), *folder.glob("*.h"), folder / "Makefile", folder / "starter.mk",
                      *folder.glob("features/**/*.c"), *folder.glob("features/**/*.h"),
                      *folder.glob("features/**/*.inc"),
                      *folder.glob("mail_templates/*/*/*"),
                      *folder.glob("assets/*.js"),
                      folder / "contracts.json", *ROOT.glob("src/**/*.c"), *ROOT.glob("src/**/*.h"),
-                     *ROOT.glob("include/*.h")]),
+                     *ROOT.glob("include/*.h"), *ROOT.glob("tools/scaffolds/reload/*.[ch]")]),
         fingerprint([*folder.glob("templates/*.html"), *folder.glob("features/*/*.html"),
                      *folder.glob("assets/*.css")]),
         fingerprint([*folder.glob("migrations/*.sql"), folder / "migrations/steps.json"]),
@@ -148,6 +159,7 @@ def dev(folder):
 
     signal.signal(signal.SIGTERM, interrupted)
     build = folder / "build/dev/compile"
+    browser = (folder / "assets/app.css").is_file()
     address = prepare_port(os.environ.get("BARE_LISTEN", "127.0.0.1:8080"))
     environment = dict(os.environ, BARE_LISTEN=address, BARE_HOST=address,
                        BARE_ORIGIN=f"http://{address}", BARE_STANDALONE="0",
@@ -189,7 +201,8 @@ def dev(folder):
             state = changes(folder)
             if rebuild(True):
                 good = install_build()
-                update_assets(folder, build, live)
+                if browser:
+                    update_assets(folder, build, live)
                 child = launch(good)
             while True:
                 time.sleep(0.2)
@@ -208,7 +221,7 @@ def dev(folder):
                     print("Migrations changed. Run 'bare build', then review with './build/app migrate plan' "
                           "and apply with './build/app migrate apply'. Restart bare dev to load the new migrations.",
                           file=sys.stderr, flush=True)
-                if not source_changed and not asset_changed:
+                if not source_changed and not (browser and asset_changed):
                     continue
                 # Compile first. The live child and generation stay intact on compile failures.
                 if source_changed or child is None:
@@ -226,8 +239,9 @@ def dev(folder):
                     good = candidate
                 elif not rebuild(False):
                     continue
-                generation = update_assets(folder, build, live)
-                print(f"Reload generation {generation}", flush=True)
+                if browser:
+                    generation = update_assets(folder, build, live)
+                    print(f"Reload generation {generation}", flush=True)
         except KeyboardInterrupt:
             pass
         finally:
@@ -238,9 +252,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=f"bare {VERSION}")
     subs = parser.add_subparsers(dest="verb", required=True)
-    new = subs.add_parser("new")
+    new = subs.add_parser("new", description="Choose a starter:\n" + "\n".join(
+        f"  {name:<10} {description}" for name, description in STARTERS.items()
+    ), formatter_class=argparse.RawDescriptionHelpFormatter)
     new.add_argument("path", type=Path)
-    new.add_argument("--starter", default="team", choices=("team",))
+    new.add_argument("--starter", default="minimal", choices=STARTERS)
     build = subs.add_parser("build")
     build.add_argument("--profile", default="native", choices=("native", "api", "static"))
     build.add_argument("--network", action="store_true", help="include SMTP, S3, HTTPS webhooks and OTLP trace export")
@@ -258,7 +274,7 @@ def main():
     doctor = subs.add_parser("doctor")
     doctor.add_argument("--profile", default="native", choices=("native", "api", "static"))
     doctor.add_argument("--probe", action="store_true", help="check the configured SMTP relay and S3 bucket")
-    demo = subs.add_parser("demo", help="seed a fresh demo database for a generated app")
+    demo = subs.add_parser("demo", help="seed a fresh demo database for a team app")
     demo.add_argument("--output", type=Path, help="database path, defaults to build/demo.db")
     skill = subs.add_parser("skill")
     skill.add_argument("action", choices=("install",))
@@ -279,6 +295,8 @@ def main():
         diff_models(args.before, args.after)
         return
     folder = project()
+    if args.verb in ("generate", "demo") and (folder / "starter.mk").is_file():
+        raise SystemExit(f"bare {args.verb} requires a team project. Create one with bare new NAME --starter team.")
     if args.verb == "skill":
         install_skill(folder)
         return

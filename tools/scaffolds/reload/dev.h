@@ -1,7 +1,10 @@
 #ifndef APP_DEV_H
 #define APP_DEV_H
-#include "app.h"
 #include "bare_html.h"
+
+typedef struct { const char *directory, *secret; } app_dev_settings;
+/* Each app supplies its immutable development settings. */
+app_dev_settings app_dev_config(const bare_request *);
 
 bare_status app_dev_prepare(bare_request *);
 const bare_templates *app_dev_templates(bare_request *);

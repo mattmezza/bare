@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Webmaster · bare</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/htmx.js"></script>
+  <script defer src="/assets/alpine.js"></script>
+  {{{reload}}}
+</head>
+<body class="min-h-screen bg-stone-100 text-stone-900">
+  <main class="mx-auto max-w-xl px-6 py-16">
+    <h1 class="text-4xl font-semibold tracking-tight">Your bare site</h1>
+    {{>welcome}}
+    <a class="rounded-md bg-stone-900 px-4 py-2 text-white" href="/welcome"
+       hx-get="/welcome" hx-target="#welcome" hx-swap="outerHTML">Refresh from SQLite</a>
+    <div class="mt-8 border-t border-stone-300 pt-4" x-data="{ open: false }">
+      <button class="underline" type="button" x-on:click="open = !open"
+              x-bind:aria-expanded="open" aria-controls="about-this-demo">How this page works</button>
+      <p id="about-this-demo" class="mt-2" x-show="open" x-cloak>
+        htmx replaces the message above. Alpine keeps this display preference in the browser.
+      </p>
+    </div>
+  </main>
+</body>
+</html>

@@ -6,6 +6,12 @@
 #undef BARE_DECLARE_FEATURE_HANDLERS
 #ifdef BARE_DEV
 #include "dev.h"
+
+app_dev_settings app_dev_config(const bare_request *request)
+{
+    const app_state *state = bare_request_app_context(request);
+    return (app_dev_settings){.directory = state->dev_directory, .secret = state->dev_secret};
+}
 #endif
 
 #include <stdlib.h>

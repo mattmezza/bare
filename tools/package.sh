@@ -33,7 +33,7 @@ PY
     install -m 0644 "$location/build-packages.txt" "$stage/build-packages.txt"
     # Preserve the canonical references linked from the distributed skill.
     git archive HEAD .gitattributes .github Makefile README.md LICENSE mkdocs.yml \
-        skills include src tests third_party starters/team examples docs docs_theme tools config | tar -x -C "$stage"
+        skills include src tests third_party starters examples docs docs_theme tools config | tar -x -C "$stage"
     printf '%s\n' "$revision" > "$stage/SOURCE-REVISION"
     find "$stage" -type f -print0 | xargs -0 touch -d "@$epoch"
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$epoch" \

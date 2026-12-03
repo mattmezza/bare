@@ -39,11 +39,11 @@ static bare_str read_file(bare_request *request, int directory, const char *path
 
 bare_status app_dev_prepare(bare_request *request)
 {
-    app_state *app = bare_request_app_context(request);
-    if (!app->dev_directory) return BARE_OK;
+    const app_dev_settings settings = app_dev_config(request);
+    if (!settings.directory) return BARE_OK;
     dev_request *dev = bare_request_alloc(request, sizeof(*dev));
     if (!dev) return BARE_INTERNAL;
-    int dir = open(app->dev_directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    int dir = open(settings.directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (dir >= 0) {
         bare_str value = read_file(request, dir, "CURRENT", 24);
         close(dir);
@@ -56,9 +56,9 @@ bare_status app_dev_prepare(bare_request *request)
 
 static int snapshot(bare_request *request, const dev_request *dev)
 {
-    app_state *app = bare_request_app_context(request);
-    if (!dev || !dev->generation[0] || !app->dev_directory) return -1;
-    int root = open(app->dev_directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    const app_dev_settings settings = app_dev_config(request);
+    if (!dev || !dev->generation[0] || !settings.directory) return -1;
+    int root = open(settings.directory, O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (root < 0) return -1;
     int generation = openat(root, dev->generation, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     close(root);
@@ -121,9 +121,9 @@ bare_str app_dev_injection(bare_request *request)
 
 bare_status app_dev_cookie(bare_request *request, bare_response *response)
 {
-    app_state *app = bare_request_app_context(request);
-    if (!app->dev_secret || !bare_request_local(request)) return BARE_OK;
-    return bare_response_cookie(response, "bare_reload", app->dev_secret, 86400, false);
+    const app_dev_settings settings = app_dev_config(request);
+    if (!settings.secret || !bare_request_local(request)) return BARE_OK;
+    return bare_response_cookie(response, "bare_reload", settings.secret, 86400, false);
 }
 
 typedef struct {
@@ -147,12 +147,13 @@ static bare_stream_result send_generation(void *context, bare_stream_buffer *buf
 
 bare_response *app_dev_events(bare_request *request)
 {
-    app_state *app = bare_request_app_context(request);
+    const app_dev_settings settings = app_dev_config(request);
     bare_str cookie = bare_request_cookie(request, "bare_reload");
+    bare_str site = bare_request_header(request, "Sec-Fetch-Site");
     dev_request *dev = bare_request_local(request);
-    if (!app->dev_secret || !cookie.data || cookie.len != 64 ||
-        CRYPTO_memcmp(cookie.data, app->dev_secret, 64) || !dev || !dev->generation[0] ||
-        !app_equals(bare_request_header(request, "Sec-Fetch-Site"), "same-origin"))
+    if (!settings.secret || !cookie.data || cookie.len != 64 ||
+        CRYPTO_memcmp(cookie.data, settings.secret, 64) || !dev || !dev->generation[0] ||
+        site.len != sizeof("same-origin") - 1 || memcmp(site.data, "same-origin", site.len))
         return bare_error(request, BARE_FORBIDDEN);
     generation_stream *stream = bare_request_alloc(request, sizeof(*stream));
     if (!stream) return bare_error(request, BARE_INTERNAL);

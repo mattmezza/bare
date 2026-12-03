@@ -1,0 +1,3 @@
+STARTER = webmaster
+DATABASE = 1
+BROWSER = 1

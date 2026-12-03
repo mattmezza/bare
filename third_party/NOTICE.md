@@ -12,6 +12,7 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 | libcurl 8.23.0 | Optional static archive. OpenSSL backend, HTTP(S), SMTP(S), MIME and SigV4. Egress uses verified HTTPS and SMTP TLS, with explicit loopback HTTP for an OTLP collector. |
 | libpng, libjpeg-turbo and zlib | Optional image profile. Native builds use patched host libraries. The optional Alpine static builder pins libpng to 1.6.59-r0, libjpeg-turbo to 3.1.2-r0 and zlib to 1.4-r0. Their upstream notices are in [licenses](licenses). This software is based in part on the work of the Independent JPEG Group. |
 | htmx 4.0.2 | Embedded ESM browser asset. |
+| Alpine CSP 3.17.6 | Embedded browser script in Webmaster. Bundles Vue Shared and Vue Reactivity 3.5.41. MIT notices are in [licenses](licenses). |
 | Tailwind 4.1.18 | Build-time CLI. Its pinned transitive npm dependencies are in the [lockfile](../tools/frontend/package-lock.json). |
 | Playwright 1.56.1 | Browser test lane only, including its own [lockfile](../tools/browser/package-lock.json). |
 | musl | Alpine 3.23 native static builder. The cross-build helper has a Zig musl target and uses the signed Alpine aarch64 OpenSSL packages. |

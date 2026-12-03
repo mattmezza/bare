@@ -1,0 +1,3 @@
+STARTER = rest-api
+DATABASE = 1
+API_AUTH = 1
