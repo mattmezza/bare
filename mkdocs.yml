@@ -43,9 +43,8 @@ nav:
       - Routes, middleware and errors: http.md
       - Call an HTTPS service: http-client.md
       - Validate input: validation.md
+      - HTML and htmx: html.md
       - Sessions and CSRF: sessions.md
-      - Build an issue editor: issue-editor.md
-      - Generate a workspace resource: crud.md
       - Files and WebSockets: connections.md
       - Rate limiting: rate-limits.md
   - Data and jobs:
@@ -57,12 +56,18 @@ nav:
       - Attachment review and previews: attachments.md
   - Operate:
       - Deployment and recovery: deployment.md
-      - Operator console and diagnostics: operations.md
+      - Diagnostics and audit: operations.md
       - Metrics and structured logs: observability.md
       - Trace export: trace-export.md
-      - Rotate invitation secrets: secret-rotation.md
+      - Rotate signing secrets: secret-rotation.md
       - Rollout controls: rollouts.md
       - Performance and memory: performance.md
+  - Examples:
+      - Explore the team starter: team-starter.md
+      - Build an issue editor: issue-editor.md
+      - Generate a workspace resource: crud.md
+      - Manage attachments: team-files.md
+      - Run the starter’s data and jobs: team-operations.md
   - Project:
       - Architecture and C17: architecture.md
       - Release notes: release.md

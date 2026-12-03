@@ -8,7 +8,7 @@ This guide adds issue labels to a generated team app. A label has a title, an in
 
 ## Generate and review the files
 
-Run this from a [new team app](quickstart.md#scaffold-from-a-checkout).
+Run this from the app you set up in the [team starter tour](team-starter.md#set-up-the-sample-workspace).
 
 ```sh
 bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool
@@ -30,7 +30,7 @@ Members can list and create labels in their own workspace and read labels create
 
 ## Register the feature and apply the migration
 
-In a fresh starter, `0012` is the next migration. Choose the next unused number if your app already has later migrations.
+Choose the next unused migration number. This walkthrough uses `0019`.
 
 ```sh
 cp features/issue_label/create.sql.draft migrations/0019_issue_label.sql

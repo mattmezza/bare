@@ -76,8 +76,8 @@ cd bare
 make -j4 test
 export PATH="$PWD/build:$PATH"
 
-bare new issues --starter team
-cd issues
+bare new fieldnotes
+cd fieldnotes
 bare check
 bare test
 ./build/app migrate plan
@@ -85,34 +85,33 @@ bare test
 bare dev
 ```
 
-Open `/health/ready` at the address `bare dev` prints. The quick start walks through bootstrapping a workspace and sending your first authenticated request. For browser sign-in, configure an identity broker and then open `/sign-in`. Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands. [Quick start](docs/quickstart.md) · [Sessions and CSRF](docs/sessions.md)
+Open `/health/ready` at the address `bare dev` prints. The quick start adds a public handler and sends the first request. For a complete example with sign-in and a workspace API, follow the [team starter tour](docs/team-starter.md). Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands. [Quick start](docs/quickstart.md) · [HTML and htmx](docs/html.md) · [Sessions and CSRF](docs/sessions.md)
 
 For a persistent CLI, symlink `tools/bare.py` from the framework directory into a directory on your `PATH`, such as `~/.local/bin/bare`. The CLI uses the source tree alongside it. Generated projects remember that location in their Makefile, and `BARE_HOME` overrides it after relocation. The prebuilt archive includes the same CLI at `tools/bare.py`.
 
 ## Write a route
 
-The route states its method, path, access mode and input contract. A JSON route also declares its output contract. Keep authorization that depends on a resource in the application service, where both HTTP and native callers use it.
+A route declares its method, path, access mode and handler. Add the handler above the route table and register its entry.
 
 ```c
-static const bare_route route = {
-    .method = BARE_GET,
-    .path = "/api/workspaces/{workspace_id}/issues/{issue_id}",
-    .access = BARE_API_TOKEN,
-    .api = true,
-    .input = &issue_show_input_spec,
-    .output = &issue_output_spec,
-    .handler = issues_api_show,
-};
+static bare_response *hello(bare_request *request)
+{
+    return bare_reply(request, 200, "text/plain", BARE_STR("Hello from bare"));
+}
+
+/* Entry in the route table */
+{.method = BARE_GET, .path = "/hello", .access = BARE_PUBLIC,
+ .handler = hello, .source = BARE_SOURCE},
 ```
 
-Startup rejects conflicting patterns and routes with missing access declarations. Named path parameters feed generated binders. HEAD falls back to GET with the body suppressed, and OPTIONS and 405 advertise allowed methods. The starter publishes `/openapi.json`. Inspect the registered routes and schemas from the project root.
+Startup rejects conflicting patterns and routes with missing access declarations. Named path parameters feed generated binders. HEAD falls back to GET with the body suppressed, and OPTIONS and 405 advertise allowed methods. Use `.api = true` and named input and output contracts for JSON routes. Keep resource-level authorization in the service shared by HTTP and native callers.
 
 ```sh
-bare explain route GET '/api/workspaces/{workspace_id}/issues/{issue_id}' --json
+bare explain route GET /hello --json
 ./build/app openapi
 ```
 
-Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Route source](starters/team/routes.c) · [Middleware and HTTP](docs/http.md) · [Per-actor rate limits](docs/rate-limits.md)
+Use `bare_layer` for application-wide or route-specific middleware. Built-in helpers provide security headers, exact-origin CORS and bounded rate limiting. The reactor manages sockets, deadlines and streaming. Ordinary handlers run on a bounded thread pool and can use SQLite directly through the database API. Overload returns 503 with `Retry-After: 1`. [Middleware and HTTP](docs/http.md) · [Per-actor rate limits](docs/rate-limits.md)
 
 Name a route and call `bare_url_for()` to build escaped links, redirects or absolute URLs for mail. The team starter checks CSRF on session and workspace writes before handlers run. Use `{{{csrf_field}}}` inside an HTML form. [Named routes](docs/http.md#link-to-a-named-route) · [Protect a browser write](docs/sessions.md#protect-a-browser-write)
 
@@ -120,43 +119,39 @@ Use `bare_http_send()` to call a configured HTTPS provider, then inspect the ups
 
 ## Validate input with contracts
 
-An input contract says what a caller can send and where each field comes from. For example, take the workspace ID from the URL, accept an optional list limit from the query string, and ensure the limit is between 1 and 50. You write that once in `contracts.json`, then build. The generated binder reads these values into a C struct or reports the invalid fields. A separate response contract lists the fields clients may see.
+An input contract says what the caller can send. For a room update, take the ID from the URL, require a name and accept an optional `bookable` switch. Declare it in `contracts.json` and build. The generated C binder reads the request, fills your struct and reports field errors.
 
 ```json
 {
-  "issue_list_input": {
+  "room_update": {
     "kind": "input",
     "fields": {
-      "workspace_id": {"type": "text", "source": "path", "max": 40, "format": "slug"},
-      "limit": {"type": "i64", "source": "query", "required": false, "min": 1, "max": 50},
-      "sort": {"type": "text", "source": "query", "required": false, "max": 8, "choices": ["slug", "-slug"]}
+      "room_id": {"type": "text", "max": 40, "format": "slug", "source": "path"},
+      "name": {"type": "text", "min": 1, "max": 80, "nonblank": true},
+      "bookable": {"type": "bool", "required": false}
     }
   }
 }
 ```
 
-Use `text`, signed `i64` and `bool`. Text supports UTF-8 byte bounds, `nonblank`, simple slug and email formats, and exact choices. Integers support inclusive bounds. Optional fields generate `has_<field>`, so an omitted boolean and explicit `false` remain distinct. Binding rejects unknown and duplicate keys, wrong scalar types, nested JSON, and invalid form encodings.
-
-On an issue edit, omitting `private` leaves its value alone. Sending `"private": false` asks to change it. Sending `"private": 0` yields 422. After binding accepts an edit, the shared service checks whether the actor can make the requested change. OpenAPI describes the registered transport contract. [Build an issue editor](docs/issue-editor.md)
-
 ```c
-issue_update_json input;
+room_update input;
 bare_validation errors;
-bare_status status = issue_update_json_bind_checked(request, &input, &errors);
+bare_status status = room_update_bind_checked(request, &input, &errors);
 if (status == BARE_BAD_INPUT) {
     return bare_validation_error(request, &errors);
 }
 if (status != BARE_OK) {
     return bare_error(request, status);
 }
-/* Pass input to the issue service. */
+/* Pass the validated record to the application service. */
 ```
 
-The 422 response contains up to 32 entries with a declared field name, input source and stable code. For example, an invalid title can yield `{"field":"title","source":"body","code":"blank"}`. Use `issue_update_json_bind()` for status-only binding, or `issue_update_json_validate()` when a native caller already has a typed record. In an HTML handler, use the code to choose a localized message and re-render the form or its htmx fragment. Keep cross-field rules and resource permissions in the service. [Validation guide](docs/validation.md) · [Working handler](starters/team/api.c) · [Public API](include/bare_contract.h)
+An omitted `bookable` leaves `has_bookable` clear. Sending `false` sets the field explicitly. A JSON number in its place returns 422 with a field-level `type` error. The contract can also enforce lengths, integer bounds and allowed choices. Keep resource permissions and cross-field rules in the service. A separate response contract governs JSON fields. [Validation guide](docs/validation.md) · [Public API](include/bare_contract.h)
 
 ## Work on a feature
 
-A generated team project contains editable routes, contracts, issue services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks. Use `bare demo` to seed a two-workspace database for manual testing. `bare test` uses a private fixture that exercises real dispatch with replaceable credentials, time and capture mail.
+A generated project contains editable routes, contracts, services, templates and tests. The build writes generated C to `build/`. Run `bare check` after changing a contract for stale-code, route and OpenAPI checks. Use `bare demo` to seed a two-workspace database for manual testing. `bare test` uses a private fixture that exercises real dispatch with replaceable credentials, time and capture mail.
 
 - Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates editable JSON routes, SQLite queries, HTML forms, authorization tests and a draft migration. Review the policy, register the routes and apply the ordered migration using the [CRUD guide](docs/crud.md).
 - Draft an additive change with `bare schema diff old-model.json features/issue_label/model.json`. Review the SQL before adding it to the ordered migrations.

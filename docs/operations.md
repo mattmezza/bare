@@ -1,24 +1,19 @@
-# Operator console and diagnostics
+# Diagnostics and audit
 
-The team starter includes an opt-in console at `/admin`. Its overview shows workspace and user counts, job backlog and failures, current socket and queue pressure, and recent requests. The Requests and Jobs views can refresh in place. SQLite holds operator grants independently from workspace ownership.
-
-![The operator console shows workspace, user and job totals above a table of recent request timings.](assets/operator-console.png)
-
-Apply migrations, grant a specific existing user, then start the app with the console enabled.
-
-```sh
-./build/app migrate apply
-./build/app admin grant 1
-BARE_ADMIN=1 ./build/app serve
-```
-
-Sign in with that user's browser account and visit `/admin`. Revoke the grant with `./build/app admin revoke 1`. The next request reads the updated grant. API-only builds omit the templates and operator console commands.
+Start with the request ID when a request fails. Match the `X-Request-Id` response header to the structured log or the per-instance request snapshot. Use the stage timings to see where the request spent its time.
 
 ## Read request timings
 
-The console shows a recent per-instance ring, newest first. Receive covers the HTTP request, queue measures wait for a worker, handler measures application work and send covers the response lifetime. For streaming and WebSockets, send can include the time the connection stays open. Cancelled requests carry a result marker and may have no response status.
+For an embedded or custom server, set `.trace_capacity` in `bare_server_options`. Copy a snapshot into caller-owned storage when you need it.
 
-Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. Operators can retry a terminal failure after resolving its cause. A retry grants one more delivery using the same job ID and a new attempt number, up to 30 lifetime attempts. For a host application, set `.trace_capacity` and use `bare_server_traces` to copy a snapshot. [Diagnostic API](../include/bare_debug.h)
+```c
+bare_trace recent[16];
+size_t count = bare_server_traces(server, recent, 16);
+```
+
+The snapshot is newest first. Receive covers the HTTP request, queue measures wait for a worker, handler measures application work and send covers the response lifetime. For streaming and WebSockets, send can include the time the connection stays open. Cancelled requests carry a result marker and may have no response status.
+
+Trace entries hold a request ID, configured route pattern, method, status and durations. Use the request ID to match an entry to structured server logs. Route parameters, query strings, credentials and payloads are absent from traces. The job table exposes delivery state and attempts. Operators can retry a terminal failure after resolving its cause. A retry grants one more delivery using the same job ID and a new attempt number, up to 30 lifetime attempts. [Operator console walkthrough](team-operations.md#open-the-operator-console) · [Diagnostic API](../include/bare_debug.h)
 
 Enable sampled trace export on the web process and worker to follow a request into its background job attempts. The request list shows the sampled trace ID. HTTP and job logs also show the span ID, so you can find the corresponding operation in the trace. [OpenTelemetry setup](trace-export.md)
 
@@ -38,12 +33,19 @@ Run `./app doctor --probe` to check SMTP authentication over TLS and a temporary
 
 ## Review the audit trail
 
-The operator console's **Audit** page lists committed account, workspace and operator actions. Filter by exact workspace slug or action such as `member.removed`, `owner.transferred`, `token.revoked` or `quota.changed`. Local operators can also use `./app audit acme token.revoked` or `./app audit - identity.linked`.
+Call `bare_audit_record()` in the write transaction that makes a change. For example, record a revoked credential using a stable event name and the credential's public ID.
 
-Follow a rollout audit entry to see how that flag evaluates across workspaces, including expired overrides. [Rollout controls](rollouts.md)
+```c
+return bare_audit_record(tx, &(bare_audit_event){
+    .at = now,
+    .actor = BARE_AUDIT_USER,
+    .actor_id = user_id,
+    .workspace = workspace_slug,
+    .action = BARE_STR("token.revoked"),
+    .target = credential_id,
+});
+```
 
-Each entry contains a UTC timestamp, the actor type and local user ID when applicable, the workspace, a stable action, and a public target identifier. The starter records invitations, accepted memberships, account links, removals and transfers, API token actions, quota and rollout changes, operator grants and revocations, and job retries. It stores no raw tokens, identity claims, email addresses, or record bodies in the audit table. Older data starts with an empty audit trail on upgrade.
+Propagate a failed audit insert so the change also rolls back. Use `bare_audit_read()` for a bounded, cursor-based read. Authorize the reader and keep payloads, raw tokens and private contact data out of audit fields. Protect SQLite write access because anyone with it can modify the audit data.
 
-Call `bare_audit_record()` in the same write transaction as a business change. If the event insert fails, returning that status rolls the change back. `bare_audit_read()` is a bounded, cursor-based reader. Authorize the reader in your service. A person with unrestricted write access to the SQLite file can modify the audit data.
-
-[Audit API](../include/bare_audit.h) · [Typed starter actions](../starters/team/audit.c)
+[Audit API](../include/bare_audit.h) · [Try the audit view](team-operations.md#open-the-operator-console)

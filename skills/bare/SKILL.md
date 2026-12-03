@@ -8,17 +8,17 @@ description: Build and maintain bare C applications using the bare CLI, typed co
 Framework version `0.7.1`.
 
 ```sh
-bare new issues --starter team
-cd issues
+bare new fieldnotes
+cd fieldnotes
 bare test
 ./build/app migrate plan
 ./build/app migrate apply
 bare dev
 ```
 
-Run `bare check` for route and generated-contract checks. Use `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` to locate a route and its input. The executable is `build/app`. Run `bare doctor` to check deployment settings and `bare demo` to seed a private local fixture.
+Run `bare check` for route and generated-contract checks. Use `bare explain route METHOD PATTERN --json` to locate a route and its input. Pass the declared pattern with braces. The executable is `build/app`. Run `bare doctor` to check deployment settings and `bare demo` to seed a private local fixture.
 
-Start with the closest recipe.
+Start with the closest recipe. The feature recipes use the team starter as a worked application.
 
 - [Routes, JSON, htmx forms, write correctness and rollout controls](references/feature.md)
 - [Call an HTTPS provider with a replaceable client](references/http-client.md)

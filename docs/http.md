@@ -10,7 +10,7 @@ In bare, a route declares its method, path, access rule and C handler. Start wit
 
 ## Add a route
 
-In the app from the [quick start](quickstart.md), put this handler before `static const bare_route routes[]` in `routes.c`.
+To try this in a generated project, put the handler before `static const bare_route routes[]` in `routes.c`.
 
 ```c
 static bare_response *hello(bare_request *request)
@@ -28,45 +28,60 @@ Add this entry to the `routes` array.
 
 `bare dev` recompiles the app after you save. In another terminal, `curl -fsS http://127.0.0.1:8080/hello` should print `Hello from bare`. Run `bare check` after changing route declarations.
 
-| Access in the team starter | Use it for |
+| Route access | Use it for |
 | --- | --- |
 | `BARE_PUBLIC` | A route available to anyone, such as liveness |
 | `BARE_SESSION` | A browser route for a signed-in user |
 | `BARE_WORKSPACE_MEMBER` | A browser route under a workspace that requires current membership |
 | `BARE_API_TOKEN` | A route whose caller supplies a bearer credential |
 
-Patterns use named segments such as `/workspaces/{workspace_id}/issues/{issue_id}`. A generated binder can read those values directly into a record. Startup rejects ambiguous same-method patterns and missing access modes. An explicit HEAD route takes precedence over the corresponding GET. A fallback HEAD runs the GET handler and sends headers only. OPTIONS and 405 responses advertise the valid methods with `Allow`.
+Patterns use named segments such as `/teams/{team_id}/reports/{report_id}`. A generated binder can read those values directly into a record. Startup rejects ambiguous same-method patterns and missing access modes. An explicit HEAD route takes precedence over the corresponding GET. A fallback HEAD runs the GET handler and sends headers only. OPTIONS and 405 responses advertise the valid methods with `Allow`.
 
 ## Link to a named route
 
-Give a route a unique `.name`, then use that name to link or redirect to it. Changing the route's path then updates every caller that builds the URL from its name. The team starter names its issue page `issues.show`. With that app's `bare_app` configuration, build a URL like this.
+Give a route a unique `.name`, then use that name to link or redirect to it. Changing the route's path then updates every caller that builds the URL from its name. Set `.name = "reports.show"` on the route at `/teams/{team_id}/reports/{report_id}`. Pass the app configuration and the values to substitute.
 
 ```c
 const bare_url_param path[] = {
-    {"workspace_id", BARE_STR("acme")},
-    {"issue_id", BARE_STR("first-draft")},
+    {"team_id", BARE_STR("acme")},
+    {"report_id", BARE_STR("monthly")},
 };
-const bare_url_param query[] = {{"from", BARE_STR("my issues")}};
+const bare_url_param query[] = {{"from", BARE_STR("my reports")}};
 char url[128];
-bare_status status = bare_url_for(&app, "issues.show", &(bare_url_options){
+bare_status status = bare_url_for(&app, "reports.show", &(bare_url_options){
     .path = path, .path_count = 2, .query = query, .query_count = 1,
 }, url, sizeof(url), NULL);
 ```
 
-Include `bare_url.h`. This returns `/workspaces/acme/issues/first-draft?from=my%20issues`. Pass raw values and let bare escape them. The router decodes a path parameter once, then the input contract still decides which values are valid. Use the URL in an escaped HTML attribute or pass it to `bare_redirect()` after checking the status.
+Include `bare_url.h`. This returns `/teams/acme/reports/monthly?from=my%20reports`. Pass raw values and let bare escape them. The router decodes a path parameter once, then the input contract still decides which values are valid. Use the URL in an escaped HTML attribute or pass it to `bare_redirect()` after checking the status.
 
-For an email or job, set `.absolute = true` and configure `bare_app.public_origin`. The starter sets it from `BARE_ORIGIN`. The same call can run from a worker without a request or a `Host` header. `bare explain route GET '/workspaces/{workspace_id}/issues/{issue_id}' --json` reports the route's name. [Starter redirect](../starters/team/web.c) · [Public API](../include/bare_url.h) · [Round-trip tests](../tests/runtime.c)
+For an email or job, set `.absolute = true` and configure `bare_app.public_origin`. The same call runs from a request handler or a worker. Absolute links use the configured origin. `bare explain route GET '/teams/{team_id}/reports/{report_id}' --json` reports the route's name. [Public API](../include/bare_url.h) · [Round-trip tests](../tests/runtime.c)
 
 ## Inspect a JSON endpoint
 
-An API route sets `.api = true` and refers to named input and output contracts. The input contract lists accepted fields. The output contract governs JSON serialization and what appears in OpenAPI. In the team starter, inspect the declared API route by passing its pattern, including the braces.
+Set `.api = true` and give the route its input and output contracts. For a room update using the [validation example](validation.md), the entry in your route table looks like this.
+
+```c
+{
+    .method = BARE_PATCH,
+    .path = "/api/rooms/{room_id}",
+    .access = BARE_API_TOKEN,
+    .api = true,
+    .input = &room_update_spec,
+    .output = &room_view_spec,
+    .handler = update_room,
+    .source = BARE_SOURCE,
+},
+```
+
+The guard verifies the credential before the handler runs. The handler binds input, calls your service and returns the permitted fields with `bare_json(request, &room_view_spec, &room)`. Here `room_view` is a separate output contract declared by your app. bare uses the same route and contracts to produce OpenAPI.
 
 ```sh
-bare explain route GET '/api/workspaces/{workspace_id}/issues/{issue_id}' --json
+bare explain route PATCH '/api/rooms/{room_id}' --json
 ./build/app openapi
 ```
 
-Follow an existing handler and its input declaration to see how it calls the same issue service as the browser. [Route table](../starters/team/routes.c) · [JSON handlers](../starters/team/api.c) · [Input validation](validation.md)
+Use the declared pattern with braces when inspecting a route. [Contract API](../include/bare_contract.h)
 
 ## Request layers
 

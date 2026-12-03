@@ -4,20 +4,42 @@ description: Prevent stale edits and duplicate REST writes with strong versions 
 
 # Write correctness
 
-The issue editor protects two different moments in a write. A **revision** says which copy the client edited. An **idempotency key** names one logical operation so the client can replay it after a timeout.
+Use a revision to prevent one person's edit from silently replacing another's. Use an idempotency key to let a client retry a write after losing its response.
 
-## Two people editing one issue
+## Reject a stale edit
 
-1. Both open the same issue. The JSON detail returns an `ETag`. The browser form includes the same revision in a hidden field.
-2. The first save checks current membership, policy, and the revision in one SQLite write transaction. The row gets a new revision.
-3. The second save receives 412. The browser shows the current title and a fresh form. A JSON client fetches the detail, reconciles the edit, and submits it with the new tag. A missing `If-Match` receives 428.
+Set the current revision on a detail response with `bare_response_revision(response, revision)`. The client sends that ETag back as `If-Match`. Inside the update transaction, first check current access and load the row. Then compare the submitted revision to the current one.
 
-Use `bare_response_revision(response, revision)` on the detail response. In the write transaction, call `bare_if_match(request, current)` for a REST route or `bare_revision_match(submitted, current)` for a form. The HTTP helper accepts concrete strong tags and lists. A wildcard does not identify an observed revision. The starter creates a revision for existing rows during migration and uses SQLite triggers to replace it when an issue changes.
+```c
+bare_status status = bare_if_match(request, current_revision);
+if (status != BARE_OK) {
+    return status;
+}
+/* Update the authorized row and give it a new revision. */
+```
+
+Return that status from the transaction and use `bare_error()` in the handler. A missing tag returns 428. A stale tag returns 412 so the client can reload and reconcile. Revisions are app-generated strings of 32 lowercase hex digits. For a browser form, include a hidden revision field and compare it with `bare_revision_match(submitted, current)` at the same point.
+
+<div id="two-people-editing-one-issue" aria-hidden="true"></div>
 
 ## Retry a REST write
 
-Send one unique `Idempotency-Key` per intended issue create, update, or delete. On a timeout, retry with the same bytes, path, and precondition. Authentication is checked again. A replay returns the saved success and `Idempotency-Replayed: true`. The reference service scopes keys to the user and workspace for 24 hours. It returns 409 for different input under the same key or when a newer revision makes the previous response unsafe to disclose. A denied or failed mutation leaves the key available.
+Send one unique `Idempotency-Key` for each logical operation. After a timeout, retry with the same key, path, body and precondition. Recheck current authorization before returning a stored response.
 
-`bare_idempotent_write(tx, &options, execute, context, &result)` owns the lookup and recording. The application supplies the scope, fingerprint, and success bytes. The callback updates the resource and enqueues its job in the same write transaction. A rollback also rolls back the replay record. The SQLite ledger stores up to 4,096 successes with a maximum of 2 KiB per result, removes expired records when a new key arrives or retention runs, and fails closed with 503 when full. Keep response snapshots small and exercise current authorization before returning them. Use opaque random client keys and avoid placing personal data in them.
+```c
+unsigned char fingerprint[BARE_FINGERPRINT_BYTES];
+bare_status status = bare_write_fingerprint(request, fingerprint);
+if (status != BARE_OK) return status;
 
-Run `bare test` and see the requests in [the issue editor guide](issue-editor.md). [Public API](../include/bare_write.h) · [Issue service](../starters/team/issues.c) · [Request and rollback tests](../starters/team/tests.c)
+return bare_idempotent_write(tx, &(bare_idempotency){
+    .scope = principal_scope,
+    .key = bare_request_header(request, "Idempotency-Key"),
+    .fingerprint = fingerprint,
+    .now = now,
+    .ttl_seconds = 86400,
+}, save_change, context, result);
+```
+
+The app provides a trusted `principal_scope`, for example a tenant and user pair. `save_change` is your transaction callback. It performs the update and fills the result bytes. The ledger records the result in the same transaction, so a rollback also rolls back the replay record. A successful replay sets `.replayed` on the result without calling `save_change` again. Reusing a live key for different input returns a conflict. Keep responses small. The ledger holds up to 4,096 results of at most 2 KiB each and rejects new entries when full.
+
+[Public API](../include/bare_write.h) · [Try competing edits and retries](issue-editor.md#send-an-edit)

@@ -1,18 +1,18 @@
 ---
-description: Rotate invitation signing material with overlapping versions and inspect pending delivery safely.
+description: Rotate signing material without stranding queued work that still needs an older key.
 ---
 
-# Rotate invitation secrets
+# Rotate signing secrets
 
-Invitation delivery may happen after the request that queued it. The job stores a nonce, invitation digest, and key version. A worker combines the nonce with that version's material to reproduce the original code. Database rows and job status contain no key material.
+Give each signing key a version. When work will run later, keep the version with the job so the worker can use the same key after a rotation. Load the active and overlapping keys into a `bare_secret_ring` at startup and validate it with `bare_secret_check()`.
 
-The existing `BARE_INVITE_MAIL_KEY` setting remains the primary 64-hex secret. Its initial version defaults to `legacy`, including for jobs queued before versioning. While that version stays active, new jobs use the earlier job format so existing workers can process them during the upgrade. Pick a distinct nonsecret version for each new key. Change the environment through your service manager's secret store.
+```c
+unsigned char mac[BARE_SECRET_MAC_LENGTH];
+bare_status status = bare_secret_mac(ring, saved_version, message, mac);
+```
 
-1. Keep the old key active and stage the new version using `BARE_INVITE_MAIL_PREVIOUS_VERSION` and `BARE_INVITE_MAIL_PREVIOUS_KEY` on every invitation producer and worker. Restart so all processes can open both versions.
-2. Switch `BARE_INVITE_MAIL_KEY_VERSION` and `BARE_INVITE_MAIL_KEY` to the new pair. Move the original version and key to the previous slot. Restart producers and workers with the overlapping configuration.
-3. Run `./build/app secrets status` against the service database. Each JSON line reports a version, active status, availability and the number of pending, leased or failed jobs that could still send an unexpired invitation. The command fails if one of those jobs needs unavailable material.
-4. Once all producers use the new version and the old count reaches zero, remove the previous pair and restart. Already delivered invitation codes remain valid until redeemed or expired.
+The call uses the version the job saved. For new work use `ring->active.version`. Unknown versions return `BARE_NOT_FOUND` and leave the output zeroed. Use a different ring per signing purpose, keep the configuration immutable and treat the bytes as service secrets. Store only the version in the job.
 
-A rotation changes material used by new invitation jobs. SMTP, S3, broker and external webhook credentials have separate provider-specific rotation procedures.
+Stage the new key on every producer and worker, switch the active version, then let work using the old version drain before removing that key. Review terminal failures that might be retried before declaring a rotation complete.
 
-For other apps, validate an immutable `bare_secret_ring` once at startup. Persist the active version with the work and use `bare_secret_mac()` with that exact version when you resume. The app owns the key storage and its lifetime. Use a dedicated ring per purpose. [Public API](../include/bare_secrets.h) · [Worker flow](../starters/team/invite_mail.c) · [Rotation and upgrade fixture](../tools/mail_smoke.py)
+[Public API](../include/bare_secrets.h) · [Rotate the starter's invitation keys](team-operations.md#rotate-invitation-signing-keys)

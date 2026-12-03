@@ -1,44 +1,36 @@
 ---
-description: Quarantine workspace uploads and use a bounded background worker to normalize approved images into safe PNG previews.
+description: Generate bounded PNG thumbnails in a job worker and keep attachment approval in application policy.
 ---
 
 # Attachment review and previews
 
-Use review when uploads should remain private until an operator has inspected them. With review enabled, new uploads go directly into private storage and their metadata says `pending`. Both browser and API download routes hide the bytes. Existing files keep their earlier access state. An approved original is delivered as a download and a generated preview is served as `image/png` through the same workspace policy.
+Keep newly uploaded originals private until your service approves them. After approval, a job can read the original and make a small PNG without source metadata. Apply the same access checks to both downloads.
 
-## Enable the workflow
+## Generate a thumbnail
 
-Set up a [private blob directory or S3 bucket](connections.md#manage-files-in-the-team-starter). Review works without the image codecs. For previews, install the patched libpng and libjpeg-turbo development packages or use the optional musl build.
+Enable image processing with `bare build --images` or `bare build --profile static --images`. The native build needs the libpng and libjpeg-turbo development packages. `app version --json` shows which decoders the build contains.
 
-```sh
-bare build --images
-# For a static build, use bare build --profile static --images.
-export BARE_ATTACHMENT_REVIEW=1
-export BARE_ATTACHMENT_THUMBNAILS=1
-app=./build/app
-"$app" migrate apply
-"$app" serve
+In the job worker, open the original as a regular file and set the limits you can afford. Keep the caller-owned file descriptor open through the call.
+
+```c
+const bare_thumbnail_options options = {
+    .edge = 192,
+    .max_pixels = 12000000,
+    .max_source = 8 * 1024 * 1024,
+    .max_output = 192 * 1024,
+};
+bare_thumbnail thumbnail;
+bare_status status = bare_image_thumbnail(fd, &options, &thumbnail);
 ```
 
-The static command places the executable at `./build/static/app`. Use that path in place of `./build/app` when running it. Use the same storage and attachment settings on the web process and worker. Add `--network` if the app uses S3. On CI and supported development systems, install `libpng-dev` and the equivalent libjpeg-turbo package. `app version --json` reports the enabled decoder versions.
+On success, save or use `thumbnail.png` before calling `bare_thumbnail_destroy(&thumbnail)`. The helper accepts non-interlaced PNG and sequential JPEG. Unsupported formats return `BARE_NOT_FOUND`, malformed files return `BARE_BAD_INPUT`, and limits return `BARE_TOO_LARGE`. Close the original descriptor when the job is done. [Image API](../include/bare_image.h)
 
-## Review a quarantined original
+## Keep review in the application
 
-```sh
-./build/app attachments list demo
-# Copy the file's review ID from column two.
-umask 077
-./build/app attachments inspect demo photo "$review_id" > ./quarantine-file
-./build/app attachments approve demo photo "$review_id"
-./build/app worker --once
-```
+Check that an approval still refers to the same upload. Record the decision and enqueue thumbnail generation in one transaction. Decode outside the transaction, then confirm the original is still current before publishing a preview. Set a size or count limit on stored derivatives as well as on each decode.
 
-Send the inspected copy to your approved document scanner or review procedure before marking it approved. Use `reject` with the same arguments to keep it out of delivery. The review ID identifies the immutable upload. If a file is deleted and a different one takes its name, the old ID cannot approve the replacement. The operator audit records approvals and rejections. Rejected originals still count against the workspace's upload quota and can be deleted from the normal file list.
+<div id="enable-the-workflow" aria-hidden="true"></div>
+<div id="review-a-quarantined-original" aria-hidden="true"></div>
+<div id="read-the-derivative" aria-hidden="true"></div>
 
-## Read the derivative
-
-Approval enqueues the job in the same transaction as the state change. The job reads from local storage or S3 outside the writer transaction. PNG and sequential JPEG are decoded into a bounded scanline buffer, resized to at most 192 pixels on the longest edge, and re-encoded as PNG without source metadata. The starter supports non-interlaced PNG and sequential JPEG and reports other inputs, corrupt files and dimension-limit failures as `unsupported`. The original stays available after approval. Preview metadata also reports `none`, `queued`, `ready` or `capacity`.
-
-SQLite stores the derived preview with a 192 KiB limit per file and a cap of 64 per workspace and 512 for the database. Removing an attachment removes its derivative. The worker can safely redeliver the job after a lost acknowledgement. A workspace member can view the generated image in the file list. API clients use `GET /api/workspaces/{workspace_id}/files/{file_id}/preview`, which supports HEAD, a single byte range and ETag conditions.
-
-For a custom job, call `bare_image_thumbnail(fd, &options, &image)` on a regular file using explicit input, pixel and output limits. The returned view belongs to the result. Release it with `bare_thumbnail_destroy()`. Keep file review as a separate application decision. [Public image API](../include/bare_image.h) · [Starter attachment service](../starters/team/attachments.c) · [HTTP and job fixture](../tools/attachment_smoke.py)
+[Try the complete upload and approval workflow](team-files.md#enable-the-workflow) · [HTTP and job fixture](../tools/attachment_smoke.py)

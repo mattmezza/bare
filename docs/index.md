@@ -6,9 +6,9 @@ description: Build SQLite-backed web applications and JSON APIs in C. Deploy a s
 
 | I want to… | Start here |
 | --- | --- |
-| Run the starter and make my first request | [Quick start](quickstart.md) |
+| Start a project and make my first request | [Quick start](quickstart.md) |
 | Add an endpoint or inspect an API | [Routes, middleware and errors](http.md) |
-| Edit a record from both a browser form and JSON | [Build an issue editor](issue-editor.md) |
+| Return a page or update part of it | [HTML and htmx](html.md) |
 | Sign users in and protect forms | [Sessions and CSRF](sessions.md) |
 | Run work in the background or on a schedule | [Jobs and scheduling](jobs.md) |
 | Find out why a request failed | [Debug a running request](development.md#debug-a-running-request-or-job) |
@@ -32,7 +32,9 @@ static const bare_route route = {
 };
 ```
 
-The team starter includes server-rendered pages, typed JSON, durable SQLite jobs and a shared access policy for HTML and API requests. [Starter source](../starters/team)
+## Explore a complete application
+
+The [Examples chapter](team-starter.md) shows how routes, sessions, HTML and SQLite jobs come together in the team starter.
 
 ## Follow a request through bare
 

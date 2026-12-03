@@ -6,18 +6,24 @@ description: Apply bounded rate limits after authentication using verified user,
 
 Choose a bucket that matches the operation. A user behind an office proxy can have their own account limit. A workspace-wide limit caps the work that a whole tenant can start. Use a separate edge or peer limit for login, unauthenticated traffic and upload reception. Actor limits run after authentication.
 
-For the team starter, apply migrations and set the following before starting the server.
+## Add a limit after authentication
 
-```sh
-export BARE_ACTOR_REQUESTS=120
-export BARE_ACTOR_WINDOW=60
-export BARE_ACTOR_SCOPE=account
-./build/app migrate apply
-./build/app serve
+Open a limiter once at startup. Its key callback, `verified_user_key` here, reads an identifier from the authenticated actor. It returns a short borrowed string that stays valid during the layer call.
+
+```c
+bare_rate_limiter *limiter;
+bare_status status = bare_rate_open(&(bare_rate_options){
+    .requests = 120, .window_ms = 60000, .capacity = 2048,
+    .key = verified_user_key,
+}, &limiter);
 ```
 
-Scope `account` combines credentials for one account. Scope `credential` separates verified API tokens and uses account IDs for browser sessions. Scope `workspace` uses the validated API token scope or authorized browser workspace and falls back to the account on browser routes without a workspace. Public routes and the separate metrics credential bypass this policy.
+After a successful open, set `app.authorized = bare_rate_limit(limiter)` or install the layer on specific protected routes. Keep the limiter alive until the server has stopped. A trusted native caller can use `bare_rate_take()` directly.
 
-The limit starts a fixed window with the first request for each key. A full window returns 429 with `Retry-After` rounded up to seconds. The starter holds up to 2,048 simultaneous keys and rejects new keys while capacity is exhausted. Set `BARE_ACTOR_SHARED=1` to share windows between processes on the same host via the migrated SQLite database. Use the same settings across those processes. Every shared decision takes a short SQLite writer transaction. The default in-memory mode avoids that write and resets on restart. A request that fails authentication never consumes a verified actor's window.
+The first admitted request opens a fixed window for a key. A full window returns HTTP 429 and a `Retry-After` value in seconds. New keys are rejected when the bounded key table is full. An authentication failure never consumes a verified actor's window.
 
-To add a policy in C, open a `bare_rate_limiter` with a verified key callback, then install `bare_rate_limit(limiter)` on `bare_app.authorized` or a protected route. A native caller can use `bare_rate_take()`. Keep the limiter, callbacks, and optional database alive through server shutdown. Run `bare test` for the same-host shared ledger and principal separation. [Public middleware API](../include/bare_middleware.h) · [Starter policy](../starters/team/rate.c)
+## Share a window across same-host processes
+
+The default in-memory mode resets on restart. To share windows, use the migrated SQLite rate ledger. Pass `.shared` and a stable `.bucket` to `bare_rate_open()`, and use identical limits on each process for that bucket. Each shared decision runs a short write transaction.
+
+[Public middleware API](../include/bare_middleware.h) · [Configure account, credential or workspace limits](team-operations.md#configure-actor-limits)

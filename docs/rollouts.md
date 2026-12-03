@@ -1,21 +1,25 @@
 ---
-description: Release a feature to a stable workspace cohort, make temporary exceptions, and inspect who gets it.
+description: Release a feature to a stable cohort and make temporary rollout exceptions.
 ---
 
 # Rollout controls
 
-The issue search feature looks up its workspace flag after membership has been checked. The flag selects an experience and the workspace policy still decides which records the actor can see.
+Use a rollout to enable a feature for a stable percentage of users or workspaces. Check access first, then pass the verified subject ID to `bare_rollout_evaluate()`.
 
-```sh
-./build/app flags set issue-search 2500
-./build/app flags override issue-search demo on 1800
-./build/app flags explain issue-search demo
-./build/app flags cohort issue-search 25
-./build/app audit demo flag.override-changed
+```c
+const bare_rollout_rule rule = {
+    .feature = BARE_STR("calendar-view"),
+    .subject = workspace_slug,
+    .configured = true,
+    .basis_points = 2500,
+    .now = now,
+};
+bare_rollout_decision decision;
+bare_status status = bare_rollout_evaluate(&rule, &decision);
 ```
 
-2,500 basis points means each workspace whose stable bucket is below 2,500 sees search. Increasing the percentage keeps the earlier cohort. A temporary override wins until its expiry. New overrides default to one hour and accept an explicit duration from one second to seven days. `inherit` removes the override immediately. Existing permanent overrides survive upgrades and should be reviewed during rollout.
+At 2,500 basis points, workspaces with buckets below 2,500 get the calendar view. After a successful evaluation, branch on `decision.enabled`. The same feature and workspace always produce the same bucket. Increasing the percentage keeps earlier workspaces enrolled.
 
-`flags explain` returns a JSON decision with its source, bucket and override expiry. `flags cohort` returns one JSON record per workspace in slug order. To continue, pass the last workspace as the next argument after the limit. Platform operators can click the flag target in the admin audit trail to see the current cohort. The audit event describes the change and the inspection shows the live decision.
+Your application loads and stores its rules. Set `.default_enabled` to choose the fallback when a rule is unconfigured. Set `.override = BARE_ROLLOUT_ON` or `BARE_ROLLOUT_OFF` with an `.expires_at` in UTC seconds to make a temporary exception. The result includes `.source`, `.bucket` and `.override_expired` for diagnosis.
 
-For another feature, call `bare_rollout_evaluate(&rule, &decision)` with a stable feature ID, a stable subject ID and the caller's clock. The library returns the bucket and the decision source. Keep policy storage in the application and check access before evaluation. [Public API](../include/bare_rollout.h) · [Workspace controls](../starters/team/workspace_controls.c)
+[Public API](../include/bare_rollout.h) · [Inspect a rollout in the team starter](team-operations.md#inspect-a-rollout)

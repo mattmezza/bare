@@ -7,8 +7,8 @@ Use an isolated Linux service account and a local writable SQLite directory. Run
 ```sh
 make
 export PATH="$PWD/build:$PATH"
-bare new issues --starter team
-cd issues
+bare new fieldnotes
+cd fieldnotes
 bare build --profile static
 install -d -m 700 data mail
 export BARE_DB="$PWD/data/app.db"
@@ -23,11 +23,11 @@ The default listener is `127.0.0.1:8080`. Configure `BARE_HOST` as the exact Hos
 
 ## Caddy and broker
 
-Use a dedicated OAuth2 Proxy instance with the generic `oidc` provider and a registered redirect URI `https://issues.example.com/oauth2/callback`. For Google use the issuer `https://accounts.google.com`. For a standards-compliant broker use its verified issuer and discovery URL. If evaluating Humux, first confirm it provides discovery and signed ID tokens with stable subject, verified email and nonce checks.
+Use a dedicated OAuth2 Proxy instance with the generic `oidc` provider and a registered redirect URI `https://app.example.com/oauth2/callback`. For Google use the issuer `https://accounts.google.com`. For a standards-compliant broker use its verified issuer and discovery URL. If evaluating Humux, first confirm it provides discovery and signed ID tokens with stable subject, verified email and nonce checks.
 
-Configure S256 PKCE, an explicit issuer, audience, secure encrypted cookies, and nonce verification. Set `oidc_insecure_skip_nonce=false` by using the broker's documented `--insecure-oidc-skip-nonce=false` flag. Set `--set-xauthrequest=true` and confirm the pinned broker maps `X-Auth-Request-User` to OIDC `sub`, and `X-Auth-Request-Email` to verified `email`. Do this before allowing invitation provisioning. Keep issuer verification enabled. Use a cookie lifetime suitable for the organization's sign-in policy. OAuth2 Proxy manages its own provider callback, state, token and nonce validation. The preview's adapter trusts the broker over the configured local proxy hop.
+Configure S256 PKCE, an explicit issuer, audience, secure encrypted cookies, and nonce verification. Set `oidc_insecure_skip_nonce=false` by using the broker's documented `--insecure-oidc-skip-nonce=false` flag. Set `--set-xauthrequest=true` and confirm the pinned broker maps `X-Auth-Request-User` to OIDC `sub`, and `X-Auth-Request-Email` to verified `email`. Do this before allowing invitation provisioning. Keep issuer verification enabled. Use a cookie lifetime suitable for the organization's sign-in policy. OAuth2 Proxy manages its own provider callback, state, token and nonce validation. bare's adapter trusts the broker over the configured local proxy hop.
 
-Set `BARE_OIDC_ISSUER`, `BARE_BROKER_KEY` (at least 32 random characters), `BARE_HOST=issues.example.com` and `BARE_ORIGIN=https://issues.example.com` for the app. Set the same broker key in Caddy's environment.
+Set `BARE_OIDC_ISSUER`, `BARE_BROKER_KEY` (at least 32 random characters), `BARE_HOST=app.example.com` and `BARE_ORIGIN=https://app.example.com` for the app. Set the same broker key in Caddy's environment.
 
 Use the repository [Caddyfile](../config/Caddyfile) with Caddy 2.11.9 and OAuth2 Proxy 7.15.6. Set `BARE_EDGE_HOST` to the public host. The two upstreams default to loopback.
 
@@ -50,7 +50,7 @@ See the edge configuration and authentication directives. [OAuth2 Proxy configur
 
 ### Link an additional identity
 
-Enable `BARE_ACCOUNT_LINK=1` after configuring a second OAuth2 Proxy instance on `BARE_LINK_UPSTREAM` (default `127.0.0.1:4181`). Use a different cookie name and secret from the login broker, the same issuer, and the same PKCE and nonce checks. Register the additional redirect URI `https://issues.example.com/oauth2-link/callback`. Use `--proxy-prefix=/oauth2-link`, `--prompt=login` and `--set-authorization-header=true` for this instance. Use an identity provider that issues a verified `auth_time` claim after reauthentication. Start the flow from the Account page of an already signed-in user.
+Enable `BARE_ACCOUNT_LINK=1` after configuring a second OAuth2 Proxy instance on `BARE_LINK_UPSTREAM` (default `127.0.0.1:4181`). Use a different cookie name and secret from the login broker, the same issuer, and the same PKCE and nonce checks. Register the additional redirect URI `https://app.example.com/oauth2-link/callback`. Use `--proxy-prefix=/oauth2-link`, `--prompt=login` and `--set-authorization-header=true` for this instance. Use an identity provider that issues a verified `auth_time` claim after reauthentication. Start the flow from the Account page of an already signed-in user.
 
 Caddy strips client identity assertions and forwards the verified identity and ID token from the private broker hop only on the linking routes. The app checks agreement with the signed claims and accepts a verified authentication no more than two minutes old. The confirmation form must match the verified subject, and carries the current session's CSRF token. Successful linking consumes the current local session and creates the replacement in the same SQLite transaction. Test those checks against the signed fixture using `python3 tools/oidc_smoke.py APP OAUTH2_PROXY CADDY`. Verify the additional provider's `auth_time` behavior in the credentialed lane before enabling the feature there.
 

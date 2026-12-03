@@ -4,7 +4,7 @@ description: Scrape Prometheus metrics and correlate HTTP and job logs with trac
 
 # Metrics and structured logs
 
-Use `/metrics` to see whether latency or failures are rising. Use the request log to find a slow operation and the trace to follow it into a job. The team starter exposes metrics with a dedicated bearer credential and emits JSON logs to stderr. It can send sampled traces to an OpenTelemetry Collector when built with `--network`.
+Use `/metrics` to see whether latency or failures are rising. Use the request log to find a slow operation and the trace to follow it into a job. Use a dedicated bearer credential for metrics, emit structured JSON logs, and send sampled traces to a Collector when you enable the network profile.
 
 ## Inspect a running app
 
@@ -73,7 +73,7 @@ Use a stable event name and typed fields. The request helper adds the correlatio
 
 ```c
 const bare_log_field fields[] = {bare_log_uint("record_count", count)};
-bare_request_log(request, &(bare_log_event){.name = "issues.export.started",
+bare_request_log(request, &(bare_log_event){.name = "export.started",
     .level = BARE_LOG_INFO, .fields = fields, .field_count = 1});
 ```
 
