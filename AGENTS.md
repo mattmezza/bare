@@ -5,7 +5,7 @@
 bare is an embeddable, batteries-included web framework for C. Use `bare` for the tool, `libbare` for the library and `bare_` for public C symbols. The project is MIT licensed at `mattmezza/bare`. The goal is Laravel-like application-building ergonomics with a small, explicit C API, fast edits and low idle and peak memory. Judge a new battery against a real app task and prefer a focused solution that works in the team starter.
 
 - Build for Linux first with C17, GCC and Clang, and GNU Make. C17 keeps the C11 programming model with later defect fixes. The documented standalone static targets are musl linux/amd64 and linux/arm64.
-- The default application stack is SQLite, server-rendered HTML, pinned htmx 4 and Tailwind CSS v4 compiled at build time. Keep the API-only profile free of HTML and browser assets. Embed release assets and migrations. Supported deployments are a standalone web process and authenticated loopback embedding, including CUI hosts. For remote access to a desktop app, use a separate least-privilege web process and a narrow authenticated boundary.
+- The CLI defaults to a minimal C project. Team is opt-in. The browser application stack is SQLite, server-rendered HTML, pinned htmx 4 and Tailwind CSS v4 compiled at build time. Keep the API-only profile free of HTML and browser assets. Embed release assets and migrations. Supported deployments are a standalone web process and authenticated loopback embedding, including CUI hosts. For remote access to a desktop app, use a separate least-privilege web process and a narrow authenticated boundary.
 - Retain the repo's licensed, pinned dependencies and selectable capabilities. Reuse the patched libevent adapter, SQLite, yyjson, OpenSSL, wslay and optional libcurl where applicable. Broker OIDC keeps identity provider credentials and MFA outside bare. Keep real provider runs separate from credential-free fixtures.
 
 ## Follow the shape of the code
@@ -25,7 +25,7 @@ bare is an embeddable, batteries-included web framework for C. Use `bare` for th
 | [src/http](src/http), [src/html](src/html), [src/template](src/template) | Routing, runtime, files, WebSockets and rendering |
 | [src/auth](src/auth), [src/codec](src/codec), [src/db](src/db) | Sessions and identity, contracts, SQLite, jobs and migrations |
 | [src/io](src/io), [src/telemetry](src/telemetry) | Drivers, caches, integrations, metrics, logs and trace export |
-| [starters/team](starters/team) | Complete issues app, application policies, screens and operator console |
+| [starters](starters) | Minimal baseline, REST and Webmaster overlays, and the complete team application |
 | [examples](examples), [tests](tests), [tools/browser](tools/browser) | Compiling examples, request and driver fixtures, browser flows |
 | [tools](tools), [third_party](third_party), [.github/workflows](.github/workflows) | CLI, reproducible generation, dependency pins, verification and release |
 | [docs](docs), [docs_theme](docs_theme), [skills/bare](skills/bare) | User guides, GitHub Pages theme and the bundled versioned agent skill |

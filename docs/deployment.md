@@ -4,10 +4,12 @@ Use an isolated Linux service account and a local writable SQLite directory. Run
 
 ## Bare Linux host
 
+This example runs the team application. For a smaller starting point, choose a [starter](quickstart.md#choose-a-starter) that fits your app.
+
 ```sh
 make
 export PATH="$PWD/build:$PATH"
-bare new fieldnotes
+bare new fieldnotes --starter team
 cd fieldnotes
 bare build --profile static
 install -d -m 700 data mail

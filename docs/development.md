@@ -1,6 +1,6 @@
 # Edit and test locally
 
-Run `bare dev` in the generated app after applying migrations. It starts a loopback server and prints the listener address. Set `BARE_LISTEN=127.0.0.1:0` for an ephemeral port. Use the same database path when building, migrating and serving.
+Run `bare dev` in the generated app. Apply migrations first if the app has a database. It starts a loopback server and prints the listener address. Set `BARE_LISTEN=127.0.0.1:0` for an ephemeral port. Use the same database path when building, migrating and serving.
 
 | Edit | What the supervisor does |
 | --- | --- |
@@ -10,7 +10,7 @@ Run `bare dev` in the generated app after applying migrations. It starts a loopb
 | A C edit with a compiler error | Prints the compiler diagnostic and continues serving the last healthy child |
 | SQL under `migrations/` | Prints the commands for reviewing and applying the migration |
 
-An open document subscribes to the local reload endpoint over authenticated SSE. When it reconnects after a restart, it compares the active generation and refreshes if needed. The reload route and script are compiled only for development. The application WebSocket API works independently. [WebSocket and file API guide](connections.md)
+In Webmaster and Team, an open document subscribes to the local reload endpoint over authenticated SSE. When it reconnects after a restart, it compares the active generation and refreshes if needed. The reload route and script are compiled only for development. The application WebSocket API works independently. [WebSocket and file API guide](connections.md)
 
 ## Follow a feature from HTTP to SQLite
 

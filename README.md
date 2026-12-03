@@ -68,24 +68,22 @@ The loopback profile checks the matching `Origin` on writes. The bearer walkthro
 
 ## Build and scaffold a project
 
-Use a C17 compiler (GCC or Clang), GNU Make 4.3+, CMake, Python 3.12+, `patch`, binutils, `pkg-config` and OpenSSL 3 development files. The browser build also uses Node.js and npm for Tailwind v4. The first build fetches pinned, checksum-verified dependencies.
+Use a C17 compiler (GCC or Clang), GNU Make 4.3+, CMake, Python 3.12+, `patch`, binutils, `pkg-config` and OpenSSL 3 development files. Minimal and REST API builds skip Node.js and npm. The browser builds use those tools only to install and run the pinned Tailwind CLI. [What each build tool does](docs/quickstart.md#what-you-need-to-build)
 
 ```sh
 git clone https://github.com/mattmezza/bare.git
 cd bare
-make -j4 test
+make cli
 export PATH="$PWD/build:$PATH"
 
 bare new fieldnotes
 cd fieldnotes
 bare check
 bare test
-./build/app migrate plan
-./build/app migrate apply
 bare dev
 ```
 
-Open `/health/ready` at the address `bare dev` prints. The quick start adds a public handler and sends the first request. For a complete example with sign-in and a workspace API, follow the [team starter tour](docs/team-starter.md). Use `bare test --profile api` to build and test without HTML or browser assets. Its executable is `build/api/app`. The API profile supports the same migration, worker and version commands. [Quick start](docs/quickstart.md) · [HTML and htmx](docs/html.md) · [Sessions and CSRF](docs/sessions.md)
+Open the address `bare dev` prints. The default `minimal` starter serves a plain C handler and includes a request test. Choose `--starter rest-api` for SQLite, JSON and OpenAPI, `--starter webmaster` for htmx, Tailwind and Alpine, or `--starter team` for sign-in, workspaces and jobs. On a SQLite-backed app, run `./build/app migrate apply` before starting the server. [Quick start](docs/quickstart.md) · [REST API and Webmaster](docs/starter-recipes.md) · [Team walkthrough](docs/team-starter.md)
 
 For a persistent CLI, symlink `tools/bare.py` from the framework directory into a directory on your `PATH`, such as `~/.local/bin/bare`. The CLI uses the source tree alongside it. Generated projects remember that location in their Makefile, and `BARE_HOME` overrides it after relocation. The prebuilt archive includes the same CLI at `tools/bare.py`.
 
@@ -233,14 +231,15 @@ Run `bare doctor` or `./app doctor` before starting a deployment to check config
 | Command | Run it from | Result |
 | --- | --- | --- |
 | `make -j4 test` | Framework | C runtime, embedding, socket and driver suites |
-| `bare demo` | Generated app | Seed `build/demo.db` with two workspaces and scoped example issues |
-| `bare doctor [--probe]` | Generated app or deployment | Readiness and optional credentialed driver checks |
-| `bare test` | Generated app | Application, identity, authorization, SQLite upgrade and job fixtures |
+| `bare demo` | Team app | Seed `build/demo.db` with two workspaces and scoped example issues |
+| `bare doctor` | Generated app or deployment | Startup configuration and migrations. Team apps accept `--probe` for external drivers. |
+| `bare test` | Generated app | Run the tests shipped with your selected starter |
 | `bare test --profile api` | Generated app | App tests without the renderer and browser assets |
 | `bare test --images` | Generated app | App tests with the optional PNG and JPEG library support |
 | `bare check` | Generated app | Route contracts, generated output and OpenAPI |
 | `node tools/browser/team.mjs` | Framework | Chromium navigation, sign-in fixture, htmx and admin flows |
 | `node tools/browser/dev.mjs` | Framework | Template, CSS and C reload, including build failure and recovery |
+| `node tools/browser/webmaster.mjs` | Framework | SQLite-backed fragments, Alpine interaction and template reload |
 | `python3 tools/data_smoke.py PATH/TO/app` | Framework | Export ownership, worker recovery and retention |
 | `python3 tools/attachment_smoke.py PATH/TO/app` | Framework | Review, tenant isolation and image previews on an image-enabled build |
 | `python3 tools/trace_smoke.py PATH/TO/app` | Framework | OTLP export, redaction and linked worker spans on a network-enabled build |

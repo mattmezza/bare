@@ -17,7 +17,7 @@ const bare_html_field fields[] = {
 return bare_html(request, 200, templates, "profile", fields, 1);
 ```
 
-In a project built with `bare`, name the file `templates/profile.html`. The build adds it to `app_templates`. Use the app's `web_view()` helper if you want to render into a layout and read the latest template after a development reload. An embedder can supply its own immutable template collection. [HTML API](../include/bare_html.h)
+In a browser starter, name the file `templates/profile.html`. The build adds it to `app_templates`. Under `bare dev`, use the active template collection from the app's development helper. The [Webmaster starter](starter-recipes.md#webmaster) wires this to the same handler. An embedder can supply its own immutable template collection. [HTML API](../include/bare_html.h)
 
 ## Reuse a fragment
 

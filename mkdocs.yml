@@ -63,6 +63,7 @@ nav:
       - Rollout controls: rollouts.md
       - Performance and memory: performance.md
   - Examples:
+      - REST API and Webmaster starters: starter-recipes.md
       - Explore the team starter: team-starter.md
       - Build an issue editor: issue-editor.md
       - Generate a workspace resource: crud.md

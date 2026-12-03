@@ -11,12 +11,12 @@ Framework version `0.7.1`.
 bare new fieldnotes
 cd fieldnotes
 bare test
-./build/app migrate plan
-./build/app migrate apply
 bare dev
 ```
 
-Run `bare check` for route and generated-contract checks. Use `bare explain route METHOD PATTERN --json` to locate a route and its input. Pass the declared pattern with braces. The executable is `build/app`. Run `bare doctor` to check deployment settings and `bare demo` to seed a private local fixture.
+The default scaffold is minimal. Use `--starter rest-api` for SQLite and JSON, `--starter webmaster` for htmx and Alpine, or `--starter team` for workspaces. In a database-backed app, run `./build/app migrate apply` before `bare dev`.
+
+Run `bare check` for route and generated-contract checks. Use `bare explain route METHOD PATTERN --json` to locate a route and its input. Pass the declared pattern with braces. The executable is `build/app`. Run `bare doctor` to check deployment settings and `bare demo` to seed a private local fixture in a team app.
 
 Start with the closest recipe. The feature recipes use the team starter as a worked application.
 

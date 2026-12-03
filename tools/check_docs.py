@@ -29,7 +29,7 @@ def check(site):
     full = (site / "llms-full.txt").read_text(encoding="utf-8")
     assert index.startswith("# bare\n> ") and "## Build" in index
     examples = index.split("\n## Examples\n", 1)[1].split("\n## ", 1)[0]
-    for guide in ("team-starter", "issue-editor", "crud", "team-files", "team-operations"):
+    for guide in ("starter-recipes", "team-starter", "issue-editor", "crud", "team-files", "team-operations"):
         assert f"/{guide}/index.html.md" in examples, guide
     assert (site / "llm.txt").read_text(encoding="utf-8") == index
     assert (site / "llm-full.txt").read_text(encoding="utf-8") == full

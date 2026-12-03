@@ -1,5 +1,7 @@
 # Add a route or feature
 
+For a minimal route, start with the [HTTP guide](../../../docs/http.md#add-a-route). Use the [REST API or Webmaster recipes](../../../docs/starter-recipes.md) for a compiling reference with SQLite. The workspace steps below use a team project.
+
 Use the issue feature as the compiling reference. Find route metadata in [routes.c](../../../starters/team/routes.c), generated field declarations in [contracts.json](../../../starters/team/contracts.json), HTML adapters in [web.c](../../../starters/team/web.c), JSON adapters in [api.c](../../../starters/team/api.c), and service policies and SQL in [issues.c](../../../starters/team/issues.c). The issue edit form is [edit_fields.html](../../../starters/team/templates/edit_fields.html).
 
 1. Declare each route's method, path and access. In API routes, specify the named input and output and mark array responses.

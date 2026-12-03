@@ -1,34 +1,22 @@
 const projectName = document.querySelector("[data-project-name]");
-const rotationButton = document.querySelector("[data-project-rotation]");
-if (projectName && rotationButton) {
+if (projectName) {
     const names = [projectName.textContent, "bookings", "inventory", "helpdesk", "studio"];
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const command = projectName.closest("code");
-    let paused = reducedMotion.matches;
     let index = 0;
     let timer;
 
     const updateRotation = () => {
         window.clearInterval(timer);
-        rotationButton.textContent = paused ? "Rotate names" : "Pause names";
-        if (paused || document.hidden) return;
+        if (reducedMotion.matches || document.hidden) return;
         timer = window.setInterval(() => {
             const selection = window.getSelection();
-            if (command.matches(":hover") || selection?.containsNode(command, true)) return;
+            if (projectName.matches(":hover") || selection?.containsNode(projectName, true)) return;
             index = (index + 1) % names.length;
             projectName.textContent = names[index];
         }, 5000);
     };
 
-    rotationButton.hidden = false;
-    rotationButton.addEventListener("click", () => {
-        paused = !paused;
-        updateRotation();
-    });
-    reducedMotion.addEventListener("change", () => {
-        paused = reducedMotion.matches;
-        updateRotation();
-    });
+    reducedMotion.addEventListener("change", updateRotation);
     document.addEventListener("visibilitychange", updateRotation);
     updateRotation();
 }

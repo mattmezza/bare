@@ -8,9 +8,13 @@ The team starter is a complete example issue tracker. Use it to see how browser 
 
 ## Set up the sample workspace
 
-Follow the [quick start](quickstart.md) to scaffold and migrate a local project. In that directory, create a workspace and its first owner, then start the server.
+Set up the [CLI and browser build tools](quickstart.md#what-you-need-to-build). Select the team starter explicitly, then create a local workspace and its first owner.
 
 ```sh
+bare new helpdesk --starter team
+cd helpdesk
+bare test
+./build/app migrate apply
 ./build/app bootstrap demo Demo https://example.test operator operator@example.test
 bare dev
 ```
