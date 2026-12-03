@@ -38,7 +38,10 @@ jobs:
             bare test
             ./build/app version --json | jq -e --arg project "$project" \
               '(.html | not) and .starter == (if $project == "rest" then "rest-api" else $project end)'
-            ! nm ./build/app | grep -q ' bare_html'
+            if nm ./build/app | grep -q ' bare_html'; then
+              echo "$project unexpectedly links the HTML renderer" >&2
+              exit 1
+            fi
           done
       - name: Exercise project workflows
         env:
