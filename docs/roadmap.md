@@ -12,7 +12,7 @@ Current verified capabilities and the open credentialed lanes are in the [releas
 
 The team starter ships a [durable scheduler](jobs.md#run-a-recurring-job), a [transactional audit trail](operations.md#review-the-audit-trail), a [request test kit](issue-editor.md#test-workspace-access), [deployment diagnostics](operations.md#check-a-deployment-before-startup), [localized email templates and previews](email.md), and a [webhook outbox](jobs.md#deliver-signed-webhooks-from-the-outbox). The [team starter walkthrough](team-operations.md) covers quotas, search, flags, exports and retention.
 
-The next release also includes [conditional and retry-safe writes](write-correctness.md), [per-actor limits](rate-limits.md), [OpenTelemetry trace export](trace-export.md), [key rotation for queued invitations](secret-rotation.md), [expiring rollout overrides](rollouts.md), and [attachment review and previews](attachments.md).
+Release 0.8.0 also added [conditional and retry-safe writes](write-correctness.md), [per-actor limits](rate-limits.md), [OpenTelemetry trace export](trace-export.md), [key rotation for queued invitations](secret-rotation.md), [expiring rollout overrides](rollouts.md), and [attachment review and previews](attachments.md).
 
 ## Batteries worth adding
 
@@ -23,6 +23,11 @@ The next release also includes [conditional and retry-safe writes](write-correct
 | Search ranking and highlighting | A large workspace needs the best matches first and a snippet that shows why each result matched. | Tenant-scoped snippets and rank-based pagination with tested ties |
 | Account export and deletion | A person's records can span multiple workspaces, jobs and file stores. Deletion needs to respect shared records and workspace ownership. | Typed ownership rules and independently auditable export and deletion jobs |
 | Resumable uploads | Users on poor connections should be able to resume a large transfer from the last committed chunk. | An opt-in protocol with lease expiry, per-workspace limits and durable cleanup |
+| Pooled SQLite helpers | Apps write their own binder for one-value and one-row reads, last insert IDs and change counts, and open a second connection in the handler after the guard's. | One-value and one-row helpers, last insert ID, a raw-handle escape hatch, and one request-scoped connection shared by guard and handler |
+| Template sections or a safe HTML builder | Server-rendered lists fall back to hand-written buffer writes, and each one must remember to escape. | Mustache-style sections and inverted sections, or typed `text`, `attr` and scheme-checked `url` writers |
+| Richer contracts | Handlers with array or nested JSON input, form-urlencoded webhooks or nullable fields parse by hand outside the contract. | Arrays, nested objects, form-urlencoded binding and nullable fields with the same 422 errors and OpenAPI output |
+| WebSocket topics | Live updates need app-side mailboxes and polling to reach sockets owned by the event loop. | Thread-safe publish to a socket or topic, subscriptions, and an optional commit hook that wakes subscribers |
+| Webhook outbox per subscription | Apps with per-integration endpoints, payloads over the current limit or provider-specific signatures keep their own delivery table. | Endpoint, secret and signer per event, and payloads around 64 KB stored in a side table |
 
 ## Ideas to revisit when an app needs them
 

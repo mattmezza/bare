@@ -1,6 +1,12 @@
 # bare release notes
 
-## Unreleased
+## 0.8.0
+
+Apps behind a reverse proxy can list its addresses in `trusted_proxies`. `bare_request_client_ip()` then returns the visitor's address for rate limits and logs, and a client can't choose its own bucket by sending `X-Forwarded-For` directly. Webhook and script routes can accept cookie-less writes without the browser Origin check. Pages that serve signed-in and signed-out visitors can make the session optional. Per-request CSP builders allow nonces and per-page sources. Embedded CSS and scripts are served with a strong ETag, gzip when the client accepts it, and immutable caching for versioned names. [Proxies](deployment.md#client-addresses-behind-a-proxy) · [Webhook routes](http.md#accept-a-webhook-or-script-write) · [Optional sessions](sessions.md#serve-signed-in-and-signed-out-visitors) · [CSP](http.md#build-a-csp-per-request) · [Assets](html.md#serve-css-and-scripts)
+
+Job handlers and periodic tasks can run on managed worker threads inside the server process, which start and stop with it. `bare_blob_reply()` answers Range requests on S3 objects by fetching only the requested window. `bare_public_fetch()` retrieves a user-supplied URL only from public addresses, re-checks every redirect and caps the body. [Workers](jobs.md#run-workers-in-the-server-process) · [Stored objects](connections.md#send-a-stored-object) · [Public fetch](http-client.md#fetch-a-user-supplied-url)
+
+Upgrade notes: a request with two `X-Forwarded-For` headers now gets 400. `bare_rate` keys requests by `bare_request_client_ip()`, which is the immediate peer unless `trusted_proxies` is set. `bare_security_headers` keeps headers a handler already set. The asset embedder emits `*_asset` symbols declared in `bare_files.h`.
 
 The team starter ships editable English and German invitation and issue-change email templates. Preview the text, HTML or complete message offline. The worker uses the same renderer with the locale recorded at enqueue time. Private captures and SMTP share the MIME writer. [Email guide](email.md)
 
@@ -121,12 +127,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.7.1 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.8.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.7.1 -f publish=false
+gh workflow run release.yml -f tag=v0.8.0 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)
