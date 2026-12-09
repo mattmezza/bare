@@ -183,7 +183,7 @@ void bare_html_text_str(bare_buffer *buffer, bare_str text)
 {
     if (!buffer) return;
     if (text.len && !text.data) { buffer->failed = true; return; }
-    escape(buffer, text.data, text.len);
+    if (text.len) escape(buffer, text.data, text.len);
 }
 
 static bool safe_url(const char *url)
