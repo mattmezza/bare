@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate embedded assets and the ordered migration table."""
 import argparse
+import gzip
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -8,11 +10,11 @@ import re
 SAFE_MIGRATION = re.compile(r"[0-9]{4}_[a-z0-9_]+\Z")
 
 
-def data_array(symbol, path, raw=None):
+def data_array(symbol, path, raw=None, binary=False):
     if raw is None:
         raw = path.read_bytes()
     content = [f"static const char {symbol}[] = {{"]
-    if b"\x00" in raw or len(raw) > 1024 * 1024:
+    if (b"\x00" in raw and not binary) or len(raw) > 1024 * 1024:
         raise SystemExit(f"{path}: expected a text asset of at most 1 MiB")
     for index in range(0, len(raw), 20):
         content.append("    " + ", ".join(f"(char)0x{byte:02x}" for byte in raw[index:index + 20]) + ",")
@@ -66,7 +68,7 @@ def template_paths(folder, features):
 
 
 def web(folder, css, htmx, features, file_script, alpine):
-    lines = ["#include \"embedded.h\"", "#include \"bare_html.h\""]
+    lines = ["#include \"embedded.h\"", "#include \"bare_files.h\"", "#include \"bare_html.h\""]
     entries = template_paths(folder, features)
     for index, path in enumerate(entries):
         lines.extend(data_array(f"template_{index}", path))
@@ -84,8 +86,24 @@ def web(folder, css, htmx, features, file_script, alpine):
         assets.append(("app_alpine", alpine / "alpine.js"))
         lines.append(f'const char app_alpine_version[] = "{version}";')
     for name, path in assets:
-        lines.extend(data_array(f"{name}_bytes", path))
-        lines.append(f"const bare_str {name} = {{.data = {name}_bytes, .len = sizeof({name}_bytes) - 1}};")
+        lines.extend(asset(name, path))
+    return lines
+
+
+def asset(name, path):
+    """Embed bytes, a bare_str view and a bare_asset with a content ETag."""
+    raw = path.read_bytes()
+    lines = data_array(f"{name}_bytes", path, raw)
+    lines.append(f"const bare_str {name} = {{.data = {name}_bytes, .len = sizeof({name}_bytes) - 1}};")
+    kind = "text/css" if path.suffix == ".css" else "text/javascript"
+    etag = hashlib.sha256(raw).hexdigest()[:16]
+    compressed = gzip.compress(raw, compresslevel=9, mtime=0) if len(raw) >= 1024 else raw
+    encoded = ""
+    if len(compressed) < len(raw):
+        lines.extend(data_array(f"{name}_gzip", path, compressed, binary=True))
+        encoded = f" .gzip = {{{name}_gzip, sizeof({name}_gzip) - 1}},"
+    lines.append(f'const bare_asset {name}_asset = {{.content_type = "{kind}; charset=utf-8", '
+                 f'.data = {{{name}_bytes, sizeof({name}_bytes) - 1}},{encoded} .etag = "\\"{etag}\\""}};')
     return lines
 
 

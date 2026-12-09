@@ -40,7 +40,7 @@ struct bare_request {
     const void *actor;
     void *local;
     bare_method method;
-    bare_str path, query, body, peer;
+    bare_str path, query, body, peer, client;
     const char *csrf_token;
     unsigned allowed_methods;
     bool cross_origin_write, cross_origin_allowed, csrf_verified;
@@ -69,7 +69,7 @@ bool bare_on_cleanup(bare_request *, void (*cleanup)(void *), void *);
 bool bare_request_target(bare_request *, const char *);
 bool bare_add_request_header(bare_request *, const char *, const char *);
 bool bare_valid_header(const char *, const char *);
-const bare_route *bare_spool_route(const bare_app *, bare_method, const char *target);
+const bare_route *bare_find_route(const bare_app *, bare_method, const char *target);
 bare_response *bare_dispatch(bare_request *);
 int bare_status_http(bare_status);
 

@@ -321,7 +321,7 @@ bare_response *bare_json_list(bare_request *request, const bare_contract *contra
 
 static const char *access_name(bare_access access)
 {
-    static const char *const names[] = {"", "public", "session", "bearer", "workspace"};
+    static const char *const names[] = {"", "public", "session", "bearer", "workspace", "optional_session"};
     return names[access];
 }
 
@@ -532,8 +532,11 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
         yyjson_mut_val *scheme = yyjson_mut_obj(doc);
         const char *name = route->access == BARE_API_TOKEN ? "bearer" : "session";
         if (!object_add(doc, scheme, name, yyjson_mut_arr(doc)) ||
-            !yyjson_mut_arr_append(security, scheme) || !object_add(doc, op, "security", security)) return NULL;
+            !yyjson_mut_arr_append(security, scheme) ||
+            (route->access == BARE_OPTIONAL_SESSION && !yyjson_mut_arr_append(security, yyjson_mut_obj(doc))) ||
+            !object_add(doc, op, "security", security)) return NULL;
     }
+    if (route->machine && !yyjson_mut_obj_add_bool(doc, op, "x-bare-machine", true)) return NULL;
     if (route->spool_body) {
         yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
         if (body || !yyjson_mut_obj_add_bool(doc, request_body, "required", true) ||
@@ -609,6 +612,7 @@ char *bare_explain_route(const bare_app *app, bare_method method, const char *pa
             yyjson_mut_obj_add_bool(doc, root, "api", route->api) &&
             yyjson_mut_obj_add_str(doc, root, "source", route->source ? route->source : "");
         if (ok && route->name) ok = yyjson_mut_obj_add_str(doc, root, "name", route->name);
+        if (ok && route->machine) ok = yyjson_mut_obj_add_bool(doc, root, "machine", true);
         if (ok && route->input)
             ok = yyjson_mut_obj_add_str(doc, root, "input", route->input->name) &&
                  yyjson_mut_obj_add_str(doc, root, "input_source", route->input->source);

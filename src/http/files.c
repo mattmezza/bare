@@ -6,6 +6,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -159,5 +160,87 @@ bare_response *bare_file_reply(bare_request *request, int fd, const bare_file_op
     bare_status status = disposition(response, options ? options->attachment : NULL);
     if (status != BARE_OK) return bare_error(request, status);
     if (code == 200 || code == 206) response->file = file;
+    return response;
+}
+
+/* Accept-Encoding allows gzip unless q=0 or only an unlisted "*" is refused. */
+static bool accepts_gzip(bare_str header)
+{
+    bool gzip = false, listed = false, any = false;
+    const char *cursor = header.data, *limit = header.data ? header.data + header.len : NULL;
+    while (cursor && cursor < limit) {
+        const char *end = memchr(cursor, ',', (size_t)(limit - cursor));
+        if (!end) end = limit;
+        while (cursor < end && (*cursor == ' ' || *cursor == '\t')) ++cursor;
+        const char *name = cursor;
+        while (cursor < end && *cursor != ';' && *cursor != ' ' && *cursor != '\t') ++cursor;
+        size_t length = (size_t)(cursor - name);
+        bool refused = false;
+        for (const char *q = memchr(cursor, ';', (size_t)(end - cursor)); q; ) {
+            ++q;
+            while (q < end && (*q == ' ' || *q == '\t')) ++q;
+            if (end - q >= 2 && (*q == 'q' || *q == 'Q') && q[1] == '=') {
+                const char *value = q + 2, *stop = value;
+                while (stop < end && *stop != ';' && *stop != ' ' && *stop != '\t') ++stop;
+                refused = stop > value && *value == '0';
+                for (const char *digit = value + 1; refused && digit < stop; ++digit)
+                    refused = *digit == '.' || *digit == '0';
+            }
+            q = memchr(q, ';', (size_t)(end - q));
+        }
+        if (length == 4 && !strncasecmp(name, "gzip", 4)) {
+            listed = true;
+            gzip = !refused;
+        } else if (length == 1 && *name == '*') {
+            any = !refused;
+        }
+        cursor = end < limit ? end + 1 : end;
+    }
+    return listed ? gzip : any;
+}
+
+/* Weak comparison of If-None-Match entity tags, as RFC 9110 requires. */
+static bool none_match(bare_str header, const char *tag)
+{
+    size_t size = strlen(tag);
+    const char *cursor = header.data, *limit = header.data ? header.data + header.len : NULL;
+    while (cursor && cursor < limit) {
+        while (cursor < limit && (*cursor == ' ' || *cursor == '\t' || *cursor == ',')) ++cursor;
+        if (cursor == limit) break;
+        if (*cursor == '*') return true;
+        if (limit - cursor > 2 && cursor[0] == 'W' && cursor[1] == '/') cursor += 2;
+        if (*cursor != '"') return false;
+        const char *close = memchr(cursor + 1, '"', (size_t)(limit - cursor - 1));
+        if (!close) return false;
+        if ((size_t)(close + 1 - cursor) == size && !memcmp(cursor, tag, size)) return true;
+        cursor = close + 1;
+    }
+    return false;
+}
+
+bare_response *bare_asset_reply(bare_request *request, const bare_asset *asset, bool immutable)
+{
+    const char *etag = asset ? asset->etag : NULL;
+    size_t size = etag ? strlen(etag) : 0;
+    if (!asset || (asset->data.len && !asset->data.data) || (asset->gzip.len && !asset->gzip.data) ||
+        asset->data.len > request->max_response || asset->gzip.len > request->max_response ||
+        (etag && (size < 3 || size > 256 || etag[0] != '"' || etag[size - 1] != '"' ||
+                  memchr(etag + 1, '"', size - 2) || !bare_valid_header("ETag", etag))))
+        return bare_error(request, BARE_INVALID);
+    bool gzip = asset->gzip.len && accepts_gzip(bare_request_header(request, "Accept-Encoding"));
+    char tag[264];
+    snprintf(tag, sizeof(tag), "%.*s%s", (int)(size ? size - 1 : 0), etag ? etag : "", gzip ? "-gzip\"" : "\"");
+    bool fresh = etag && (request->method == BARE_GET || request->method == BARE_HEAD) &&
+                 none_match(bare_request_header(request, "If-None-Match"), tag);
+    bare_response *response = bare_reply(request, fresh ? 304 : 200, asset->content_type, BARE_STR(""));
+    if (!response) return bare_error(request, BARE_INTERNAL);
+    if (!fresh) response->body = gzip ? asset->gzip : asset->data;
+    if ((etag && bare_response_header(response, "ETag", tag) != BARE_OK) ||
+        (gzip && !fresh && bare_response_header(response, "Content-Encoding", "gzip") != BARE_OK) ||
+        (asset->gzip.len && bare_response_header(response, "Vary", "Accept-Encoding") != BARE_OK))
+        return bare_error(request, BARE_INTERNAL);
+    /* Protected routes refuse this and keep the private, no-store default. */
+    bare_response_header(response, "Cache-Control",
+                         immutable ? "public, max-age=31536000, immutable" : "no-cache");
     return response;
 }

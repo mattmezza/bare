@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 typedef struct network_peer network_peer;
+typedef struct { int family; unsigned char bytes[16]; } ip_address;
 
 typedef struct request_work {
     bare_request request;
@@ -86,6 +87,8 @@ struct bare_server {
     network_peer *peers;
     request_work *head, *tail, *inflight;
     unsigned inflight_count;
+    ip_address proxies[16];
+    size_t proxy_count;
 };
 
 static void wake_reactor(bare_server *server)
@@ -333,12 +336,61 @@ static void upload_chunk(struct evhttp_request *http, void *argument)
     peer->paused = true;
 }
 
+static bool parse_ip(const char *text, size_t length, ip_address *out)
+{
+    char copy[INET6_ADDRSTRLEN];
+    if (!text || !length || length >= sizeof(copy)) return false;
+    memcpy(copy, text, length);
+    copy[length] = '\0';
+    *out = (ip_address){.family = AF_INET};
+    if (inet_pton(AF_INET, copy, out->bytes) == 1) return true;
+    out->family = AF_INET6;
+    if (inet_pton(AF_INET6, copy, out->bytes) != 1) return false;
+    static const unsigned char mapped[12] = {[10] = 0xff, [11] = 0xff};
+    if (!memcmp(out->bytes, mapped, sizeof(mapped))) {
+        *out = (ip_address){.family = AF_INET, .bytes = {out->bytes[12], out->bytes[13], out->bytes[14], out->bytes[15]}};
+    }
+    return true;
+}
+
+static bool trusted_proxy(const bare_server *server, const char *text, size_t length, bool *valid)
+{
+    ip_address address;
+    *valid = parse_ip(text, length, &address);
+    for (size_t i = 0; *valid && i < server->proxy_count; ++i) {
+        if (server->proxies[i].family == address.family &&
+            !memcmp(server->proxies[i].bytes, address.bytes, sizeof(address.bytes))) return true;
+    }
+    return false;
+}
+
+/* Walk X-Forwarded-For from the right while hops belong to trusted proxies. */
+static bare_str client_address(const bare_server *server, const bare_request *request)
+{
+    bool valid;
+    if (!trusted_proxy(server, request->peer.data, request->peer.len, &valid)) return request->peer;
+    bare_str hops = bare_request_header(request, "X-Forwarded-For");
+    const char *end = hops.data ? hops.data + hops.len : NULL;
+    while (end && end > hops.data) {
+        const char *start = end;
+        while (start > hops.data && start[-1] != ',') --start;
+        const char *first = start, *last = end;
+        while (first < last && (*first == ' ' || *first == '\t')) ++first;
+        while (last > first && (last[-1] == ' ' || last[-1] == '\t')) --last;
+        bool trusted = trusted_proxy(server, first, (size_t)(last - first), &valid);
+        if (!valid) break;
+        if (!trusted) return (bare_str){first, (size_t)(last - first)};
+        end = start > hops.data ? start - 1 : start;
+    }
+    return request->peer;
+}
+
 static int request_policy(struct evhttp_request *http, void *argument)
 {
     bare_server *server = argument;
     const char *target = evhttp_request_get_uri(http);
-    const bare_route *route = bare_spool_route(server->app, request_method(evhttp_request_get_command(http)), target);
-    if (!route) return 0;
+    const bare_route *route = bare_find_route(server->app, request_method(evhttp_request_get_command(http)), target);
+    if (!route || !route->spool_body) return 0;
     size_t limit = server->options.upload_bytes;
     if (route->spool_max_bytes && route->spool_max_bytes < limit) limit = route->spool_max_bytes;
     struct evhttp_connection *connection = evhttp_request_get_connection(http);
@@ -349,7 +401,8 @@ static int request_policy(struct evhttp_request *http, void *argument)
     const char *origin = evhttp_find_header(headers, "Origin");
     const char *cookie = evhttp_find_header(headers, "Cookie");
     if (!host || strcmp(host, server->host)) return 400;
-    if ((cookie || server->options.exposure == BARE_LOOPBACK_ONLY || origin) &&
+    bool machine = route->machine && !origin && !cookie;
+    if (!machine && (cookie || server->options.exposure == BARE_LOOPBACK_ONLY || origin) &&
         (!origin || strcmp(origin, server->origin))) return 403;
     const char *length = evhttp_find_header(headers, "Content-Length");
     if (!length || evhttp_find_header(headers, "Transfer-Encoding")) return 411;
@@ -395,7 +448,10 @@ static int copy_request(request_work *work, struct evhttp_request *http)
                                      !strncasecmp(content_type.data, "multipart/form-data", 19));
     if (request->method != BARE_GET && request->method != BARE_HEAD && request->method != BARE_OPTIONS &&
         (!origin.data || strcmp(origin.data, server->origin))) {
-        if (server->options.exposure == BARE_LOOPBACK_ONLY || cookie.data || form) return 403;
+        const bare_route *route = origin.data || cookie.data ? NULL :
+            bare_find_route(server->app, request->method, request->path.data);
+        bool machine = route && route->machine;
+        if (!machine && (server->options.exposure == BARE_LOOPBACK_ONLY || cookie.data || form)) return 403;
         request->cross_origin_write = origin.data != NULL;
     }
     char *peer_address = NULL;
@@ -406,6 +462,7 @@ static int copy_request(request_work *work, struct evhttp_request *http)
         char *copy = bare_copy(request, (bare_str){peer_address, length});
         if (!copy) return 500;
         request->peer = (bare_str){copy, length};
+        if (server->proxy_count) request->client = client_address(server, request);
     }
     if (work->peer->upload) return work->peer->upload_size ? 0 : 507;
     struct evbuffer *input = evhttp_request_get_input_buffer(http);
@@ -990,6 +1047,17 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     }
     if ((o->tls_certificate == NULL) != (o->tls_private_key == NULL) ||
         (o->tls_certificate && !bare_http_tls_enabled())) return BARE_INVALID;
+    for (const char *item = o->trusted_proxies; item && *item; ) {
+        const char *end = item + strcspn(item, ",");
+        const char *first = item, *last = end;
+        while (first < last && *first == ' ') ++first;
+        while (last > first && last[-1] == ' ') --last;
+        if (server->proxy_count == sizeof(server->proxies) / sizeof(*server->proxies) ||
+            !parse_ip(first, (size_t)(last - first), &server->proxies[server->proxy_count++]) ||
+            (*end && !end[1])) return BARE_INVALID;
+        item = *end ? end + 1 : end;
+    }
+    o->trusted_proxies = NULL;
     const char *listen = o->listen_address ? o->listen_address : "127.0.0.1:0";
     char ip[INET_ADDRSTRLEN];
     const char *colon = strchr(listen, ':');

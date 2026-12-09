@@ -167,7 +167,7 @@ static bare_response *rate_before(bare_request *request, void *context)
     bare_rate_limiter *limit = context;
     if (!limit) return bare_error(request, BARE_INVALID);
     bare_str key = limit->options.key ? limit->options.key(request, limit->options.context)
-                                       : bare_request_peer(request);
+                                       : bare_request_client_ip(request);
     if (!key.data && !limit->options.key) key = BARE_STR("local");
     if (!key.data && !key.len && limit->options.skip_without_key) return NULL;
     unsigned retry;
