@@ -1,6 +1,6 @@
 # bare release notes
 
-## Unreleased
+## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.
 
@@ -131,12 +131,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.8.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.8.1 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.8.0 -f publish=false
+gh workflow run release.yml -f tag=v0.8.1 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)
