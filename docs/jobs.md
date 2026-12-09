@@ -105,6 +105,154 @@ Apply the schedule overlap migration before enabling this mode. When changing an
 
 ## Deliver signed webhooks from the outbox
 
-Call `bare_webhook_enqueue()` in the same transaction as the business change. Provide a topic, a JSON object of up to 3,900 bytes, and a retry limit. The queued job is the outbox record. The worker handles HTTPS delivery after commit. [Webhook API](../include/bare_webhook.h) · [Configure a destination](team-operations.md#configure-the-webhook-destination)
+Use the outbox when a committed change should notify a URL, such as an integration that a workspace admin set up. Each delivery belongs to a subscription, your app's name for one integration. bare stores the event in a delivery table, signs it with the subscription's current secret when the worker sends it and records whether it arrived.
+
+Copy the delivery table from the team starter into your app's migrations. Keep the column names and checks, because bare reads and updates them. [Migration](../starters/team/migrations/0019_webhook_deliveries.sql) · [Webhook API](../include/bare_webhook.h)
+
+### Enqueue an event for a subscription
+
+Call `bare_webhook_enqueue()` in the same write transaction as the business change. Name the subscription and, optionally, the record the event describes:
+
+```c
+char subscription[32], reference[32];
+snprintf(subscription, sizeof(subscription), "integration:%lld", integration_id);
+snprintf(reference, sizeof(reference), "message:%lld", message_id);
+return bare_webhook_enqueue(tx, &(bare_webhook_event){
+    .subscription = {subscription, strlen(subscription)},
+    .reference = {reference, strlen(reference)},
+    .topic = BARE_STR("message.created"),
+    .json = event_json,
+    .available_at = now,
+    .max_attempts = 8,
+});
+```
+
+Propagate a failure so the business write rolls back. After commit, `bare_webhook_deliveries` has a `pending` row with a random 64-character delivery ID, and the job queue has a `bare_webhook_delivery` job that carries only that ID.
+
+### Deliver from a worker
+
+Write a resolver that looks up the subscription's endpoint, secret and signer. The worker calls it each time it sends, inside a read transaction, so an edited URL or rotated secret applies to deliveries that are already queued. Return `BARE_NOT_FOUND` for a deleted or disabled integration.
+
+```c
+static bare_status resolve_integration(void *app, bare_tx *tx, bare_str subscription,
+                                       bare_webhook_target *target)
+{
+    integration found = {0};
+    bare_status status = integration_by_subscription(tx, subscription, &found);
+    if (status != BARE_OK) return status; /* BARE_NOT_FOUND when deleted or disabled. */
+    snprintf(target->url, sizeof(target->url), "%s", found.endpoint);
+    snprintf(target->secret, sizeof(target->secret), "%s", found.secret);
+    target->signer = found.slack ? (bare_webhook_signer){.sign = bare_webhook_sign_slack}
+                                 : (bare_webhook_signer){&app_hmac, bare_webhook_sign_hmac};
+    return BARE_OK;
+}
+
+static bare_status deliver_webhook(void *context, const bare_job *job, const bare_worker_control *control)
+{
+    (void)control;
+    app_state *app = context;
+    return bare_webhook_deliver(&app->outbox, job, bare_clock_system(NULL));
+}
+```
+
+At startup, fill the outbox once and register the handler for `BARE_WEBHOOK_DELIVERY_JOB`:
+
+```c
+static const bare_webhook_fetch_options fetch = {.any_port = true};
+app->outbox = (bare_webhook_outbox){.db = app->db, .context = app, .resolve = resolve_integration};
+bare_status status = bare_webhook_public_transport(&fetch, &app->outbox.transport);
+const bare_job_handler handlers[] = {{BARE_WEBHOOK_DELIVERY_JOB, deliver_webhook}};
+```
+
+The transport posts through [`bare_public_fetch()`](http-client.md#fetch-a-user-supplied-url), so a URL that resolves to a private or loopback address is refused. It requires HTTPS, follows no redirects, reads at most 512 bytes of the reply and gives up after 2 seconds to connect or 10 seconds in total. Build with `NETWORK=1`. Set `.allow_http` and `.allow_private` only in development and tests.
+
+`bare_webhook_deliver()` reads the delivery and resolves its target in one read transaction. It signs and posts outside any transaction, then records the outcome in a short write transaction.
+
+| Outcome | Delivery row | Job |
+| --- | --- | --- |
+| The endpoint replies 2xx | `delivered`, with `delivered_at` | Acknowledged |
+| Another status, a timeout or a refused URL | `pending`, with `attempts` and `last_status` | Retried with backoff |
+| The job's last attempt fails | `failed` | Failed |
+| The resolver returns `BARE_NOT_FOUND` | `failed` | Acknowledged |
+| The row is gone or already delivered | Unchanged | Acknowledged without sending |
+
+A retry or a redelivery after lease expiry sends the same delivery ID. Receivers should store the ID with their side effect and answer 2xx to an ID they have already processed.
+
+### Show and edit deliveries
+
+Count outcomes per subscription for an admin page:
+
+```sql
+SELECT count(*) FILTER (WHERE status = 'delivered') AS delivered,
+       count(*) FILTER (WHERE status = 'failed') AS failed
+FROM bare_webhook_deliveries WHERE subscription = ?1;
+```
+
+You can rewrite a delivery's body while it is still pending, for example after the message it describes is edited. The signature is computed from the current body when the worker sends, so the receiver always gets a matching signature. Keep the body a JSON object within the size limit.
+
+```sql
+UPDATE bare_webhook_deliveries SET body = json_set(body, '$.event.text', ?2)
+WHERE reference = ?1 AND status = 'pending';
+```
+
+Deleting a pending row cancels the delivery. The worker then acknowledges its job without sending.
+
+### Choose a signer
+
+A signer adds the signature headers for one request. The resolver picks one per subscription.
+
+| Signer | Headers | Signed bytes |
+| --- | --- | --- |
+| `bare_webhook_sign_bare` | `Bare-Delivery-Id`, `Bare-Topic`, `Bare-Timestamp`, `Bare-Signature: v1=<hex>` | `timestamp.id.topic.` followed by the body |
+| `bare_webhook_sign_slack` | `X-Slack-Signature: v0=<hex>`, `X-Slack-Request-Timestamp` | `v0:timestamp:` followed by the body |
+| `bare_webhook_sign_hmac` | Your signature header with `sha256=<hex>`, and optionally a delivery header with the ID | The body |
+
+Each `<hex>` is the lowercase hex HMAC-SHA256 under the subscription's secret. Configure the HMAC signer with your header names:
+
+```c
+static const bare_webhook_hmac app_hmac = {
+    .signature_header = "X-Chat-Signature",
+    .delivery_header = "X-Chat-Delivery",
+};
+```
+
+For another scheme, write a function with the same signature as the built-ins that computes the value and calls `bare_webhook_header_add()`. A signer can add up to four headers. The outbox adds `Content-Type: application/json`.
+
+### Sign a request outside the outbox
+
+Use `bare_webhook_sign()` when a request is sent and answered right away, such as a Slack-style slash command. It fills headers in your own storage and allocates nothing:
+
+```c
+bare_webhook_headers signed_headers;
+bare_status status = bare_webhook_sign(&(bare_webhook_signer){.sign = bare_webhook_sign_slack},
+    &(bare_webhook_message){.body = form, .secret = secret, .timestamp = now}, &signed_headers);
+bare_header headers[5] = {{"Content-Type", "application/x-www-form-urlencoded"}};
+memcpy(headers + 1, signed_headers.items, signed_headers.count * sizeof(*headers));
+/* Send with bare_public_fetch(), .headers = headers, .header_count = signed_headers.count + 1. */
+```
+
+To check an incoming signature, sign the received body with the same signer and timestamp, then compare the header values with `bare_webhook_signature_equal()`, which runs in constant time. Reject timestamps outside a few minutes of your clock.
+
+### Limits and retention
+
+| Field | Limit |
+| --- | --- |
+| Body | A JSON object of up to 65,536 bytes (`BARE_WEBHOOK_MAX_BODY`) |
+| Topic | Up to 64 bytes of `a-z`, `0-9`, `.`, `_` and `-` |
+| Subscription and reference | Up to 64 bytes of letters, digits, `.`, `_`, `:`, `/` and `-` |
+| Secret | 1–256 bytes of text |
+| URL | An absolute `https://` URL of up to 2,048 bytes |
+
+Rows stay in the table until your app deletes them. Prune finished deliveries from a [recurring job](#run-a-recurring-job):
+
+```sql
+DELETE FROM bare_webhook_deliveries WHERE status <> 'pending' AND created_at < ?1;
+```
+
+`created_at` is SQLite's clock at enqueue and `delivered_at` is the worker's `now`, both in UTC epoch seconds. If a worker dies during a job's last attempt, the queue marks the job failed when its lease expires and the row stays `pending`. Find those through failed `bare_webhook_delivery` jobs in `bare_jobs`. [Delivery tests](../tests/drivers.c)
+
+### Send to the operator's endpoint
+
+Leave `.subscription` empty to send every event to one endpoint that the operator configures, as the team starter does. The JSON object is then at most 3,900 bytes and the queued `bare_webhook` job is itself the outbox record. Deliver it with `bare_webhook_send()` and the `bare_curl_webhook()` driver. [Configure a destination](team-operations.md#configure-the-webhook-destination)
 
 The receiver gets `Bare-Delivery-Id`, `Bare-Topic`, `Bare-Timestamp`, and `Bare-Signature`. Verify the signature as `v1=` plus lowercase hex HMAC-SHA256 of `timestamp.id.topic.` followed by the exact request body. Compare signatures in constant time, allow a short clock skew, and record the stable delivery ID atomically with the receiver's side effect. Acknowledge a previously processed ID with a 2xx so the worker can finish. [HTTPS fixture](../tools/tls_smoke.py)

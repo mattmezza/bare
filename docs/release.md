@@ -1,5 +1,11 @@
 # bare release notes
 
+## Unreleased
+
+- Webhooks can go to per-subscription endpoints, such as integrations that workspace admins configure. Name a `.subscription` when calling `bare_webhook_enqueue()`. The event is stored in the `bare_webhook_deliveries` table with a body of up to 64 KiB. The worker's resolver picks the current URL, secret and signer at send time. `bare_webhook_deliver()` posts through `bare_public_fetch()` and records delivered or failed status and attempts per subscription. Copy migration `0019_webhook_deliveries` into your app before using it. [Webhook outbox](jobs.md#deliver-signed-webhooks-from-the-outbox)
+- Built-in signers cover bare's `Bare-Signature`, Slack's v0 scheme and a `sha256=` HMAC with your own header names. `bare_webhook_sign()` signs a synchronous request, such as a slash command, into caller storage. `bare_webhook_signature_equal()` compares received signatures in constant time. [Signers](jobs.md#choose-a-signer)
+- Events without a subscription still go to the operator's endpoint through `bare_webhook_send()`, with the same 3,900-byte limit and headers. `bare_webhook_event` gained two trailing fields, so existing designated initializers compile unchanged.
+
 ## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.

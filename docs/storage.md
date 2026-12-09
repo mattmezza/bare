@@ -68,4 +68,4 @@ Use the worker's schedule ledger for fixed UTC intervals. [Declare a schedule](j
 
 ## Deliver signed webhooks from the outbox
 
-Queue signed HTTPS deliveries alongside a business change. [Configure the webhook outbox](jobs.md#deliver-signed-webhooks-from-the-outbox)
+Queue signed HTTPS deliveries to per-subscription or operator endpoints alongside a business change. [Configure the webhook outbox](jobs.md#deliver-signed-webhooks-from-the-outbox)
