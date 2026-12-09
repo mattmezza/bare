@@ -1,0 +1,55 @@
+{
+  "message_batch": {
+    "kind": "input",
+    "fields": {
+      "channel": {"type": "i64", "source": "path", "min": 1},
+      "ids": {"type": "array", "min_items": 1, "max_items": 3, "items": {"type": "i64", "min": 1}},
+      "tags": {"type": "array", "max_items": 2, "required": false,
+               "items": {"type": "text", "max": 8, "check": "lowercase"}},
+      "topic": {"type": "text", "max": 40, "required": false, "nullable": true},
+      "zone": {"type": "text", "max": 40, "required": false, "check": "known_zone"},
+      "metadata": {"type": "object", "required": false, "nullable": true, "fields": {
+        "event_type": {"type": "text", "max": 32},
+        "payload": {"type": "object", "unknown": "ignore", "fields": {
+          "pinned": {"type": "bool", "required": false}
+        }}
+      }},
+      "attachments": {"type": "array", "max_items": 2, "required": false, "items": {"type": "object", "fields": {
+        "title": {"type": "text", "max": 20},
+        "priority": {"type": "i64", "required": false, "nullable": true, "check": "even"}
+      }}}
+    }
+  },
+  "slash_command": {
+    "kind": "input",
+    "unknown": "ignore",
+    "fields": {
+      "command": {"type": "text", "min": 2, "max": 32},
+      "text": {"type": "text", "max": 4000},
+      "channel_id": {"type": "text", "max": 32},
+      "user_id": {"type": "text", "max": 32},
+      "response_url": {"type": "text", "max": 500, "required": false},
+      "labels": {"type": "array", "max_items": 3, "required": false, "items": {"type": "text", "max": 16}}
+    }
+  },
+  "id_filter": {
+    "kind": "input",
+    "fields": {
+      "ids": {"type": "array", "source": "query", "max_items": 3, "items": {"type": "i64", "min": 1}}
+    }
+  },
+  "message_view": {
+    "kind": "output",
+    "fields": {
+      "id": {"type": "i64", "min": 1},
+      "tags": {"type": "array", "max_items": 4, "items": {"type": "text", "max": 8}},
+      "topic": {"type": "text", "max": 40, "nullable": true},
+      "author": {"type": "object", "fields": {"name": {"type": "text", "max": 20}}},
+      "reactions": {"type": "array", "max_items": 4, "items": {"type": "object", "fields": {
+        "emoji": {"type": "text", "max": 8},
+        "count": {"type": "i64", "min": 0}
+      }}},
+      "edited": {"type": "bool", "required": false}
+    }
+  }
+}

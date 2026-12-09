@@ -9,8 +9,37 @@
 #include <stdint.h>
 #include <string.h>
 
-typedef struct { bare_str text; bool flag, has_flag; } input;
+typedef struct { int64_t id; bool has_id; } meta_item;
+typedef struct { const meta_item *items; size_t count; } meta_list;
+typedef struct { bare_str note; bool has_note, note_null; meta_list items; bool has_items; } meta;
+typedef struct {
+    bare_str text;
+    bool flag, has_flag;
+    bare_text_list tags;
+    bool has_tags;
+    meta meta;
+    bool has_meta, meta_null;
+} input;
 
+static const bare_field item_fields[] = {
+    {.name = "id", .type = BARE_FIELD_I64, .source = BARE_BODY_FIELD, .offset = offsetof(meta_item, id),
+     .presence_offset = offsetof(meta_item, has_id), .path = "meta.items[].id"},
+};
+static const bare_contract item_contract = {
+    .name = "meta_item", .source = __FILE__, .size = sizeof(meta_item), .fields = item_fields, .count = 1,
+};
+static const bare_field meta_fields[] = {
+    {.name = "note", .type = BARE_FIELD_TEXT, .source = BARE_BODY_FIELD, .offset = offsetof(meta, note),
+     .presence_offset = offsetof(meta, has_note), .max_bytes = 64, .nullable = true,
+     .null_offset = offsetof(meta, note_null), .path = "meta.note"},
+    {.name = "items", .type = BARE_FIELD_ARRAY, .source = BARE_BODY_FIELD, .offset = offsetof(meta, items),
+     .presence_offset = offsetof(meta, has_items), .item_type = BARE_FIELD_OBJECT, .max_items = 8,
+     .object = &item_contract, .path = "meta.items"},
+};
+static const bare_contract meta_contract = {
+    .name = "meta", .source = __FILE__, .size = sizeof(meta), .fields = meta_fields, .count = 2,
+    .ignore_unknown = true,
+};
 static const bare_rules text_rules = {.min_bytes = 1, .nonblank = true};
 static const bare_field fields[] = {
     {.name = "text", .type = BARE_FIELD_TEXT, .source = BARE_BODY_FIELD,
@@ -18,6 +47,12 @@ static const bare_field fields[] = {
      .rules = &text_rules},
     {.name = "flag", .type = BARE_FIELD_BOOL, .source = BARE_BODY_FIELD,
      .offset = offsetof(input, flag), .presence_offset = offsetof(input, has_flag)},
+    {.name = "tags", .type = BARE_FIELD_ARRAY, .source = BARE_BODY_FIELD, .offset = offsetof(input, tags),
+     .presence_offset = offsetof(input, has_tags), .max_bytes = 16, .item_type = BARE_FIELD_TEXT,
+     .min_items = 1, .max_items = 4},
+    {.name = "meta", .type = BARE_FIELD_OBJECT, .source = BARE_BODY_FIELD, .offset = offsetof(input, meta),
+     .presence_offset = offsetof(input, has_meta), .object = &meta_contract, .nullable = true,
+     .null_offset = offsetof(input, meta_null)},
 };
 static const bare_contract contract = {
     .name = "input", .source = __FILE__, .size = sizeof(input),

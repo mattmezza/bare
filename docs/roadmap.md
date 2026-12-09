@@ -23,7 +23,6 @@ Release 0.8.0 also added [conditional and retry-safe writes](write-correctness.m
 | Search ranking and highlighting | A large workspace needs the best matches first and a snippet that shows why each result matched. | Tenant-scoped snippets and rank-based pagination with tested ties |
 | Account export and deletion | A person's records can span multiple workspaces, jobs and file stores. Deletion needs to respect shared records and workspace ownership. | Typed ownership rules and independently auditable export and deletion jobs |
 | Resumable uploads | Users on poor connections should be able to resume a large transfer from the last committed chunk. | An opt-in protocol with lease expiry, per-workspace limits and durable cleanup |
-| Richer contracts | Handlers with array or nested JSON input, form-urlencoded webhooks or nullable fields parse by hand outside the contract. | Arrays, nested objects, form-urlencoded binding and nullable fields with the same 422 errors and OpenAPI output |
 
 ## Ideas to revisit when an app needs them
 

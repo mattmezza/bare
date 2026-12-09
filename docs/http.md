@@ -95,7 +95,7 @@ Browsers send `Origin` on writes, and bare refuses a write whose origin it can't
 
 On a machine route, a POST, PUT, PATCH or DELETE without `Origin` reaches the handler when it also has no `Cookie` header. This applies in loopback and standalone exposure, including URL-encoded and multipart bodies such as Slack-style slash commands. A request that does send `Origin` must still match the configured origin, and a cookie-carrying request without one still gets 403. Spooled uploads follow the same rule.
 
-The route carries no ambient browser credential, so authenticate the caller yourself. Use `BARE_API_TOKEN` with a bearer guard, or check a secret path token or signature in the handler. `bare explain route` and OpenAPI (`x-bare-machine`) report the flag.
+The route carries no ambient browser credential, so authenticate the caller yourself. Use `BARE_API_TOKEN` with a bearer guard, or check a secret path token or signature in the handler. `bare explain route` and OpenAPI (`x-bare-machine`) report the flag. To bind a URL-encoded post to a typed record, see [form posts from another service](validation.md#bind-a-form-post-from-another-service).
 
 ## Request layers
 

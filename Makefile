@@ -120,6 +120,12 @@ http-client-example: $(BUILD)/http-client-example
 $(BUILD)/runtime-test: tests/runtime.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
+$(BUILD)/contracts-test/contracts.gen.c $(BUILD)/contracts-test/contracts.gen.h &: tests/contracts/contracts.json tools/contracts.py
+	$(PYTHON) tools/contracts.py $< $(BUILD)/contracts-test --display-source tests/contracts/contracts.json
+
+$(BUILD)/contracts-test/test: tests/contracts/main.c $(BUILD)/contracts-test/contracts.gen.c $(BUILD)/libbare.a
+	$(CC) $(CPPFLAGS) -I$(BUILD)/contracts-test $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+
 $(BUILD)/fuzz: tests/fuzz.c $(BUILD)/libbare.a
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -fsanitize=fuzzer $^ $(LDLIBS) -o $@
 
@@ -140,8 +146,10 @@ $(BUILD)/network-probe: tests/network_probe.c $(BUILD)/libbare.a
 endif
 
 check: all
-test: check $(BUILD)/runtime-test $(BUILD)/drivers-test cache-example http-client-example
+test: check $(BUILD)/runtime-test $(BUILD)/drivers-test $(BUILD)/contracts-test/test cache-example http-client-example
 	$(BUILD)/runtime-test
+	$(BUILD)/contracts-test/test
+	$(PYTHON) tests/contracts/check_generator.py
 	$(BUILD)/drivers-test
 clean:
 	rm -rf -- $(BUILD)

@@ -29,6 +29,8 @@ static const bare_field *find_field(const bare_contract *contract, bare_field_so
     return NULL;
 }
 
+enum { BARE_JSON_DEPTH = 16, BARE_ARRAY_BYTES = 1024 * 1024 };
+
 typedef struct {
     bare_request *request;
     const bare_contract *contract;
@@ -37,16 +39,25 @@ typedef struct {
     bool seen[BARE_CONTRACT_FIELDS];
     bool invalid;
     unsigned unreliable_sources;
+    size_t issues;
+    size_t array_bytes; /* Remaining request memory for array items. */
 } binding;
 
 static bare_status rejected(binding *bind, const bare_field *field, bare_field_source source,
                             bare_validation_code code)
 {
-    bare_validation_add(bind->errors, field ? field->name : NULL, source, code);
+    bare_validation_add(bind->errors, field ? bare_field_report_name(field) : NULL, source, code);
     bind->invalid = true;
+    ++bind->issues;
     if (code == BARE_FIELD_MALFORMED || code == BARE_FIELD_MEDIA_TYPE)
         bind->unreliable_sources |= 1U << source;
     return BARE_OK;
+}
+
+static void set_flag(char *output, size_t offset)
+{
+    bool value = true;
+    memcpy(output + offset, &value, sizeof(value));
 }
 
 static bool read_integer(bare_str text, yyjson_val *json, int64_t *value)
@@ -69,13 +80,11 @@ static bool read_integer(bare_str text, yyjson_val *json, int64_t *value)
     return errno != ERANGE;
 }
 
-static bare_status assign(binding *bind, const bare_field *field, size_t index,
-                          bare_str text, yyjson_val *json)
+/* Convert one query, form or JSON scalar into its slot. */
+static bare_status bind_scalar(binding *bind, const bare_field *field, bare_field_type type,
+                               bare_str text, yyjson_val *json, char *slot)
 {
-    if (bind->seen[index]) return rejected(bind, field, field->source, BARE_FIELD_DUPLICATE);
-    bind->seen[index] = true;
-    char *slot = bind->output + field->offset;
-    if (field->type == BARE_FIELD_TEXT) {
+    if (type == BARE_FIELD_TEXT) {
         if (json) {
             if (!yyjson_is_str(json)) return rejected(bind, field, field->source, BARE_FIELD_TYPE);
             text = (bare_str){yyjson_get_str(json), yyjson_get_len(json)};
@@ -86,7 +95,7 @@ static bare_status assign(binding *bind, const bare_field *field, size_t index,
         if (!copy) return BARE_INTERNAL;
         bare_str value = {copy, text.len};
         memcpy(slot, &value, sizeof(value));
-    } else if (field->type == BARE_FIELD_I64) {
+    } else if (type == BARE_FIELD_I64) {
         int64_t value;
         if (!read_integer(text, json, &value))
             return rejected(bind, field, field->source, BARE_FIELD_TYPE);
@@ -105,11 +114,134 @@ static bare_status assign(binding *bind, const bare_field *field, size_t index,
         }
         memcpy(slot, &value, sizeof(value));
     }
-    if (field->presence_offset != SIZE_MAX) {
-        bool present = true;
-        memcpy(bind->output + field->presence_offset, &present, sizeof(present));
+    return BARE_OK;
+}
+
+static bool reserve(binding *bind, size_t bytes, void **items)
+{
+    *items = NULL;
+    if (!bytes) return true;
+    if (bytes > bind->array_bytes) return false;
+    bind->array_bytes -= bytes;
+    *items = bare_request_alloc(bind->request, bytes);
+    return true;
+}
+
+static bare_status bind_object(binding *, const bare_contract *, char *output, yyjson_val *,
+                               bool *seen, const bare_field *owner);
+
+/* A JSON array stops at its first item with an issue. */
+static bare_status bind_array(binding *bind, const bare_field *field, yyjson_val *json, char *slot)
+{
+    if (!yyjson_is_arr(json)) return rejected(bind, field, field->source, BARE_FIELD_TYPE);
+    size_t size = bare_item_size(field);
+    bare_list_view list = {NULL, yyjson_arr_size(json)};
+    void *items = NULL;
+    if (list.count > field->max_items || !reserve(bind, list.count * size, &items)) {
+        memcpy(slot, &list, sizeof(list));
+        return rejected(bind, field, field->source, BARE_FIELD_TOO_LONG);
+    }
+    if (list.count && !items) return BARE_INTERNAL;
+    list.items = items;
+    memcpy(slot, &list, sizeof(list));
+    yyjson_arr_iter iter = yyjson_arr_iter_with(json);
+    yyjson_val *value;
+    for (char *item = items; (value = yyjson_arr_iter_next(&iter)); item += size) {
+        size_t issues = bind->issues;
+        bare_status status = field->item_type != BARE_FIELD_OBJECT ?
+            bind_scalar(bind, field, field->item_type, (bare_str){0}, value, item) :
+            yyjson_is_obj(value) ? bind_object(bind, field->object, item, value, NULL, field) :
+            rejected(bind, field, field->source, BARE_FIELD_TYPE);
+        if (status != BARE_OK || issues != bind->issues) return status;
     }
     return BARE_OK;
+}
+
+/* Repeated query or form names append to a scalar array. Counting past the
+ * limit only reports once, and rejection clears the record. */
+static bare_status bind_repeated(binding *bind, const bare_field *field, bare_str text, char *slot)
+{
+    if (field->item_type == BARE_FIELD_OBJECT) return rejected(bind, field, field->source, BARE_FIELD_TYPE);
+    bare_list_view list;
+    memcpy(&list, slot, sizeof(list));
+    size_t size = bare_item_size(field);
+    bare_status status = BARE_OK;
+    if (list.count >= field->max_items) {
+        if (list.count == field->max_items) status = rejected(bind, field, field->source, BARE_FIELD_TOO_LONG);
+    } else {
+        if (!list.items) {
+            void *items;
+            if (!reserve(bind, field->max_items * size, &items))
+                return rejected(bind, field, field->source, BARE_FIELD_TOO_LONG);
+            if (!items) return BARE_INTERNAL;
+            list.items = items;
+        }
+        status = bind_scalar(bind, field, field->item_type, text, NULL, (char *)list.items + list.count * size);
+    }
+    ++list.count;
+    memcpy(slot, &list, sizeof(list));
+    return status;
+}
+
+static bare_status assign(binding *bind, const bare_field *field, bool *seen, size_t index,
+                          char *output, bare_str text, yyjson_val *json)
+{
+    bool repeated = field->type == BARE_FIELD_ARRAY && !json;
+    if (seen[index] && !repeated) return rejected(bind, field, field->source, BARE_FIELD_DUPLICATE);
+    seen[index] = true;
+    char *slot = output + field->offset;
+    bare_status status;
+    if (json && field->nullable && yyjson_is_null(json)) {
+        set_flag(output, field->null_offset);
+        status = BARE_OK;
+    } else if (field->type == BARE_FIELD_OBJECT) {
+        status = json && yyjson_is_obj(json) ? bind_object(bind, field->object, slot, json, NULL, field) :
+            rejected(bind, field, field->source, BARE_FIELD_TYPE);
+    } else if (field->type == BARE_FIELD_ARRAY) {
+        status = json ? bind_array(bind, field, json, slot) : bind_repeated(bind, field, text, slot);
+    } else {
+        status = bind_scalar(bind, field, field->type, text, json, slot);
+    }
+    if (status == BARE_OK && field->presence_offset != SIZE_MAX) set_flag(output, field->presence_offset);
+    return status;
+}
+
+/* Report missing required fields and short arrays after all values arrive. */
+static void finish(binding *bind, const bare_contract *contract, const char *output, const bool *seen)
+{
+    for (size_t i = 0; i < contract->count; ++i) {
+        const bare_field *field = &contract->fields[i];
+        if (!seen[i]) {
+            if (field->presence_offset == SIZE_MAX && !(bind->unreliable_sources & (1U << field->source)))
+                rejected(bind, field, field->source, BARE_FIELD_REQUIRED);
+        } else if (field->type == BARE_FIELD_ARRAY &&
+                   !(field->nullable && bare_model_flag(output, field->null_offset))) {
+            bare_list_view list;
+            memcpy(&list, output + field->offset, sizeof(list));
+            if (list.count < field->min_items) rejected(bind, field, field->source, BARE_FIELD_TOO_SHORT);
+        }
+    }
+}
+
+static bare_status bind_object(binding *bind, const bare_contract *contract, char *output, yyjson_val *object,
+                               bool *seen, const bare_field *owner)
+{
+    bool nested[BARE_CONTRACT_FIELDS] = {0};
+    bare_status status = BARE_OK;
+    yyjson_obj_iter iter = yyjson_obj_iter_with(object);
+    yyjson_val *key;
+    while (status == BARE_OK && (key = yyjson_obj_iter_next(&iter))) {
+        size_t index = 0;
+        bare_str name = {yyjson_get_str(key), yyjson_get_len(key)};
+        const bare_field *field = find_field(contract, BARE_BODY_FIELD, name, &index);
+        if (field)
+            status = assign(bind, field, seen ? seen : nested, index, output, (bare_str){0},
+                            yyjson_obj_iter_get_val(key));
+        else if (!contract->ignore_unknown)
+            status = rejected(bind, owner, BARE_BODY_FIELD, BARE_FIELD_UNKNOWN);
+    }
+    if (status == BARE_OK && !seen) finish(bind, contract, output, nested);
+    return status;
 }
 
 static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str input)
@@ -132,11 +264,13 @@ static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str 
         size_t index = 0;
         bare_str name = {buffer, decoded};
         const bare_field *field = find_field(bind->contract, source, name, &index);
-        bool csrf = !field && source == BARE_BODY_FIELD && bind->request->csrf_verified && equal(name, "csrf");
+        bool skip = !field && ((source == BARE_BODY_FIELD && bind->request->csrf_verified && equal(name, "csrf")) ||
+                               bind->contract->ignore_unknown);
         if (!bare_form_decode((bare_str){assignment + 1, pair - name_len - 1}, buffer, capacity, &decoded))
             return rejected(bind, field, source, BARE_FIELD_MALFORMED);
-        bare_status status = field ? assign(bind, field, index, (bare_str){buffer, decoded}, NULL)
-                                   : csrf ? BARE_OK : rejected(bind, NULL, source, BARE_FIELD_UNKNOWN);
+        bare_status status = field ? assign(bind, field, bind->seen, index, bind->output,
+                                            (bare_str){buffer, decoded}, NULL)
+                                   : skip ? BARE_OK : rejected(bind, NULL, source, BARE_FIELD_UNKNOWN);
         if (status != BARE_OK) return status;
         if (!separator) break;
         input.len -= pair + 1;
@@ -146,11 +280,13 @@ static bare_status bind_pairs(binding *bind, bare_field_source source, bare_str 
     return BARE_OK;
 }
 
-/* Typed JSON inputs are objects of scalar fields. Reject nested containers
- * before constructing a document, including in undeclared fields. */
-static bool flat_json(bare_str input)
+/* Typed JSON inputs are objects. Bound nesting before constructing a
+ * document: a strict contract allows only its declared depth, including in
+ * undeclared fields, and one that ignores unknown names allows 16 levels. */
+static bool bounded_json(bare_str input, unsigned limit)
 {
-    bool string = false, escaped = false, object = false;
+    bool string = false, escaped = false, root = false;
+    unsigned depth = 0;
     for (size_t i = 0; i < input.len; ++i) {
         char c = input.data[i];
         if (string) {
@@ -159,37 +295,29 @@ static bool flat_json(bare_str input)
             else if (c == '"') string = false;
         } else if (c == '"') {
             string = true;
-        } else if (c == '{') {
-            if (object) return false;
-            object = true;
-        } else if (c == '[') {
-            return false;
+        } else if (c == '{' || c == '[') {
+            if ((!depth && (root || c == '[')) || ++depth > limit) return false;
+            root = true;
+        } else if (c == '}' || c == ']') {
+            if (!depth--) return false;
         }
     }
-    return object && !string;
+    return root && !string;
 }
 
 static bare_status bind_json(binding *bind, bare_str input)
 {
     if (input.len > 64 * 1024) return BARE_TOO_LARGE;
-    if (!flat_json(input)) return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
+    bool ignores = false;
+    unsigned depth = bare_contract_depth(bind->contract, &ignores);
+    if (!bounded_json(input, ignores ? BARE_JSON_DEPTH : depth))
+        return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
     yyjson_doc *doc = yyjson_read(input.data, input.len, 0);
     if (!doc) return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
     yyjson_val *root = yyjson_doc_get_root(doc);
-    if (!yyjson_is_obj(root)) {
-        yyjson_doc_free(doc);
-        return rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
-    }
-    bare_status status = BARE_OK;
-    yyjson_obj_iter iter = yyjson_obj_iter_with(root);
-    yyjson_val *key;
-    while (status == BARE_OK && (key = yyjson_obj_iter_next(&iter))) {
-        size_t index = 0;
-        bare_str name = {yyjson_get_str(key), yyjson_get_len(key)};
-        const bare_field *field = find_field(bind->contract, BARE_BODY_FIELD, name, &index);
-        status = field ? assign(bind, field, index, (bare_str){0}, yyjson_obj_iter_get_val(key))
-                       : rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_UNKNOWN);
-    }
+    bare_status status = yyjson_is_obj(root) ?
+        bind_object(bind, bind->contract, bind->output, root, bind->seen, NULL) :
+        rejected(bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MALFORMED);
     yyjson_doc_free(doc);
     return status;
 }
@@ -200,30 +328,26 @@ bare_status bare_bind_checked(bare_request *request, const bare_contract *contra
     if (errors) *errors = (bare_validation){0};
     if (!request || !output || !bare_contract_valid(contract, false)) return BARE_INVALID;
     memset(output, 0, contract->size);
-    binding bind = {.request = request, .contract = contract, .output = output, .errors = errors};
+    binding bind = {.request = request, .contract = contract, .output = output, .errors = errors,
+                    .array_bytes = BARE_ARRAY_BYTES};
     bare_status status = bind_pairs(&bind, BARE_QUERY_FIELD, bare_request_query(request));
     for (size_t i = 0; status == BARE_OK && i < contract->count; ++i) {
         const bare_field *field = &contract->fields[i];
         if (field->source == BARE_PATH_FIELD) {
             bare_str value = bare_request_param(request, field->name);
-            if (value.data) status = assign(&bind, field, i, value, NULL);
+            if (value.data) status = assign(&bind, field, bind.seen, i, output, value, NULL);
         }
     }
     bare_str body = bare_request_body(request);
     if (status == BARE_OK && body.len) {
         bare_str type = bare_request_header(request, "Content-Type");
         if (bare_media_type(type, "application/json")) status = bind_json(&bind, body);
-        else if ((!request->route || !request->route->api) &&
+        else if ((!request->route || !request->route->api || request->route->machine) &&
                  bare_media_type(type, "application/x-www-form-urlencoded"))
             status = bind_pairs(&bind, BARE_BODY_FIELD, body);
         else status = rejected(&bind, NULL, BARE_BODY_FIELD, BARE_FIELD_MEDIA_TYPE);
     }
-    for (size_t i = 0; status == BARE_OK && i < contract->count; ++i) {
-        const bare_field *field = &contract->fields[i];
-        if (field->presence_offset == SIZE_MAX && !bind.seen[i] &&
-            !(bind.unreliable_sources & (1U << field->source)))
-            rejected(&bind, field, field->source, BARE_FIELD_REQUIRED);
-    }
+    if (status == BARE_OK) finish(&bind, contract, output, bind.seen);
     if (status == BARE_OK && bind.invalid) status = BARE_BAD_INPUT;
     if (status != BARE_OK) memset(output, 0, contract->size);
     return status;
@@ -240,6 +364,44 @@ static bool object_add(yyjson_mut_doc *doc, yyjson_mut_val *object, const char *
     return yyjson_mut_obj_add_val(doc, object, key, value);
 }
 
+static yyjson_mut_val *scalar_json(yyjson_mut_doc *doc, const bare_field *field, bare_field_type type,
+                                   const char *slot)
+{
+    if (type == BARE_FIELD_TEXT) {
+        bare_str text;
+        memcpy(&text, slot, sizeof(text));
+        if (bare_check_text(field, text) != BARE_VALID) return NULL;
+        return yyjson_mut_strn(doc, text.data ? text.data : "", text.len);
+    }
+    if (type == BARE_FIELD_I64) {
+        int64_t number;
+        memcpy(&number, slot, sizeof(number));
+        return bare_check_integer(field, number) == BARE_VALID ? yyjson_mut_sint(doc, number) : NULL;
+    }
+    bool boolean;
+    memcpy(&boolean, slot, sizeof(boolean));
+    return yyjson_mut_bool(doc, boolean);
+}
+
+static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *contract, const char *model);
+
+static yyjson_mut_val *array_json(yyjson_mut_doc *doc, const bare_field *field, const char *slot)
+{
+    bare_list_view list;
+    memcpy(&list, slot, sizeof(list));
+    if (list.count > field->max_items || list.count < field->min_items || (list.count && !list.items))
+        return NULL;
+    yyjson_mut_val *array = yyjson_mut_arr(doc);
+    size_t size = bare_item_size(field);
+    for (size_t i = 0; array && i < list.count; ++i) {
+        const char *item = (const char *)list.items + i * size;
+        yyjson_mut_val *value = field->item_type == BARE_FIELD_OBJECT ? model_json(doc, field->object, item) :
+            scalar_json(doc, field, field->item_type, item);
+        if (!value || !yyjson_mut_arr_append(array, value)) return NULL;
+    }
+    return array;
+}
+
 static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *contract,
                                  const char *model)
 {
@@ -247,28 +409,12 @@ static yyjson_mut_val *model_json(yyjson_mut_doc *doc, const bare_contract *cont
     if (!object) return NULL;
     for (size_t i = 0; i < contract->count; ++i) {
         const bare_field *field = &contract->fields[i];
-        if (field->presence_offset != SIZE_MAX) {
-            bool present;
-            memcpy(&present, model + field->presence_offset, sizeof(present));
-            if (!present) continue;
-        }
+        if (field->presence_offset != SIZE_MAX && !bare_model_flag(model, field->presence_offset)) continue;
         const char *slot = model + field->offset;
-        yyjson_mut_val *value = NULL;
-        if (field->type == BARE_FIELD_TEXT) {
-            bare_str text;
-            memcpy(&text, slot, sizeof(text));
-            if (bare_check_text(field, text) != BARE_VALID) return NULL;
-            value = yyjson_mut_strn(doc, text.data ? text.data : "", text.len);
-        } else if (field->type == BARE_FIELD_I64) {
-            int64_t number;
-            memcpy(&number, slot, sizeof(number));
-            if (bare_check_integer(field, number) != BARE_VALID) return NULL;
-            value = yyjson_mut_sint(doc, number);
-        } else {
-            bool boolean;
-            memcpy(&boolean, slot, sizeof(boolean));
-            value = yyjson_mut_bool(doc, boolean);
-        }
+        yyjson_mut_val *value = field->nullable && bare_model_flag(model, field->null_offset) ? yyjson_mut_null(doc) :
+            field->type == BARE_FIELD_OBJECT ? model_json(doc, field->object, slot) :
+            field->type == BARE_FIELD_ARRAY ? array_json(doc, field, slot) :
+            scalar_json(doc, field, field->type, slot);
         if (!value || !object_add(doc, object, field->name, value)) return NULL;
     }
     return object;
@@ -325,14 +471,23 @@ static const char *access_name(bare_access access)
     return names[access];
 }
 
-static yyjson_mut_val *schema_field(yyjson_mut_doc *doc, const bare_field *field)
+static bool add_type(yyjson_mut_doc *doc, yyjson_mut_val *schema, const char *name, bool nullable)
+{
+    if (!nullable) return yyjson_mut_obj_add_str(doc, schema, "type", name);
+    yyjson_mut_val *types = yyjson_mut_arr(doc);
+    return object_add(doc, schema, "type", types) && yyjson_mut_arr_add_str(doc, types, name) &&
+        yyjson_mut_arr_add_str(doc, types, "null");
+}
+
+static yyjson_mut_val *schema_scalar(yyjson_mut_doc *doc, const bare_field *field, bare_field_type type,
+                                     bool nullable)
 {
     static const char *const names[] = {"string", "integer", "boolean"};
     yyjson_mut_val *value = yyjson_mut_obj(doc);
-    if (!yyjson_mut_obj_add_str(doc, value, "type", names[field->type])) return NULL;
-    if (field->type == BARE_FIELD_TEXT &&
+    if (!add_type(doc, value, names[type], nullable)) return NULL;
+    if (type == BARE_FIELD_TEXT &&
         !yyjson_mut_obj_add_uint(doc, value, "x-max-bytes", field->max_bytes)) return NULL;
-    if (field->type == BARE_FIELD_I64 &&
+    if (type == BARE_FIELD_I64 &&
         !yyjson_mut_obj_add_str(doc, value, "format", "int64")) return NULL;
     const bare_rules *rules = field->rules;
     if (rules && ((rules->min_bytes && !yyjson_mut_obj_add_uint(doc, value, "x-min-bytes", rules->min_bytes)) ||
@@ -348,20 +503,40 @@ static yyjson_mut_val *schema_field(yyjson_mut_doc *doc, const bare_field *field
         if (!object_add(doc, value, "enum", choices)) return NULL;
         for (size_t i = 0; i < rules->choice_count; ++i)
             if (!yyjson_mut_arr_add_str(doc, choices, rules->choices[i])) return NULL;
+        if (nullable && !yyjson_mut_arr_add_null(doc, choices)) return NULL;
     }
     return value;
 }
 
+static yyjson_mut_val *schema_object(yyjson_mut_doc *, const bare_contract *, bare_field_source,
+                                     const char *title, bool nullable);
+
+static yyjson_mut_val *schema_field(yyjson_mut_doc *doc, const bare_field *field)
+{
+    if (field->type == BARE_FIELD_OBJECT)
+        return schema_object(doc, field->object, field->source, NULL, field->nullable);
+    if (field->type != BARE_FIELD_ARRAY) return schema_scalar(doc, field, field->type, field->nullable);
+    yyjson_mut_val *array = yyjson_mut_obj(doc);
+    yyjson_mut_val *items = field->item_type == BARE_FIELD_OBJECT ?
+        schema_object(doc, field->object, field->source, NULL, false) :
+        schema_scalar(doc, field, field->item_type, false);
+    if (!add_type(doc, array, "array", field->nullable) || !object_add(doc, array, "items", items) ||
+        !yyjson_mut_obj_add_uint(doc, array, "maxItems", field->max_items) ||
+        (field->min_items && !yyjson_mut_obj_add_uint(doc, array, "minItems", field->min_items))) return NULL;
+    return array;
+}
+
 static yyjson_mut_val *schema_object(yyjson_mut_doc *doc, const bare_contract *contract,
-                                     bare_field_source source)
+                                     bare_field_source source, const char *title, bool nullable)
 {
     yyjson_mut_val *object = yyjson_mut_obj(doc);
     yyjson_mut_val *fields = yyjson_mut_obj(doc);
     yyjson_mut_val *required = yyjson_mut_arr(doc);
     if (!object_add(doc, object, "properties", fields) || !required ||
-        !yyjson_mut_obj_add_str(doc, object, "type", "object") ||
-        !yyjson_mut_obj_add_str(doc, object, "title", contract->name) ||
-        !yyjson_mut_obj_add_bool(doc, object, "additionalProperties", false)) return NULL;
+        !add_type(doc, object, "object", nullable) ||
+        (title && !yyjson_mut_obj_add_str(doc, object, "title", title)) ||
+        (!contract->ignore_unknown && !yyjson_mut_obj_add_bool(doc, object, "additionalProperties", false)))
+        return NULL;
     for (size_t i = 0; i < contract->count; ++i) {
         const bare_field *field = &contract->fields[i];
         if (field->source != source) continue;
@@ -437,7 +612,7 @@ static bool json_response(yyjson_mut_doc *doc, yyjson_mut_val *success, const ba
 {
     yyjson_mut_val *content = object_child(doc, success, "content");
     yyjson_mut_val *json = object_child(doc, content, "application/json");
-    yyjson_mut_val *schema = schema_object(doc, route->output, BARE_OUTPUT_FIELD);
+    yyjson_mut_val *schema = schema_object(doc, route->output, BARE_OUTPUT_FIELD, route->output->name, false);
     if (route->output_many) {
         yyjson_mut_val *array = yyjson_mut_obj(doc);
         if (!yyjson_mut_obj_add_str(doc, array, "type", "array") ||
@@ -505,13 +680,15 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
         (!route->binary_output && !bare_contract_valid(route->output, true))) return NULL;
     yyjson_mut_val *op = yyjson_mut_obj(doc);
     yyjson_mut_val *params = yyjson_mut_arr(doc);
-    bool body = false, body_required = false;
+    bool body = false, body_required = false, form = route->machine;
     for (size_t i = 0; i < route->input->count; ++i) {
         const bare_field *field = &route->input->fields[i];
         bool required = field->presence_offset == SIZE_MAX || field->source == BARE_PATH_FIELD;
         if (field->source == BARE_BODY_FIELD) {
             body = true;
             body_required = body_required || required;
+            form = form && field->type != BARE_FIELD_OBJECT &&
+                (field->type != BARE_FIELD_ARRAY || field->item_type != BARE_FIELD_OBJECT);
             continue;
         }
         yyjson_mut_val *param = yyjson_mut_obj(doc);
@@ -545,8 +722,13 @@ static yyjson_mut_val *operation_schema(yyjson_mut_doc *doc, const bare_route *r
         yyjson_mut_val *request_body = object_child(doc, op, "requestBody");
         yyjson_mut_val *input_content = object_child(doc, request_body, "content");
         yyjson_mut_val *input_json = object_child(doc, input_content, "application/json");
+        const char *title = route->input->name;
         if (!yyjson_mut_obj_add_bool(doc, request_body, "required", body_required) ||
-            !object_add(doc, input_json, "schema", schema_object(doc, route->input, BARE_BODY_FIELD)))
+            !object_add(doc, input_json, "schema", schema_object(doc, route->input, BARE_BODY_FIELD, title, false)))
+            return NULL;
+        /* Machine routes also bind URL-encoded forms of scalar and repeated fields. */
+        if (form && !object_add(doc, object_child(doc, input_content, "application/x-www-form-urlencoded"),
+                                "schema", schema_object(doc, route->input, BARE_BODY_FIELD, title, false)))
             return NULL;
     }
     yyjson_mut_val *responses = object_child(doc, op, "responses");
