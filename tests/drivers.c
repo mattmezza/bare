@@ -1,4 +1,5 @@
 #include "bare_drivers.h"
+#include "bare_html.h"
 #include "bare_jobs.h"
 
 #include <assert.h>
@@ -93,6 +94,160 @@ static void mail_cases(void)
     message.html.len = 64 * 1024;
     assert(bare_mail_send(&mail, NULL, &message) == BARE_TOO_LARGE && delivered == 1);
     assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_TOO_LARGE && writes == 1);
+}
+
+/* Asserts the buffer holds exactly the expected markup, then frees it. */
+static void expect_html(bare_buffer *buffer, const char *expected)
+{
+    assert(!buffer->failed && buffer->data && strlen(buffer->data) == buffer->len);
+    if (strcmp(buffer->data, expected)) {
+        fprintf(stderr, "got %s\nwant %s\n", buffer->data, expected);
+        assert(0);
+    }
+    bare_buffer_free(buffer);
+    assert(!buffer->data && !buffer->len && !buffer->capacity && !buffer->failed);
+}
+
+static void expect_failed(bare_buffer *buffer)
+{
+    assert(buffer->failed);
+    bare_buffer_free(buffer);
+}
+
+static bare_response *builder_page(bare_request *request)
+{
+    bare_buffer page = {0};
+    bare_html_format(&page, "<p>%s</p>", bare_request_header(request, "X-Name").data);
+    if (bare_request_header(request, "X-Fail").len) page.failed = true;
+    return bare_html_reply(request, 201, &page);
+}
+
+static void html_builder_cases(void)
+{
+    bare_buffer b = {0};
+    bare_buffer_printf(&b, "<%s>%d", "raw", 7);
+    bare_buffer_append(&b, BARE_STR("&"));
+    bare_buffer_append(&b, (bare_str){NULL, 0});
+    expect_html(&b, "<raw>7&");
+    bare_buffer_append(&b, (bare_str){NULL, 1});
+    expect_failed(&b);
+
+    bare_html_format(&b, "<p title=\"%s\">%s</p>", "a&b<c>\"d'e", "<script>");
+    expect_html(&b, "<p title=\"a&amp;b&lt;c&gt;&quot;d&#39;e\">&lt;script&gt;</p>");
+    const char *volatile missing = NULL; /* Hidden from GCC's null %s warning. */
+    bare_html_format(&b, "[%.*s|%.3s|%5s|%-5s|%c%c|%s|%%]", 4, "\"'<>rest", "a&bcd", "ab", "<", '<', 'x', missing);
+    expect_html(&b, "[&quot;&#39;&lt;&gt;|a&amp;b|   ab|&lt;    |&lt;x||%]");
+    bare_html_format(&b, "%*s|%-*s|%.*s", 4, "x", 3, "y", -1, "all");
+    expect_html(&b, "   x|y  |all");
+    bare_html_format(&b, "%d %i %u %ld %lu %lld %llu %zu %zd %x %X %o %#x %hhd %hu", -1, 2, 3u, -4L, 5UL, -6LL, 7ULL,
+                     (size_t)8, (size_t)9, 255u, 255u, 8u, 255u, 300, 70000);
+    expect_html(&b, "-1 2 3 -4 5 -6 7 8 9 ff FF 10 0xff 44 4464");
+    bare_html_format(&b, "%5d|%-5d|%05d|%+d|%.3d|%*d|%f|%.2f|%8.3f|%g|%e|%Lg", 42, 42, 42, 42, 7, -4, 9,
+                     1.5, 3.14159, 2.5, 0.0001, 12345.0, (long double)0.5);
+    expect_html(&b, "   42|42   |00042|+42|007|9   |1.500000|3.14|   2.500|0.0001|1.234500e+04|0.5");
+    bare_html_format(&b, "plain");
+    expect_html(&b, "plain");
+
+    /* Unsupported or malformed conversions fail instead of guessing. The
+     * format is built at run time so the compiler does not reject it. */
+    const char *unsupported[] = {"%n", "%p", "%ls", "%m", "trailing %", "%'d", "%q"};
+    for (size_t i = 0; i < sizeof(unsupported) / sizeof(*unsupported); ++i) {
+        int sink_value = 0;
+        bare_html_format(&b, unsupported[i], &sink_value);
+        assert(!sink_value);
+        expect_failed(&b);
+    }
+    const char *no_format = NULL;
+    bare_html_format(&b, no_format, 0);
+    expect_failed(&b);
+
+    bare_html_text(&b, "<&>\"'");
+    bare_html_text(&b, NULL);
+    bare_html_text_str(&b, (bare_str){"a\0b", 3});
+    expect_html(&b, "&lt;&amp;&gt;&quot;&#39;a&#xfffd;b");
+    bare_html_text_str(&b, (bare_str){NULL, 2});
+    expect_failed(&b);
+    bare_html_raw(&b, BARE_STR("<b>trusted</b>"));
+    expect_html(&b, "<b>trusted</b>");
+
+    bare_html_attr(&b, "title", "\"><script>");
+    bare_html_attr(&b, "aria-label", NULL);
+    bare_html_attr(&b, "data-id", "7");
+    bare_html_attr(&b, "xlink:href", "javascript:alert(1)");
+    bare_html_attr(&b, "href", "/a?b=1&c=2");
+    bare_html_attr(&b, "hx-get", "/items");
+    bare_html_attr(&b, "data-online", "yes");
+    expect_html(&b, " title=\"&quot;&gt;&lt;script&gt;\" data-id=\"7\" xlink:href=\"about:invalid\""
+                    " href=\"/a?b=1&amp;c=2\" hx-get=\"/items\" data-online=\"yes\"");
+    const char *rejected[] = {"onclick", "onload", "style", "srcdoc", "srcset", "hx-on:click", "hx-on::load",
+        "data-hx-on:click", "hx-vals", "data-hx-vals", "hx-headers", "hx-vars", "hx-trigger", "x-on:click",
+        "x-data", "Title", "", "1x", "-x", "a b", "a\"", "a=b", "@click", ":class",
+        "a2345678901234567890123456789012345678901234567890123456789012345"};
+    for (size_t i = 0; i < sizeof(rejected) / sizeof(*rejected); ++i) {
+        bare_html_attr(&b, rejected[i], "x");
+        expect_failed(&b);
+    }
+    bare_html_attr(&b, NULL, "x");
+    expect_failed(&b);
+
+    const struct { const char *url; bool safe; } urls[] = {
+        {"https://example.com/a", true}, {"HTTP://example.com", true}, {"MailTo:ada@example.com", true},
+        {"/path", true}, {"./x", true}, {"../x", true}, {"?q=1", true}, {"#frag", true}, {"", true},
+        {"page.html", true}, {"a/b:c", true}, {"?x=javascript:1", true}, {"#javascript:x", true},
+        {"//evil.example", true}, {"javascript&#58;alert(1)", true},
+        {"javascript:alert(1)", false}, {"JaVaScRiPt:alert(1)", false}, {" \t\njavascript:x", false},
+        {"\x01javascript:x", false}, {"java\tscript:x", false}, {"java\nscript:x", false},
+        {"java\rscript:x", false}, {"data:text/html,<b>", false}, {"vbscript:x", false},
+        {"file:///etc/passwd", false}, {"ftp://example.com", false}, {"httpsx:x", false},
+        {"a b:c", false}, {":x", false},
+    };
+    for (size_t i = 0; i < sizeof(urls) / sizeof(*urls); ++i) {
+        bool safe = bare_html_url(&b, urls[i].url);
+        if (safe != urls[i].safe) fprintf(stderr, "url %zu: %s\n", i, urls[i].url);
+        assert(safe == urls[i].safe);
+        assert(!b.failed && (safe || !strcmp(b.data, "about:invalid")));
+        bare_buffer_free(&b);
+    }
+    assert(bare_html_url(&b, "/q?a=1&b=\"2\"") && !strcmp(b.data, "/q?a=1&amp;b=&quot;2&quot;"));
+    bare_buffer_free(&b);
+    assert(bare_html_url(&b, "javascript&#58;x") && !strcmp(b.data, "javascript&amp;#58;x"));
+    bare_buffer_free(&b);
+    assert(!bare_html_url(&b, NULL) && !b.data);
+
+    /* Growth across many writes, then a sticky ceiling. */
+    for (int i = 0; i < 10000; ++i) bare_html_format(&b, "<li>%d %s</li>", i, "&");
+    assert(!b.failed && b.len == strlen(b.data) && strstr(b.data, "<li>9999 &amp;</li>"));
+    bare_buffer_free(&b);
+    char *block = malloc(1024 * 1024);
+    assert(block);
+    memset(block, 'a', 1024 * 1024);
+    for (int i = 0; i < 16; ++i) bare_buffer_append(&b, (bare_str){block, 1024 * 1024});
+    assert(!b.failed && b.len == BARE_BUFFER_MAX && b.data[b.len] == '\0');
+    bare_html_text(&b, "x");
+    assert(b.failed && b.len == BARE_BUFFER_MAX && b.data[b.len] == '\0');
+    bare_buffer_append(&b, BARE_STR("y"));
+    bare_html_format(&b, "%d", 1);
+    assert(b.failed && b.len == BARE_BUFFER_MAX);
+    bare_buffer_free(&b);
+    bare_html_format(&b, "%*d", 1 << 30, 1);
+    expect_failed(&b);
+    bare_html_format(&b, "%*s", 1 << 30, "x");
+    expect_failed(&b);
+    free(block);
+
+    const bare_route routes[] = {{.method = BARE_GET, .path = "/page", .access = BARE_PUBLIC,
+        .handler = builder_page}};
+    const bare_app app = {.routes = routes, .route_count = 1};
+    const bare_header name = {"X-Name", "<Ada>"}, failing[] = {{"X-Name", "x"}, {"X-Fail", "1"}};
+    bare_test_response response;
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/page", .headers = &name,
+        .header_count = 1}, &response) == BARE_OK);
+    assert(response.code == 201 && !strcmp(response.body.data, "<p>&lt;Ada&gt;</p>"));
+    bare_test_response_destroy(&response);
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/page", .headers = failing,
+        .header_count = 2}, &response) == BARE_OK);
+    assert(response.code == 500);
+    bare_test_response_destroy(&response);
 }
 
 static void cache_driver_cases(void)
@@ -379,7 +534,8 @@ int main(void)
     assert(!unlink(path) && !rmdir(folder));
 
     mail_cases();
+    html_builder_cases();
     worker_cases();
-    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs, mail and workers pass");
+    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs, mail, HTML builder and workers pass");
     return 0;
 }

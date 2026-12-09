@@ -21,6 +21,24 @@ typedef struct {
 
 #define BARE_STR(s) ((bare_str){(s), sizeof(s) - 1})
 
+/* A growable byte buffer owned by the caller. Zero-initialize it to start
+ * empty and release it with bare_buffer_free. When data is not NULL it is
+ * NUL-terminated. failed is sticky: an allocation failure, a NULL view with a
+ * length, an encoding error or growth past BARE_BUFFER_MAX sets it and later
+ * writes do nothing. Not thread-safe; use one buffer per thread. */
+#define BARE_BUFFER_MAX ((size_t)16 * 1024 * 1024)
+typedef struct {
+    char *data;
+    size_t len, capacity;
+    bool failed;
+} bare_buffer;
+
+void bare_buffer_append(bare_buffer *, bare_str);
+/* Plain printf. Nothing is escaped: use bare_html_format for markup. */
+void bare_buffer_printf(bare_buffer *, const char *format, ...)
+    __attribute__((format(printf, 2, 3)));
+void bare_buffer_free(bare_buffer *);
+
 typedef enum {
     BARE_OK, BARE_BAD_INPUT, BARE_UNAUTHENTICATED, BARE_FORBIDDEN,
     BARE_NOT_FOUND, BARE_CONFLICT, BARE_TOO_LARGE, BARE_BUSY,
