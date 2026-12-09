@@ -38,8 +38,9 @@ void bare_html_text(bare_buffer *, const char *text); /* Escaped. NULL writes no
 void bare_html_text_str(bare_buffer *, bare_str text);
 /* Writes ` name="value"` with the value escaped. A NULL value writes nothing.
  * The name must be 1-64 bytes of lowercase letters, digits, '-' and ':',
- * starting with a letter. on*, style, srcdoc, srcset, hx-on*, hx-vals,
- * hx-headers, hx-vars and their data- forms mark the buffer failed. href, src,
+ * starting with a letter. Names that run script or CSS mark the buffer
+ * failed: on*, style, srcdoc, srcset, hx-on*, hx-vals, hx-headers, hx-vars,
+ * hx-trigger, their data-hx- forms, and x-* (Alpine). href, src,
  * action, formaction, poster, cite, data and xlink:href values are checked as
  * bare_html_url does. */
 void bare_html_attr(bare_buffer *, const char *name, const char *value);

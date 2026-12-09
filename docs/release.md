@@ -1,5 +1,10 @@
 # bare release notes
 
+## Unreleased
+
+- Views that loop over rows can build HTML in C. `bare_html_format()` takes a printf-checked format of trusted markup and escapes every string argument. `bare_html_attr()` refuses attribute names that run script or CSS, `bare_html_url()` keeps only http, https, mailto and relative links, and `bare_html_reply()` sends the result. A failed or oversized buffer becomes a 500, never a partial page. [Build HTML in C](html.md#build-html-in-c)
+- `bare_buffer` is a small growable byte buffer with a sticky failure flag and a 16 MiB ceiling, shared by the HTML builder and plain `bare_buffer_printf()` writes.
+
 ## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.

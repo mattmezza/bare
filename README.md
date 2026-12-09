@@ -154,7 +154,7 @@ A generated project contains editable routes, contracts, services, templates and
 - Start a CRUD feature with `bare generate crud issue_label --field label:text:80`. It creates editable JSON routes, SQLite queries, HTML forms, authorization tests and a draft migration. Review the policy, register the routes and apply the ordered migration using the [CRUD guide](docs/crud.md).
 - Draft an additive change with `bare schema diff old-model.json features/issue_label/model.json`. Review the SQL before adding it to the ordered migrations.
 - Use `bare dev` for the edit loop. Template and CSS changes publish independently. A passing C rebuild restarts the child. Failed builds leave the previous version serving. Reloads use same-origin SSE on development builds.
-- Render pages with the template layout, includes and named fragments. Slots escape text by default. Keep trusted markup explicit. Use the htmx helpers for history restoration, partial updates, redirects and `Vary`.
+- Render pages with the template layout, includes and named fragments. Slots escape text by default. Keep trusted markup explicit. Build lists and data-shaped views in C with `bare_html_format()`, which escapes every string argument, and scheme-checked `bare_html_url()`. Use the htmx helpers for history restoration, partial updates, redirects and `Vary`.
 - Use the bundled skill at `.agents/skills/bare/` in a generated project. In an existing bare app, run `bare skill install` from its root. The framework and archives also carry the original recipes in `skills/bare/`.
 
 [Development guide](docs/development.md) · [Route and CRUD recipe](skills/bare/references/feature.md) · [Bundled skill](skills/bare/SKILL.md)
@@ -261,7 +261,7 @@ GitHub Actions runs compiler, sanitizer, browser, live staging services and stat
 | [include](include) | Public C APIs, ownership and threading contracts |
 | [src/http](src/http) | Routing, middleware, lifecycle, diagnostics, files and WebSockets |
 | [src/codec](src/codec) | Validation, typed binding, JSON and OpenAPI |
-| [src/html](src/html) | Templates and htmx helpers |
+| [src/html](src/html) | Templates, the HTML builder and htmx helpers |
 | [src/auth](src/auth) | Broker identity adapter and reusable sessions |
 | [src/db](src/db) | SQLite, migrations, backup and durable jobs |
 | [src/io](src/io) | Cache, upload spool, storage, mail and selectable network drivers |
