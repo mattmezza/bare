@@ -1,10 +1,12 @@
 #include "bare_drivers.h"
 #include "bare_http_client.h"
+#include "bare_webhook.h"
 
 #include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static bare_status send_bytes(void *context, char *bytes, size_t capacity, size_t *read)
 {
@@ -173,11 +175,40 @@ static bare_status public_fetch(void)
     return fetch(http, "/slow", request, &out) == BARE_DEADLINE ? BARE_OK : BARE_CONFLICT;
 }
 
+static bare_status webhook(void)
+{
+    const char *http = getenv("BARE_TEST_PUBLIC_HTTP"), *https = getenv("BARE_TEST_PUBLIC_HTTPS");
+    if (!http || !https) return BARE_INVALID;
+    bare_webhook_fetch_options options = {.ca_file = getenv("BARE_TEST_CA"), .any_port = true,
+        .allow_private = true, .timeout_ms = 2000};
+    bare_webhook_transport transport;
+    bare_webhook_headers signed_headers;
+    bare_str body = BARE_STR("{\"text\":\"probe\"}");
+    if (bare_webhook_public_transport(&options, &transport) != BARE_OK ||
+        bare_webhook_sign(&(bare_webhook_signer){.sign = bare_webhook_sign_slack}, &(bare_webhook_message){
+            .body = body, .secret = BARE_STR("local-webhook-fixture-only-0123456789"),
+            .timestamp = (int64_t)time(NULL)}, &signed_headers) != BARE_OK) return BARE_CONFLICT;
+    bare_header headers[5] = {{"Content-Type", "application/json"}};
+    memcpy(headers + 1, signed_headers.items, signed_headers.count * sizeof(*headers));
+    char url[256];
+    snprintf(url, sizeof(url), "%s/slack", https);
+    bare_webhook_post post = {.url = url, .headers = headers, .header_count = signed_headers.count + 1, .body = body};
+    int status = 0;
+    if (transport.post(transport.context, &post, &status) != BARE_OK || status != 202) return BARE_CONFLICT;
+    snprintf(url, sizeof(url), "%s/slack", http);
+    if (transport.post(transport.context, &post, &status) != BARE_FORBIDDEN || status) return BARE_CONFLICT;
+    options.allow_http = true;
+    if (transport.post(transport.context, &post, &status) != BARE_OK || status != 202) return BARE_CONFLICT;
+    options.allow_private = false;
+    return transport.post(transport.context, &post, &status) == BARE_FORBIDDEN ? BARE_OK : BARE_CONFLICT;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2 || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 2;
     bare_status status = !strcmp(argv[1], "s3") ? s3() : !strcmp(argv[1], "smtp") ? smtp() :
-        !strcmp(argv[1], "http") ? http() : !strcmp(argv[1], "public") ? public_fetch() : BARE_INVALID;
+        !strcmp(argv[1], "http") ? http() : !strcmp(argv[1], "public") ? public_fetch() :
+        !strcmp(argv[1], "webhook") ? webhook() : BARE_INVALID;
     curl_global_cleanup();
     if (status != BARE_OK) fprintf(stderr, "network probe status %d\n", status);
     return status == BARE_OK ? 0 : 1;

@@ -197,6 +197,17 @@ class PublicFixture(BaseHTTPRequestHandler):
         pass
 
     def do_POST(self):
+        if self.path == "/slack":
+            data = self.rfile.read(int(self.headers["Content-Length"]))
+            timestamp = self.headers["X-Slack-Request-Timestamp"]
+            expected = hmac.new(WebhookFixture.secret.encode(), f"v0:{timestamp}:".encode() + data,
+                                hashlib.sha256).hexdigest()
+            assert self.headers["X-Slack-Signature"] == "v0=" + expected and abs(time.time() - int(timestamp)) < 60
+            assert self.headers["Content-Type"] == "application/json" and data == b'{"text":"probe"}'
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         assert self.headers["X-Signature"] == "v0=fixture" and self.headers["User-Agent"] == "bare probe"
         assert self.headers["Content-Type"] == "application/json" and "Expect" not in self.headers
         data = self.rfile.read(int(self.headers["Content-Length"]))
@@ -233,6 +244,7 @@ def probe_public_fetch(probe, cert, key):
                            BARE_TEST_PUBLIC_HTTP=f"http://127.0.0.1:{plain.server_port}",
                            BARE_TEST_PUBLIC_HTTPS=f"https://127.0.0.1:{secure.server_port}")
         subprocess.run([probe, "public"], env=environment, check=True, timeout=20)
+        subprocess.run([probe, "webhook"], env=environment, check=True, timeout=20)
     finally:
         for server in (secure, plain):
             server.shutdown()
@@ -365,7 +377,7 @@ def main():
             probe_http_client(probe, cert, key)
             probe_public_fetch(probe, cert, key)
             probe_outbox(app, folder, cert, key)
-            print("HTTPS client, public fetch, ranged S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
+            print("HTTPS client, public fetch, subscription webhook transport, ranged S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
 
 
 if __name__ == "__main__":
