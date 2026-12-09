@@ -11,6 +11,7 @@
 #include "bare_contract.h"
 
 #include <arpa/inet.h>
+#include <sqlite3.h>
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -643,6 +644,278 @@ static void shared_writers(void)
     assert(!unlink(alias) && !unlink(path) && !rmdir(directory));
 }
 
+static void remove_database(const char *directory)
+{
+    const char *suffixes[] = {"", "-wal", "-shm"};
+    char path[128];
+    for (size_t i = 0; i < 3; ++i) {
+        snprintf(path, sizeof(path), "%s/database%s", directory, suffixes[i]);
+        unlink(path);
+    }
+    assert(!rmdir(directory));
+}
+
+static void count_commit(void *context) { ++*(int *)context; }
+
+static const bare_migration notes_schema = {.id = "0001_notes", .sql =
+    "CREATE TABLE notes(id INTEGER PRIMARY KEY, title TEXT NOT NULL, score REAL);"
+    "CREATE VIRTUAL TABLE docs USING fts5(content);"
+    "CREATE TABLE parent(id INTEGER PRIMARY KEY);"
+    "CREATE TABLE child(parent INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED);"};
+
+static bare_status count_row(const bare_row *row, void *argument)
+{
+    (void)row;
+    ++*(int *)argument;
+    return BARE_OK;
+}
+
+static bare_status add_note(bare_tx *tx, void *argument)
+{
+    (void)argument;
+    return bare_tx_exec(tx, "INSERT INTO notes(title) VALUES ('callback')", NULL, 0, NULL);
+}
+
+static void db_helpers(void)
+{
+    char directory[] = "build/bare-helpers-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[128];
+    snprintf(path, sizeof(path), "%s/database", directory);
+    int committed = 0;
+    bare_db *db;
+    assert(bare_db_open(&(bare_db_options){.path = path, .connections = 2, .busy_ms = 20,
+        .committed = count_commit, .commit_context = &committed}, &db) == BARE_OK);
+    assert(bare_db_migrate(db, &notes_schema, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    committed = 0;
+
+    bare_tx *tx;
+    assert(bare_tx_begin_write(db, NULL, &tx) == BARE_OK);
+    assert(bare_tx_last_insert_id(tx) == 0);
+    const bare_value first = bare_text(BARE_STR("first \"quoted\"\n"));
+    assert(bare_tx_exec(tx, "INSERT INTO notes(title, score) VALUES (?1, 1.5)", &first, 1, NULL) == BARE_OK);
+    assert(bare_tx_last_insert_id(tx) == 1 && bare_tx_changes(tx) == 1);
+    assert(bare_tx_exec(tx, "INSERT INTO notes(title) VALUES ('second')", NULL, 0, NULL) == BARE_OK);
+    assert(bare_tx_last_insert_id(tx) == 2);
+    int64_t changed = 0;
+    assert(bare_tx_exec(tx, "UPDATE notes SET title = title", NULL, 0, &changed) == BARE_OK);
+    assert(changed == 2 && bare_tx_changes(tx) == 2);
+
+    int64_t number = -1;
+    assert(bare_tx_i64(tx, "SELECT count(*) FROM notes", NULL, 0, &number) == BARE_OK && number == 2);
+    assert(bare_tx_changes(tx) == 0);
+    const bare_value missing = bare_i64(99), second_id = bare_i64(2);
+    assert(bare_tx_i64(tx, "SELECT id FROM notes WHERE id = ?1", &missing, 1, &number) == BARE_NOT_FOUND);
+    assert(bare_tx_i64(tx, "SELECT score FROM notes WHERE id = ?1", &second_id, 1, &number) == BARE_NOT_FOUND);
+    assert(bare_tx_i64(tx, "SELECT title FROM notes WHERE id = ?1", &second_id, 1, &number) == BARE_INVALID);
+    assert(bare_tx_i64(tx, "SELECT id FROM notes ORDER BY id DESC", NULL, 0, &number) == BARE_OK && number == 2);
+
+    char text[16] = "x", tiny[6] = "x";
+    assert(bare_tx_text(tx, "SELECT title FROM notes WHERE id = ?1", &second_id, 1, text, sizeof(text)) == BARE_OK);
+    assert(!strcmp(text, "second"));
+    assert(bare_tx_text(tx, "SELECT title FROM notes WHERE id = ?1", &second_id, 1, tiny, sizeof(tiny)) ==
+           BARE_TOO_LARGE && !tiny[0]);
+    assert(bare_tx_text(tx, "SELECT title FROM notes WHERE id = ?1", &missing, 1, text, sizeof(text)) ==
+           BARE_NOT_FOUND && !text[0]);
+    assert(bare_tx_text(tx, "SELECT NULL", NULL, 0, text, sizeof(text)) == BARE_NOT_FOUND);
+    assert(bare_tx_text(tx, "SELECT 7", NULL, 0, text, sizeof(text)) == BARE_INVALID);
+
+    int rows = 0;
+    assert(bare_tx_row(tx, "SELECT title FROM notes ORDER BY id", NULL, 0, count_row, &rows) == BARE_OK);
+    assert(rows == 1);
+    assert(bare_tx_row(tx, "SELECT title FROM notes WHERE id = ?1", &missing, 1, count_row, &rows) ==
+           BARE_NOT_FOUND && rows == 1);
+
+    char *json = NULL;
+    size_t length = 0;
+    assert(bare_tx_json(tx, "SELECT id, title, score, 1e999 AS big FROM notes ORDER BY id", NULL, 0,
+                        &json, &length) == BARE_OK);
+    const char *expected = "[{\"id\":1,\"title\":\"first \\\"quoted\\\"\\n\",\"score\":1.5,\"big\":null},"
+                           "{\"id\":2,\"title\":\"second\",\"score\":null,\"big\":null}]";
+    assert(json && length == strlen(expected) && !strcmp(json, expected));
+    free(json);
+    assert(bare_tx_json(tx, "SELECT id FROM notes WHERE id = ?1", &missing, 1, &json, NULL) == BARE_OK);
+    assert(!strcmp(json, "[]"));
+    free(json);
+    assert(bare_tx_json(tx, "SELECT x'00' AS data", NULL, 0, &json, &length) == BARE_INVALID && !json);
+    assert(bare_tx_json(tx, "SELECT CAST(x'ff' AS TEXT) AS bad", NULL, 0, &json, &length) == BARE_INVALID && !json);
+
+    sqlite3 *raw = bare_tx_sqlite(tx);
+    assert(raw);
+    assert(sqlite3_exec(raw, "INSERT INTO docs(content) VALUES ('hello world')", NULL, NULL, NULL) == SQLITE_OK);
+    assert(bare_tx_last_insert_id(tx) == sqlite3_last_insert_rowid(raw));
+    const char *control[] = {"COMMIT", "ROLLBACK", "BEGIN", "SAVEPOINT s", "RELEASE s", "PRAGMA query_only=0"};
+    for (size_t i = 0; i < sizeof(control) / sizeof(*control); ++i)
+        assert(sqlite3_exec(raw, control[i], NULL, NULL, NULL) != SQLITE_OK);
+    assert(bare_tx_commit(tx) == BARE_OK && committed == 1);
+
+    assert(bare_tx_begin_read(db, NULL, &tx) == BARE_OK);
+    raw = bare_tx_sqlite(tx);
+    sqlite3_stmt *statement;
+    assert(sqlite3_prepare_v2(raw, "SELECT rowid FROM docs WHERE docs MATCH 'hello'", -1, &statement, NULL) == SQLITE_OK);
+    assert(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int64(statement, 0) == 1);
+    sqlite3_finalize(statement);
+    assert((sqlite3_exec(raw, "INSERT INTO notes(title) VALUES ('raw')", NULL, NULL, NULL) & 255) == SQLITE_READONLY);
+    assert(sqlite3_exec(raw, "INSERT INTO docs(content) VALUES ('raw')", NULL, NULL, NULL) != SQLITE_OK);
+    assert(bare_tx_exec(tx, "INSERT INTO notes(title) VALUES ('raw')", NULL, 0, NULL) == BARE_INVALID);
+    assert(bare_tx_last_insert_id(tx) == 0);
+    assert(bare_tx_commit(tx) == BARE_OK && committed == 1);
+
+    /* The same pooled connection accepts writes again after the read. */
+    assert(bare_tx_begin_write(db, NULL, &tx) == BARE_OK);
+    assert(bare_tx_sqlite(tx) == raw);
+    assert(sqlite3_exec(raw, "INSERT INTO notes(title) VALUES ('raw')", NULL, NULL, NULL) == SQLITE_OK);
+    bare_tx_rollback(tx);
+    assert(committed == 1);
+    assert(bare_db_write(db, NULL, add_note, NULL) == BARE_OK && committed == 2);
+    assert(bare_db_read(db, NULL, add_note, NULL) == BARE_INVALID && committed == 2);
+    assert(bare_db_close(db) == BARE_OK);
+    remove_database(directory);
+}
+
+typedef struct {
+    bare_db *db, *other;
+    bare_tx *guard_tx;
+    sqlite3 *guard_handle;
+    int closed;
+} request_db;
+
+static bare_status db_guard(bare_request *request, bare_access access)
+{
+    (void)access;
+    request_db *state = bare_request_app_context(request);
+    bare_tx *tx;
+    int64_t count;
+    bare_status status = bare_request_tx(request, state->db, false, &tx);
+    if (status == BARE_OK) status = bare_tx_i64(tx, "SELECT count(*) FROM notes", NULL, 0, &count);
+    state->guard_tx = tx;
+    state->guard_handle = status == BARE_OK ? bare_tx_sqlite(tx) : NULL;
+    return status;
+}
+
+static bare_status write_note(bare_request *request, const char *title, bare_tx **out)
+{
+    request_db *state = bare_request_app_context(request);
+    const bare_value value = bare_text((bare_str){title, strlen(title)});
+    bare_status status = bare_request_tx(request, state->db, true, out);
+    return status == BARE_OK ? bare_tx_exec(*out, "INSERT INTO notes(title) VALUES (?1)", &value, 1, NULL) : status;
+}
+
+static bare_response *tx_shared(bare_request *request)
+{
+    request_db *state = bare_request_app_context(request);
+    bare_tx *tx;
+    assert(bare_request_tx(request, state->db, false, &tx) == BARE_OK && tx == state->guard_tx);
+    assert(write_note(request, "kept", &tx) == BARE_OK);
+    assert(tx == state->guard_tx && bare_tx_sqlite(tx) == state->guard_handle);
+    bare_tx *again;
+    assert(bare_request_tx(request, state->db, false, &again) == BARE_OK && again == tx);
+    return bare_reply(request, 200, "text/plain", BARE_STR("ok"));
+}
+
+static bare_response *tx_reject(bare_request *request)
+{
+    bare_tx *tx;
+    assert(write_note(request, "dropped", &tx) == BARE_OK);
+    return bare_error(request, BARE_CONFLICT);
+}
+
+static bare_stream_result stream_end(void *context, bare_stream_buffer *buffer)
+{
+    (void)context;
+    (void)buffer;
+    return BARE_STREAM_END;
+}
+
+static void tx_stream_closed(void *context)
+{
+    ++((request_db *)context)->closed;
+}
+
+static bare_response *tx_orphan(bare_request *request)
+{
+    bare_tx *tx;
+    assert(write_note(request, "orphan", &tx) == BARE_OK);
+    assert(bare_tx_exec(tx, "INSERT INTO child VALUES (404)", NULL, 0, NULL) == BARE_OK);
+    return bare_stream(request, "text/plain", 10, stream_end, tx_stream_closed, bare_request_app_context(request));
+}
+
+static bare_response *tx_stream(bare_request *request)
+{
+    bare_tx *tx;
+    assert(write_note(request, "streamed", &tx) == BARE_OK);
+    return bare_stream(request, "text/plain", 10, stream_end, tx_stream_closed, bare_request_app_context(request));
+}
+
+static bare_response *tx_early(bare_request *request)
+{
+    request_db *state = bare_request_app_context(request);
+    bare_tx *tx;
+    assert(write_note(request, "early", &tx) == BARE_OK);
+    assert(bare_request_tx_finish(request, true) == BARE_OK);
+    assert(bare_request_tx_finish(request, true) == BARE_OK);
+    assert(bare_request_tx(request, state->other, false, &tx) == BARE_INVALID && !tx);
+    assert(bare_request_tx(request, state->db, false, &tx) == BARE_OK);
+    int64_t count;
+    assert(bare_tx_i64(tx, "SELECT count(*) FROM notes WHERE title = 'early'", NULL, 0, &count) == BARE_OK);
+    assert(count == 1);
+    return bare_reply(request, 200, "text/plain", BARE_STR("ok"));
+}
+
+static int64_t count_titles(bare_db *db, const char *title)
+{
+    bare_tx *tx;
+    int64_t count = -1;
+    const bare_value value = bare_text((bare_str){title, strlen(title)});
+    assert(bare_tx_begin_read(db, NULL, &tx) == BARE_OK);
+    assert(bare_tx_i64(tx, "SELECT count(*) FROM notes WHERE title = ?1", &value, 1, &count) == BARE_OK);
+    bare_tx_rollback(tx);
+    return count;
+}
+
+static void request_transactions(void)
+{
+    char directory[] = "build/bare-request-tx-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[128];
+    snprintf(path, sizeof(path), "%s/database", directory);
+    int committed = 0;
+    request_db state = {0};
+    assert(bare_db_open(&(bare_db_options){.path = path, .connections = 2, .busy_ms = 20,
+        .committed = count_commit, .commit_context = &committed}, &state.db) == BARE_OK);
+    assert(bare_db_open(&(bare_db_options){.path = ":memory:"}, &state.other) == BARE_OK);
+    assert(bare_db_migrate(state.db, &notes_schema, 1, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+    committed = 0;
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/shared", .access = BARE_SESSION, .handler = tx_shared},
+        {.method = BARE_GET, .path = "/reject", .access = BARE_SESSION, .handler = tx_reject},
+        {.method = BARE_GET, .path = "/orphan", .access = BARE_SESSION, .handler = tx_orphan},
+        {.method = BARE_GET, .path = "/stream", .access = BARE_SESSION, .handler = tx_stream},
+        {.method = BARE_GET, .path = "/early", .access = BARE_SESSION, .handler = tx_early},
+    };
+    const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes),
+        .authorize = db_guard, .context = &state};
+    const struct { const char *target, *title; int code, commits, closed; int64_t rows; } cases[] = {
+        {"/shared", "kept", 200, 1, 0, 1},
+        {"/reject", "dropped", 409, 1, 0, 0},
+        {"/orphan", "orphan", 409, 1, 1, 0},
+        {"/stream", "streamed", 200, 2, 2, 1},
+        {"/early", "early", 200, 3, 2, 1},
+    };
+    bare_test_response response;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        bare_test_input input = {.method = BARE_GET, .target = cases[i].target};
+        assert(bare_test_request(&app, &input, &response) == BARE_OK);
+        assert(response.code == cases[i].code && committed == cases[i].commits);
+        /* Finished before the response starts: visible from another connection. */
+        assert(count_titles(state.db, cases[i].title) == cases[i].rows);
+        bare_test_response_destroy(&response);
+        assert(state.closed == cases[i].closed);
+    }
+    assert(bare_db_close(state.db) == BARE_OK && bare_db_close(state.other) == BARE_OK);
+    remove_database(directory);
+}
+
 static void session_store(void)
 {
     bare_db *db;
@@ -882,6 +1155,8 @@ int main(void)
     middleware();
     assets();
     shared_writers();
+    db_helpers();
+    request_transactions();
     session_store();
     session_write_protection();
     optional_session();

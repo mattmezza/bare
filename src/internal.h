@@ -17,6 +17,7 @@ struct bare_spool;
 struct bare_file_body;
 struct bare_cleanup;
 struct bare_multipart;
+struct bare_tx;
 
 struct bare_response {
     int code;
@@ -59,6 +60,11 @@ struct bare_request {
     atomic_bool cancelled;
     bool metrics_scrape;
     bare_span *span;
+    /* Request-scoped transaction from bare_request_tx. tx_end finishes it at
+     * dispatch end and returns the response to send. */
+    struct bare_tx *tx;
+    const void *tx_db;
+    bare_response *(*tx_end)(bare_request *, bare_response *);
 };
 
 uint64_t bare_now_ms(void);

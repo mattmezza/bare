@@ -6,12 +6,19 @@
 typedef struct bare_db bare_db;
 typedef struct bare_tx bare_tx;
 typedef struct bare_row bare_row;
+struct sqlite3;
 
 typedef struct {
     const char *path;
     unsigned connections; /* Defaults to four. In-memory databases use one. */
     unsigned busy_ms;     /* Defaults to 150 ms. */
     unsigned cache_kib;   /* Suggested page cache per connection. Zero uses SQLite's default. */
+    /* Optional. Runs on the committing thread after each successful write
+     * commit on this handle, including bare_db_write, bare_request_tx and
+     * migrations, after write admission and pool locks are released. Keep it
+     * short: wake a publisher, do not run SQL on this handle from it. */
+    void (*committed)(void *context);
+    void *commit_context;
 } bare_db_options;
 
 typedef enum { BARE_NULL, BARE_I64, BARE_TEXT, BARE_BLOB } bare_value_type;
@@ -54,9 +61,59 @@ bare_status bare_tx_query(bare_tx *, const char *sql, const bare_value *, size_t
                           bare_row_callback, void *);
 bare_status bare_tx_exec(bare_tx *, const char *sql, const bare_value *, size_t, int64_t *changed);
 bare_value bare_row_get(const bare_row *, unsigned column);
+
+/* One-row reads use the first row and ignore the rest. A missing row returns
+ * BARE_NOT_FOUND, and so does a NULL first column for i64 and text. i64 needs
+ * an INTEGER column and text a TEXT column, otherwise BARE_INVALID. Text is
+ * copied with a terminating NUL; when it does not fit, out is set to "" and
+ * BARE_TOO_LARGE is returned. Row runs the callback for the first row only. */
+bare_status bare_tx_i64(bare_tx *, const char *sql, const bare_value *, size_t, int64_t *out);
+bare_status bare_tx_text(bare_tx *, const char *sql, const bare_value *, size_t,
+                         char *out, size_t size);
+bare_status bare_tx_row(bare_tx *, const char *sql, const bare_value *, size_t,
+                        bare_row_callback, void *);
+/* Rowid of the latest successful INSERT in this transaction, or zero. */
+int64_t bare_tx_last_insert_id(const bare_tx *);
+/* Rows changed by the latest completed bare_tx_exec, query or one-row
+ * statement in this transaction. Read-only statements set it to zero. */
+int64_t bare_tx_changes(const bare_tx *);
+/* Heap JSON array with one object per row, keyed by column name. INTEGER and
+ * REAL become numbers (non-finite REAL becomes null), TEXT strings and NULL
+ * null. A BLOB column or invalid UTF-8 returns BARE_INVALID. Output past
+ * 16 MiB returns BARE_TOO_LARGE, so bound the query with LIMIT. Release *out
+ * with free(). Alias columns to keep keys unique. */
+bare_status bare_tx_json(bare_tx *, const char *sql, const bare_value *, size_t,
+                         char **out, size_t *length);
+/* Escape hatch for SQLite APIs bare does not wrap, such as FTS5 auxiliary
+ * functions. The handle stays valid on the transaction's thread until commit
+ * or rollback. Finalize or reset your statements before then and do not change
+ * handlers or the authorizer. Transaction control, savepoints, ATTACH and most
+ * pragmas are denied. A read transaction rejects writes through the handle
+ * with SQLITE_READONLY. Cancellation and busy limits still apply. */
+struct sqlite3 *bare_tx_sqlite(bare_tx *);
 typedef bare_status (*bare_transaction)(bare_tx *, void *);
 bare_status bare_db_read(bare_db *, const bare_request *, bare_transaction, void *);
 bare_status bare_db_write(bare_db *, const bare_request *, bare_transaction, void *);
+
+/* One transaction shared by the guard, middleware and handler of a request.
+ * The first call begins it; later calls return the same transaction. A read
+ * call while a write is open gets the write. A write call while a read is
+ * open ends the read and begins a write on the same connection, so the
+ * snapshot moves forward: re-check state inside the write. On failure the
+ * request has no transaction. Use one bare_db per request; another returns
+ * BARE_INVALID. Call only from the request worker during dispatch and do not
+ * commit or roll it back directly. When dispatch ends, before anything is
+ * sent and before a stream, file or WebSocket starts, an open transaction
+ * commits if the response status is below 400 and rolls back otherwise. A
+ * failed commit replaces the response with the matching error, such as 503
+ * for BARE_BUSY. The transaction holds a pooled connection for the rest of
+ * the request, so size connections for concurrent workers plus background
+ * users; an exhausted pool returns BARE_BUSY after busy_ms. */
+bare_status bare_request_tx(bare_request *, bare_db *, bool write, bare_tx **out);
+/* Ends the request transaction early, for example to observe the commit
+ * status or before slow external I/O. Returns BARE_OK when none is open. A
+ * later bare_request_tx begins a new transaction. */
+bare_status bare_request_tx_finish(bare_request *, bool commit);
 
 typedef bare_status (*bare_data_step)(bare_tx *);
 typedef struct {
