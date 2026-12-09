@@ -1,5 +1,6 @@
 #include "bare_drivers.h"
 #include "bare_webhook.h"
+#include "http/files.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -47,6 +48,16 @@ bare_status bare_blob_get(const bare_blob_driver *driver, const bare_request *re
     if (!driver || !driver->get || !sink || !blob_key(key)) return BARE_INVALID;
     if (stop(request)) return BARE_CANCELLED;
     return driver->get(driver->context, request, key, sink, context);
+}
+
+bare_status bare_blob_get_range(const bare_blob_driver *driver, const bare_request *request, bare_str key,
+                                size_t offset, size_t length, bare_blob_sink sink, void *context)
+{
+    if (!driver || !driver->get_range || !sink || !blob_key(key) || !length || offset > SIZE_MAX - length)
+        return BARE_INVALID;
+    if (offset + length > driver->max_bytes) return BARE_BAD_INPUT;
+    if (stop(request)) return BARE_CANCELLED;
+    return driver->get_range(driver->context, request, key, offset, length, sink, context);
 }
 
 bare_status bare_blob_remove(const bare_blob_driver *driver, const bare_request *request, bare_str key)
@@ -160,27 +171,42 @@ bare_status bare_local_blob_remove(bare_local_blobs *local, bare_str key)
     return fsync(local->directory) == 0 ? BARE_OK : BARE_IO;
 }
 
+static bare_status send_blob(int fd, const bare_request *request, size_t offset, size_t length,
+                             bare_blob_sink sink, void *context)
+{
+    char output[8192];
+    while (length) {
+        if (stop(request)) return BARE_CANCELLED;
+        ssize_t count = pread(fd, output, length < sizeof(output) ? length : sizeof(output), (off_t)offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return BARE_IO;
+        bare_status status = sink(context, (bare_str){output, (size_t)count});
+        if (status != BARE_OK) return status;
+        offset += (size_t)count;
+        length -= (size_t)count;
+    }
+    return BARE_OK;
+}
+
+static bare_status local_get_range(void *handle, const bare_request *request, bare_str key, size_t offset,
+                                   size_t length, bare_blob_sink sink, void *context)
+{
+    int fd;
+    bare_status status = bare_local_blob_open(handle, key, &fd);
+    if (status != BARE_OK) return status;
+    struct stat info;
+    if (fstat(fd, &info)) status = BARE_IO;
+    else if (!length) length = (size_t)info.st_size;
+    else if (offset + length > (size_t)info.st_size) status = BARE_BAD_INPUT;
+    if (status == BARE_OK) status = send_blob(fd, request, offset, length, sink, context);
+    close(fd);
+    return status;
+}
+
 static bare_status local_get(void *handle, const bare_request *request, bare_str key,
                              bare_blob_sink sink, void *context)
 {
-    bare_local_blobs *local = handle;
-    int fd;
-    bare_status status = bare_local_blob_open(local, key, &fd);
-    if (status != BARE_OK) return status;
-    char output[8192];
-    size_t actual = 0;
-    while (status == BARE_OK) {
-        if (stop(request)) { status = BARE_CANCELLED; break; }
-        ssize_t count = read(fd, output, sizeof(output));
-        if (count < 0 && errno == EINTR) continue;
-        if (count < 0) status = BARE_IO;
-        if (count <= 0) break;
-        if ((size_t)count > local->max_bytes - actual) { status = BARE_TOO_LARGE; break; }
-        status = sink(context, (bare_str){output, (size_t)count});
-        actual += (size_t)count;
-    }
-    close(fd);
-    return status;
+    return local_get_range(handle, request, key, 0, 0, sink, context);
 }
 
 static bare_status local_remove(void *context, const bare_request *request, bare_str key)
@@ -192,7 +218,12 @@ static bare_status local_remove(void *context, const bare_request *request, bare
 bare_blob_driver bare_local_blobs_interface(bare_local_blobs *local)
 {
     return (bare_blob_driver){.context = local, .put = local_put, .get = local_get,
-        .max_bytes = local->max_bytes, .remove = local_remove};
+        .max_bytes = local->max_bytes, .remove = local_remove, .get_range = local_get_range};
+}
+
+bare_local_blobs *bare_blob_local(const bare_blob_driver *driver)
+{
+    return driver && driver->get == local_get ? driver->context : NULL;
 }
 
 #ifndef BARE_ENABLE_CURL

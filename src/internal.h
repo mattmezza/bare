@@ -69,6 +69,7 @@ bool bare_on_cleanup(bare_request *, void (*cleanup)(void *), void *);
 bool bare_request_target(bare_request *, const char *);
 bool bare_add_request_header(bare_request *, const char *, const char *);
 bool bare_valid_header(const char *, const char *);
+bool bare_http_headers_valid(const bare_header *, size_t); /* Outbound caller headers. */
 const bare_route *bare_find_route(const bare_app *, bare_method, const char *target);
 bare_response *bare_dispatch(bare_request *);
 int bare_status_http(bare_status);

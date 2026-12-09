@@ -1,7 +1,10 @@
 #include "bare_drivers.h"
+#include "bare_jobs.h"
 
 #include <assert.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,6 +243,111 @@ static void cache_invalidation_case(void)
     bare_cache_close(race.cache);
 }
 
+typedef struct { atomic_uint ran, ticks; atomic_bool release; } worker_state;
+
+static void sleep_ms(unsigned ms)
+{
+    nanosleep(&(struct timespec){.tv_sec = ms / 1000, .tv_nsec = (long)(ms % 1000) * 1000000}, NULL);
+}
+
+static uint64_t monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000 + (uint64_t)now.tv_nsec / 1000000;
+}
+
+static bare_status run_job(void *context, const bare_job *job, const bare_worker_control *control)
+{
+    worker_state *state = context;
+    assert(!bare_workers_stopping(control));
+    atomic_fetch_add(&state->ran, 1);
+    return strcmp(job->payload, "ok") ? BARE_IO : BARE_OK;
+}
+
+static void count_tick(void *context, const bare_worker_control *control)
+{
+    worker_state *state = context;
+    assert(!bare_workers_stopping(control));
+    atomic_fetch_add(&state->ticks, 1);
+}
+
+static void hold_tick(void *context, const bare_worker_control *control)
+{
+    (void)control;
+    worker_state *state = context;
+    atomic_fetch_add(&state->ticks, 1);
+    while (!atomic_load(&state->release)) sleep_ms(1);
+}
+
+static bare_status enqueue_jobs(bare_tx *tx, void *context)
+{
+    (void)context;
+    bare_status status = bare_tx_exec(tx, "CREATE TABLE bare_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " kind TEXT NOT NULL, payload TEXT NOT NULL, locale TEXT NOT NULL, available_at INTEGER NOT NULL,"
+        " max_attempts INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,"
+        " lease_until INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending') STRICT", NULL, 0, NULL);
+    const char *jobs[][2] = {{"work", "ok"}, {"work", "bad"}, {"other", "ok"}, {"work", "ok"}};
+    for (size_t i = 0; status == BARE_OK && i < 4; ++i)
+        status = bare_job_enqueue(tx, &(bare_job_input){.kind = {jobs[i][0], strlen(jobs[i][0])},
+            .payload = {jobs[i][1], 2 + (jobs[i][1][0] == 'b')}, .locale = BARE_STR("en"), .max_attempts = 1});
+    return status;
+}
+
+static bare_status count_settled(const bare_row *row, void *context)
+{
+    *(int64_t *)context = bare_row_get(row, 0).i64;
+    return BARE_OK;
+}
+
+static bare_status settled_jobs(bare_tx *tx, void *context)
+{
+    return bare_tx_query(tx, "SELECT (SELECT count(*) FROM bare_jobs WHERE state='done')*10 +"
+        " (SELECT count(*) FROM bare_jobs WHERE state='failed')", NULL, 0, count_settled, context);
+}
+
+static void worker_cases(void)
+{
+    char path[] = "/tmp/bare-workers-XXXXXX";
+    int file = mkstemp(path);
+    assert(file >= 0);
+    close(file);
+    bare_db *db;
+    assert(bare_db_open(&(bare_db_options){.path = path}, &db) == BARE_OK);
+    assert(bare_db_write(db, NULL, enqueue_jobs, NULL) == BARE_OK);
+    worker_state state = {0};
+    const bare_job_handler handlers[] = {{"work", run_job}};
+    const bare_worker_task ticks[] = {{"bare-test-ticker", 5, count_tick}, {NULL, 86400000, count_tick}};
+    bare_workers_options options = {.context = &state, .db = db, .handlers = handlers, .handler_count = 1,
+        .job_threads = 2, .poll_ms = 5, .tasks = ticks, .task_count = 2};
+    bare_workers *workers;
+    assert(bare_workers_start(&(bare_workers_options){.job_threads = 1}, &workers) == BARE_INVALID && !workers);
+    assert(bare_workers_start(&(bare_workers_options){0}, &workers) == BARE_INVALID);
+    assert(bare_workers_start(&(bare_workers_options){.tasks = &(bare_worker_task){"zero", 0, count_tick},
+        .task_count = 1}, &workers) == BARE_INVALID);
+    assert(bare_workers_start(&options, &workers) == BARE_OK);
+    int64_t settled = 0;
+    for (unsigned i = 0; i < 2000 && (settled != 22 || atomic_load(&state.ticks) < 4); ++i) {
+        sleep_ms(1);
+        assert(bare_db_read(db, NULL, settled_jobs, &settled) == BARE_OK);
+    }
+    assert(settled == 22 && atomic_load(&state.ran) == 3 && atomic_load(&state.ticks) >= 4);
+    uint64_t started = monotonic_ms();
+    assert(bare_workers_stop(workers, 2000) == BARE_OK);
+    assert(monotonic_ms() - started < 500);
+
+    state = (worker_state){0};
+    const bare_worker_task held = {"held", 1, hold_tick};
+    options = (bare_workers_options){.context = &state, .tasks = &held, .task_count = 1};
+    assert(bare_workers_start(&options, &workers) == BARE_OK);
+    while (!atomic_load(&state.ticks)) sleep_ms(1);
+    assert(bare_workers_stop(workers, 20) == BARE_DEADLINE);
+    assert(bare_workers_stop(workers, 20) == BARE_DEADLINE);
+    atomic_store(&state.release, true);
+    assert(bare_workers_stop(workers, 2000) == BARE_OK && atomic_load(&state.ticks) == 1);
+    assert(bare_db_close(db) == BARE_OK && !unlink(path));
+}
+
 int main(void)
 {
     cache_driver_cases();
@@ -258,12 +366,20 @@ int main(void)
     sink output = {0};
     assert(bare_blob_get(&blobs, NULL, BARE_STR("local"), stream_write, &output) == BARE_OK);
     assert(output.used == 4 && !memcmp(output.data, "blob", 4));
+    output = (sink){0};
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 1, 2, stream_write, &output) == BARE_OK);
+    assert(output.used == 2 && !memcmp(output.data, "lo", 2));
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 3, 2, stream_write, &output) == BARE_BAD_INPUT);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 4, 0, stream_write, &output) == BARE_INVALID);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 7, 2, stream_write, &output) == BARE_BAD_INPUT);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("absent"), 0, 1, stream_write, &output) == BARE_NOT_FOUND);
     bare_local_blobs_close(local);
     char path[128];
     snprintf(path, sizeof(path), "%s/local", folder);
     assert(!unlink(path) && !rmdir(folder));
 
     mail_cases();
-    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic blobs and mail pass");
+    worker_cases();
+    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs, mail and workers pass");
     return 0;
 }

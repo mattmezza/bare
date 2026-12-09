@@ -410,6 +410,97 @@ static void file_transport(void)
 
 static bool socket_policy(bare_request *, char *, size_t, void *);
 static bare_response *framed_page(bare_request *);
+static atomic_uint blob_fetches;
+
+static bare_status alphabet_get_range(void *context, const bare_request *request, bare_str key,
+                                      size_t offset, size_t length, bare_blob_sink sink, void *output)
+{
+    (void)request;
+    (void)key;
+    atomic_fetch_add(&blob_fetches, 1);
+    if (!length) length = strlen(context);
+    return offset + length > strlen(context) ? BARE_BAD_INPUT :
+        sink(output, (bare_str){(const char *)context + offset, length});
+}
+
+static bare_status alphabet_get(void *context, const bare_request *request, bare_str key,
+                                bare_blob_sink sink, void *output)
+{
+    return alphabet_get_range(context, request, key, 0, 0, sink, output);
+}
+
+static bare_response *download_blob(bare_request *request)
+{
+    const bare_blob_driver *driver = bare_request_app_context(request);
+    bare_str size = bare_request_param(request, "size");
+    const bare_blob_reply_options options = {.size = strtoul(size.data, NULL, 10), .etag = "\"v1\"",
+        .content_type = "text/plain", .max_window = 4};
+    return bare_blob_reply(request, driver, BARE_STR("letters"), &options);
+}
+
+static void reply_contains(const char *address, const char *method, const char *target,
+                           const char *headers, const char *first, const char *second)
+{
+    char extra[256], reply[2048] = {0};
+    snprintf(extra, sizeof(extra), "Connection: close\r\n%s\r\n", headers);
+    int fd = send_request(address, method, target, extra);
+    size_t used = 0;
+    for (ssize_t n; used < sizeof(reply) - 1 && (n = read(fd, reply + used, sizeof(reply) - 1 - used)) > 0;)
+        used += (size_t)n;
+    close(fd);
+    if (!strstr(reply, first) || (second && !strstr(reply, second)))
+        fprintf(stderr, "Expected %s and %s in %s\n", first, second ? second : "", reply);
+    assert(strstr(reply, first) && (!second || strstr(reply, second)));
+}
+
+static void blob_transport(void)
+{
+    char directory[] = "build/bare-blobs-XXXXXX";
+    assert(mkdtemp(directory));
+    char letters[] = "abcdefghijklmnopqrstuvwxyz";
+    bare_blob_driver remote = {.context = letters, .get = alphabet_get, .get_range = alphabet_get_range,
+        .max_bytes = 64};
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/blob/{size}", .access = BARE_PUBLIC, .handler = download_blob},
+    };
+    const bare_app app = {.routes = routes, .route_count = 1, .context = &remote};
+    bare_server *server;
+    assert(bare_server_start(&app, &(bare_server_options){.upload_directory = directory}, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    reply_contains(address, "GET", "/blob/26", "", " 200 ", "\r\n\r\nabcdefghijklmnopqrstuvwxyz");
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=2-\r\n", "Content-Range: bytes 2-5/26",
+                   "Content-Length: 4\r\n");
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=2-\r\n", " 206 ", "\r\n\r\ncdef");
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=-3\r\n", "Content-Range: bytes 23-25/26", "xyz");
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=10-\r\nIf-Range: \"v0\"\r\n", " 200 ",
+                   "Content-Length: 26\r\n");
+    reply_contains(address, "GET", "/blob/25", "", " 500 ", NULL);
+    assert(atomic_load(&blob_fetches) == 6);
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=26-\r\n", " 416 ", "Content-Range: bytes */26");
+    reply_contains(address, "GET", "/blob/26", "If-None-Match: \"v1\"\r\n", " 304 ", NULL);
+    reply_contains(address, "HEAD", "/blob/26", "", " 200 ", "Content-Length: 26\r\n");
+    reply_contains(address, "HEAD", "/blob/26", "Range: bytes=0-\r\n", " 206 ", "Content-Length: 4\r\n");
+    assert(atomic_load(&blob_fetches) == 6);
+    remote.get_range = NULL;
+    reply_contains(address, "GET", "/blob/26", "Range: bytes=2-\r\n", " 200 ", "Content-Length: 26\r\n");
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+
+    char filename[128];
+    snprintf(filename, sizeof(filename), "%s/letters", directory);
+    int file = open(filename, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    assert(file >= 0 && write(file, letters, 26) == 26);
+    close(file);
+    bare_local_blobs *local;
+    assert(bare_local_blobs_open(directory, 64, &local) == BARE_OK);
+    bare_blob_driver blobs = bare_local_blobs_interface(local);
+    const bare_app local_app = {.routes = routes, .route_count = 1, .context = &blobs};
+    assert(bare_server_start(&local_app, &(bare_server_options){.file_io = true}, &server) == BARE_OK);
+    address = bare_server_address(server);
+    reply_contains(address, "GET", "/blob/0", "Range: bytes=24-\r\n", "Content-Range: bytes 24-25/26", "yz");
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+    bare_local_blobs_close(local);
+    assert(!unlink(filename) && !rmdir(directory));
+}
 
 static void middleware(void)
 {
@@ -798,6 +889,7 @@ int main(void)
     named_urls();
     websocket_transport();
     file_transport();
+    blob_transport();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
     const bare_route routes[] = {
         {.method = BARE_GET, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},

@@ -91,10 +91,24 @@ class ObjectFixture(BaseHTTPRequestHandler):
         if not self.authorized():
             self.send_error(401)
             return
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(ObjectFixture.data)))
+        data, size = ObjectFixture.data, len(ObjectFixture.data)
+        if requested := self.headers.get("Range"):
+            first, last = (int(value) for value in requested.removeprefix("bytes=").split("-"))
+            if first >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            last = min(last, size - 1)
+            data = data[first:last + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(ObjectFixture.data)
+        self.wfile.write(data)
 
 
 class MailFixture(socketserver.StreamRequestHandler):
@@ -174,6 +188,55 @@ def probe_http_client(probe, cert, key):
     finally:
         server.shutdown()
         server.server_close()
+
+
+class PublicFixture(BaseHTTPRequestHandler):
+    peer = ""
+
+    def log_message(self, *_):
+        pass
+
+    def do_POST(self):
+        assert self.headers["X-Signature"] == "v0=fixture" and self.headers["User-Agent"] == "bare probe"
+        assert self.headers["Content-Type"] == "application/json" and "Expect" not in self.headers
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(201 if self.path == "/hook" else 302)
+        self.send_header("Location", "/page")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        locations = {"/redirect": "/page", "/loop": "/loop", "/to-ftp": "ftp://127.0.0.1/page",
+                     "/to-http": f"http://127.0.0.1:{self.server.server_port}/page",
+                     "/to-credentials": f"http://user:secret@127.0.0.1:{self.server.server_port}/page",
+                     "/to-loopback": f"http://localhost:{self.server.server_port}/page"}
+        assert "Authorization" not in self.headers
+        if self.path == "/slow":
+            time.sleep(0.5)
+        body = b"A" * 100 if self.path == "/large" else b"page" if self.path == "/page" else b""
+        self.send_response(302 if self.path in locations else 200)
+        if self.path in locations:
+            self.send_header("Location", locations[self.path])
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def probe_public_fetch(probe, cert, key):
+    secure = fixture(FixtureHTTPServer, PublicFixture, cert, key)
+    plain = FixtureHTTPServer(("127.0.0.1", 0), PublicFixture)
+    Thread(target=plain.serve_forever, daemon=True).start()
+    try:
+        environment = dict(os.environ, BARE_TEST_CA=cert,
+                           BARE_TEST_PUBLIC_HTTP=f"http://127.0.0.1:{plain.server_port}",
+                           BARE_TEST_PUBLIC_HTTPS=f"https://127.0.0.1:{secure.server_port}")
+        subprocess.run([probe, "public"], env=environment, check=True, timeout=20)
+    finally:
+        for server in (secure, plain):
+            server.shutdown()
+            server.server_close()
 
 
 class WebhookFixture(BaseHTTPRequestHandler):
@@ -300,8 +363,9 @@ def main():
             probe = str(Path(sys.argv[2]).resolve())
             probe_drivers(probe, cert, key)
             probe_http_client(probe, cert, key)
+            probe_public_fetch(probe, cert, key)
             probe_outbox(app, folder, cert, key)
-            print("HTTPS client, S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
+            print("HTTPS client, public fetch, ranged S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
 
 
 if __name__ == "__main__":

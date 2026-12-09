@@ -116,6 +116,58 @@ static bare_status disposition(bare_response *response, const char *name)
     return bare_response_header(response, "Content-Disposition", encoded);
 }
 
+/* Choose 200, 206, 304 or 416 for a representation of size bytes and add the
+ * shared headers. A 206 sends at most window bytes from the requested start.
+ * On 200 and 206, offset and length name the bytes to send. */
+static bare_response *plan_reply(bare_request *request, size_t size, size_t window, bool ranges,
+                                 const bare_file_options *options, size_t *offset, size_t *length)
+{
+    const char *etag = options ? options->etag : NULL;
+    if (etag && (!bare_valid_header("ETag", etag) || strlen(etag) < 2 ||
+        strlen(etag) > 256 || *etag != '"' || etag[strlen(etag) - 1] != '"'))
+        return bare_error(request, BARE_INVALID);
+    const char *type = options && options->content_type ? options->content_type : "application/octet-stream";
+    bare_str match = bare_request_header(request, "If-None-Match");
+    bare_str requested = ranges ? bare_request_header(request, "Range") : (bare_str){0};
+    bare_str if_range = bare_request_header(request, "If-Range");
+    int code = 200;
+    char content_range[96] = {0};
+    *offset = 0;
+    *length = size;
+    if (equal(match, "*") || equal(match, etag)) code = 304;
+    else if (requested.data && (!if_range.data || equal(if_range, etag))) {
+        if (range(requested, size, offset, length)) {
+            code = 206;
+            if (*length > window) *length = window;
+            snprintf(content_range, sizeof(content_range), "bytes %zu-%zu/%zu", *offset,
+                     *offset + *length - 1, size);
+        } else {
+            code = 416;
+            snprintf(content_range, sizeof(content_range), "bytes */%zu", size);
+        }
+    }
+    bare_response *response = bare_reply(request, code, type, BARE_STR(""));
+    if (!response || (ranges && bare_response_header(response, "Accept-Ranges", "bytes") != BARE_OK) ||
+        (etag && bare_response_header(response, "ETag", etag) != BARE_OK) ||
+        (*content_range && bare_response_header(response, "Content-Range", content_range) != BARE_OK))
+        return bare_error(request, BARE_INTERNAL);
+    bare_status status = disposition(response, options ? options->attachment : NULL);
+    return status == BARE_OK ? response : bare_error(request, status);
+}
+
+static struct bare_file_body *file_body(bare_request *request, int fd)
+{
+    struct bare_file_body *file = bare_request_alloc(request, sizeof(*file));
+    if (!file || !bare_on_cleanup(request, close_body, file)) return NULL;
+    *file = (struct bare_file_body){.fd = fd};
+    return file;
+}
+
+static bool sending(const bare_response *response)
+{
+    return response->code == 200 || response->code == 206;
+}
+
 bare_response *bare_file_reply(bare_request *request, int fd, const bare_file_options *options)
 {
     struct stat metadata;
@@ -124,42 +176,14 @@ bare_response *bare_file_reply(bare_request *request, int fd, const bare_file_op
         if (fd >= 0) close(fd);
         return bare_error(request, BARE_IO);
     }
-    struct bare_file_body *file = bare_request_alloc(request, sizeof(*file));
-    if (!file || !bare_on_cleanup(request, close_body, file)) {
+    struct bare_file_body *file = file_body(request, fd);
+    if (!file) {
         close(fd);
         return bare_error(request, BARE_INTERNAL);
     }
-    size_t size = (size_t)metadata.st_size;
-    *file = (struct bare_file_body){.fd = fd, .length = size};
-    const char *etag = options ? options->etag : NULL;
-    if (etag && (!bare_valid_header("ETag", etag) || strlen(etag) < 2 ||
-        strlen(etag) > 256 || *etag != '"' || etag[strlen(etag) - 1] != '"'))
-        return bare_error(request, BARE_INVALID);
-    const char *type = options && options->content_type ? options->content_type : "application/octet-stream";
-    bare_str match = bare_request_header(request, "If-None-Match");
-    bare_str requested = bare_request_header(request, "Range");
-    bare_str if_range = bare_request_header(request, "If-Range");
-    int code = 200;
-    char content_range[96] = {0};
-    if (equal(match, "*") || equal(match, etag)) code = 304;
-    else if (requested.data && (!if_range.data || equal(if_range, etag))) {
-        if (range(requested, size, &file->offset, &file->length)) {
-            code = 206;
-            snprintf(content_range, sizeof(content_range), "bytes %zu-%zu/%zu", file->offset,
-                     file->offset + file->length - 1, size);
-        } else {
-            code = 416;
-            snprintf(content_range, sizeof(content_range), "bytes */%zu", size);
-        }
-    }
-    bare_response *response = bare_reply(request, code, type, BARE_STR(""));
-    if (!response || bare_response_header(response, "Accept-Ranges", "bytes") != BARE_OK ||
-        (etag && bare_response_header(response, "ETag", etag) != BARE_OK) ||
-        (*content_range && bare_response_header(response, "Content-Range", content_range) != BARE_OK))
-        return bare_error(request, BARE_INTERNAL);
-    bare_status status = disposition(response, options ? options->attachment : NULL);
-    if (status != BARE_OK) return bare_error(request, status);
-    if (code == 200 || code == 206) response->file = file;
+    bare_response *response = plan_reply(request, (size_t)metadata.st_size, SIZE_MAX, true, options,
+                                         &file->offset, &file->length);
+    if (response && sending(response)) response->file = file;
     return response;
 }
 
@@ -243,4 +267,50 @@ bare_response *bare_asset_reply(bare_request *request, const bare_asset *asset, 
     bare_response_header(response, "Cache-Control",
                          immutable ? "public, max-age=31536000, immutable" : "no-cache");
     return response;
+}
+
+static bare_status write_window(void *context, bare_str bytes)
+{
+    int fd = *(int *)context;
+    while (bytes.len) {
+        ssize_t count = write(fd, bytes.data, bytes.len);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return BARE_IO;
+        bytes.data += count;
+        bytes.len -= (size_t)count;
+    }
+    return BARE_OK;
+}
+
+bare_response *bare_blob_reply(bare_request *request, const bare_blob_driver *driver, bare_str key,
+                               const bare_blob_reply_options *options)
+{
+    if (!driver || !options) return bare_error(request, BARE_INVALID);
+    const bare_file_options file_options = {options->content_type, options->attachment, options->etag};
+    bare_local_blobs *local = bare_blob_local(driver);
+    if (local) {
+        int fd;
+        bare_status status = bare_local_blob_open(local, key, &fd);
+        return status == BARE_OK ? bare_file_reply(request, fd, &file_options) : bare_error(request, status);
+    }
+    if (options->size > driver->max_bytes) return bare_error(request, BARE_INVALID);
+    size_t offset, length;
+    bare_response *response = plan_reply(request, options->size,
+        options->max_window ? options->max_window : 1024 * 1024, driver->get_range != NULL,
+        &file_options, &offset, &length);
+    if (!response || !sending(response)) return response;
+    struct bare_file_body *file = file_body(request, -1);
+    if (!file) return bare_error(request, BARE_INTERNAL);
+    file->length = length;
+    response->file = file;
+    if (bare_request_method(request) == BARE_HEAD || !length) return response;
+    file->fd = bare_request_temporary_file(request);
+    if (file->fd < 0) return bare_error(request, BARE_IO);
+    bare_status status = response->code == 206 ?
+        bare_blob_get_range(driver, request, key, offset, length, write_window, &file->fd) :
+        bare_blob_get(driver, request, key, write_window, &file->fd);
+    off_t written = status == BARE_OK ? lseek(file->fd, 0, SEEK_CUR) : -1;
+    if (status == BARE_OK && (written < 0 || (uintmax_t)written != length)) status = BARE_IO;
+    if (status == BARE_BAD_INPUT) status = BARE_IO;
+    return status == BARE_OK ? response : bare_error(request, status);
 }

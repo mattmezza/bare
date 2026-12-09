@@ -12,6 +12,9 @@ typedef struct {
     bare_status (*get)(void *, const bare_request *, bare_str key, bare_blob_sink, void *);
     size_t max_bytes;
     bare_status (*remove)(void *, const bare_request *, bare_str key);
+    /* Optional. Streams exactly length bytes starting at offset. */
+    bare_status (*get_range)(void *, const bare_request *, bare_str key, size_t offset, size_t length,
+                             bare_blob_sink, void *);
 } bare_blob_driver;
 
 typedef struct bare_local_blobs bare_local_blobs;
@@ -22,6 +25,11 @@ bare_status bare_blob_put(const bare_blob_driver *, const bare_request *, bare_s
                            bare_blob_source, void *);
 bare_status bare_blob_get(const bare_blob_driver *, const bare_request *, bare_str key,
                            bare_blob_sink, void *);
+/* Fetch one byte window. Returns BARE_INVALID if the driver has no ranged
+ * read and BARE_BAD_INPUT if the object does not cover the whole window. A
+ * failed call may already have passed some bytes to the sink. */
+bare_status bare_blob_get_range(const bare_blob_driver *, const bare_request *, bare_str key,
+                                size_t offset, size_t length, bare_blob_sink, void *);
 /* Remove can be retried. A missing object may return BARE_NOT_FOUND. */
 bare_status bare_blob_remove(const bare_blob_driver *, const bare_request *, bare_str key);
 bare_status bare_local_blobs_open(const char *directory, size_t max_bytes, bare_local_blobs **);

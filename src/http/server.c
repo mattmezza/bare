@@ -1349,3 +1349,8 @@ bare_status bare_server_destroy(bare_server *server)
     release_server(server);
     return BARE_OK;
 }
+
+int bare_request_temporary_file(const bare_request *request)
+{
+    return request && request->server ? bare_spool_temporary(request->server->uploads) : -1;
+}

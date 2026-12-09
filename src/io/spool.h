@@ -17,6 +17,7 @@ bare_status bare_spool_ready(bare_spool *);
 bare_status bare_spool_read(bare_spool *, size_t, char *, size_t, size_t *);
 void bare_spool_adopt_download(bare_spool *, int fd);
 bare_status bare_spool_queue_read(bare_spool *, size_t, size_t);
+int bare_spool_temporary(bare_spool_pool *);
 bare_status bare_spool_copy_read(bare_spool *, char *, size_t, size_t *);
 
 #endif

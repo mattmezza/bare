@@ -113,7 +113,7 @@ Use `bare_layer` for application-wide or route-specific middleware. Built-in hel
 
 Name a route and call `bare_url_for()` to build escaped links, redirects or absolute URLs for mail. The team starter checks CSRF on session and workspace writes before handlers run. Use `{{{csrf_field}}}` inside an HTML form. [Named routes](docs/http.md#link-to-a-named-route) · [Protect a browser write](docs/sessions.md#protect-a-browser-write)
 
-Use `bare_http_send()` to call a configured HTTPS provider, then inspect the upstream status separately from transport errors. The optional network profile provides the libcurl driver, and app tests can inject a local fixture. Run `make http-client-example` to try the API. [HTTPS client guide](docs/http-client.md)
+Use `bare_http_send()` to call a configured HTTPS provider, then inspect the upstream status separately from transport errors. The optional network profile provides the libcurl driver, and app tests can inject a local fixture. Run `make http-client-example` to try the API. For a URL that a user supplied, `bare_public_fetch()` connects only to public addresses, rechecks redirects and bounds bytes and time. [HTTPS client guide](docs/http-client.md)
 
 ## Validate input with contracts
 
@@ -193,7 +193,7 @@ bare uses prepared SQLite statements with bound parameters, foreign keys, WAL on
 
 Migrations run in order with checksummed ledger entries. Normal migrations and their ledger entries commit together. Back up into a new file, verify it with `migrate status`, and use the matching application version when restoring a pre-migration snapshot.
 
-Call `bare_job_enqueue()` with the business transaction to commit the record and job together. The separate `app worker` process claims jobs with leases and retries failed work. Delivery is at least once. Design handlers for duplicate execution and keep external I/O outside write transactions. Jobs persist their rendering locale. Local blobs, replaceable clocks and fake mail/network fixtures use explicit dependencies.
+Call `bare_job_enqueue()` with the business transaction to commit the record and job together. The separate `app worker` process claims jobs with leases and retries failed work. An app can instead run job handlers and periodic tasks on threads managed by `bare_workers_start()`. Delivery is at least once. Design handlers for duplicate execution and keep external I/O outside write transactions. Jobs persist their rendering locale. Local blobs, replaceable clocks and fake mail/network fixtures use explicit dependencies.
 
 The team starter ships editable English and German mail templates in `mail_templates/`. Both capture and SMTP invitations include a plain-text and an HTML body. Preview a sample message offline with `./build/app mail preview invitation de html > build/invitation-de.html`. Use `text` for the plain body or `eml` for the full message. Open private worker captures with a mail client to see the actual rendered invitation. [Email templates and previews](docs/email.md)
 

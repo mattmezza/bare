@@ -288,7 +288,7 @@ def drivers(app, probe, folder, cert, key, stack):
                             capture_output=True, timeout=10)
     assert denied.returncode != 0
     assert code(build_opener(HTTPSHandler(context=context)), bucket + "/verified-object") == 403
-    print("RustFS: signed PUT and GET agree byte for byte, and private access denies other credentials")
+    print("RustFS: signed PUT, GET and ranged GET agree byte for byte, and private access denies other credentials")
 
     uploads = folder / "uploads"
     uploads.mkdir(mode=0o700)
