@@ -307,7 +307,7 @@ static bool bounded_json(bare_str input, unsigned limit)
 
 static bare_status bind_json(binding *bind, bare_str input)
 {
-    if (input.len > 64 * 1024) return BARE_TOO_LARGE;
+    if (input.len > BARE_FORM_LIMIT) return BARE_TOO_LARGE;
     bool ignores = false;
     unsigned depth = bare_contract_depth(bind->contract, &ignores);
     if (!bounded_json(input, ignores ? BARE_JSON_DEPTH : depth))

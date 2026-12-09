@@ -150,7 +150,7 @@ Text, integer and boolean items use `bare_text_list`, `bare_i64_list` and `bare_
 
 Errors inside a nested object name the path, such as `notify.mode`. Errors in object items use `[]` without an index, such as `attachments[].title`. An array reports its first invalid item only. An undeclared name inside an object reports `unknown` with the object's name. A duplicate name inside an object reports `duplicate`, as at the top level.
 
-Objects and arrays nest at most 8 levels, counting the body object and each array. A strict contract treats JSON nested deeper than it declares as `malformed`, even in undeclared fields. When any object in the contract ignores unknown names, undeclared values can nest up to 16 levels. JSON bodies are limited to 64 KiB. Array items in one request can use up to 1 MiB of request memory.
+Objects and arrays nest at most 8 levels, counting the body object and each array. A strict contract treats JSON nested deeper than it declares as `malformed`, even in undeclared fields. When any object in the contract ignores unknown names, undeclared values can nest up to 16 levels. JSON and form bodies are limited by the server's `max_body`, 64 KiB by default and at most 1 MiB. Array items in one request can use up to 1 MiB of request memory.
 
 Query strings and forms bind arrays of text, integers or booleans from repeated names, such as `?ids=3&ids=9`. Objects and arrays of objects only bind from JSON; a form or query value for one reports `type`.
 
