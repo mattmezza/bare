@@ -1,5 +1,9 @@
 # bare release notes
 
+## Unreleased
+
+The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.
+
 ## 0.8.0
 
 Apps behind a reverse proxy can list its addresses in `trusted_proxies`. `bare_request_client_ip()` then returns the visitor's address for rate limits and logs, and a client can't choose its own bucket by sending `X-Forwarded-For` directly. Webhook and script routes can accept cookie-less writes without the browser Origin check. Pages that serve signed-in and signed-out visitors can make the session optional. Per-request CSP builders allow nonces and per-page sources. Embedded CSS and scripts are served with a strong ETag, gzip when the client accepts it, and immutable caching for versioned names. [Proxies](deployment.md#client-addresses-behind-a-proxy) · [Webhook routes](http.md#accept-a-webhook-or-script-write) · [Optional sessions](sessions.md#serve-signed-in-and-signed-out-visitors) · [CSP](http.md#build-a-csp-per-request) · [Assets](html.md#serve-css-and-scripts)
