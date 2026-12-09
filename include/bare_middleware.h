@@ -8,7 +8,14 @@ typedef struct {
     const char *content_security_policy;
     const char *referrer_policy; /* Defaults to strict-origin-when-cross-origin. */
     bool hsts;                  /* Enable on an HTTPS origin only. */
+    const char *permissions_policy; /* Defaults to camera=(), microphone=(), geolocation=(). */
+    /* Optional per-request policy, called on the request worker after the
+     * handler. Write one NUL-terminated line of at most capacity bytes and
+     * return true, or return false to send content_security_policy. */
+    bool (*content_security_policy_for)(bare_request *, char *buffer, size_t capacity, void *context);
+    void *context;
 } bare_security_options;
+/* An app layer. A header the handler already set is left unchanged. */
 bare_layer bare_security_headers(const bare_security_options *);
 
 #define BARE_METHOD_BIT(method) (1U << (method))
@@ -29,7 +36,7 @@ typedef struct {
     unsigned window_ms;
     size_t capacity; /* Maximum simultaneous keys. */
     /* Optional worker callback returning a short borrowed key. By default
-     * use the immediate peer. Install after auth to use a verified actor. */
+     * use bare_request_client_ip. Install after auth to use a verified actor. */
     bare_str (*key)(bare_request *, void *context);
     void *context;
     bool skip_without_key; /* Explicit exemption when the callback returns an empty view. */

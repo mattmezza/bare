@@ -70,21 +70,14 @@ static bare_response *css(bare_request *request)
 {
 #ifdef BARE_DEV
     bare_str content = app_dev_css(request);
-#else
-    bare_str content = app_css;
-#endif
     return bare_reply(request, 200, "text/css; charset=utf-8", content);
+#else
+    return bare_asset_reply(request, &app_css_asset, false);
+#endif
 }
 
-static bare_response *htmx(bare_request *request)
-{
-    return bare_reply(request, 200, "text/javascript", app_htmx);
-}
-
-static bare_response *alpine(bare_request *request)
-{
-    return bare_reply(request, 200, "text/javascript", app_alpine);
-}
+static bare_response *htmx(bare_request *request) { return bare_asset_reply(request, &app_htmx_asset, false); }
+static bare_response *alpine(bare_request *request) { return bare_asset_reply(request, &app_alpine_asset, false); }
 #endif
 
 static const bare_route routes[] = {

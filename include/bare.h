@@ -33,8 +33,10 @@ typedef enum {
 } bare_method;
 const char *bare_method_name(bare_method);
 
+/* BARE_OPTIONAL_SESSION runs the guard and continues without an actor when it
+ * returns BARE_UNAUTHENTICATED. Other guard errors still stop the request. */
 typedef enum {
-    BARE_PUBLIC = 1, BARE_SESSION, BARE_API_TOKEN, BARE_WORKSPACE_MEMBER
+    BARE_PUBLIC = 1, BARE_SESSION, BARE_API_TOKEN, BARE_WORKSPACE_MEMBER, BARE_OPTIONAL_SESSION
 } bare_access;
 
 typedef enum { BARE_LOOPBACK_ONLY, BARE_STANDALONE } bare_exposure;
@@ -74,6 +76,10 @@ typedef struct {
     bool binary_output; /* API route with a file response. */
     const char *binary_media_type; /* Defaults to application/octet-stream. */
     const char *name; /* Optional unique identifier for URL generation. */
+    /* Webhook or API client route: an unsafe request without Origin and
+     * without Cookie passes in either exposure, form bodies included. A
+     * present Origin must still match. Authenticate the caller in the guard. */
+    bool machine;
 } bare_route;
 
 #define BARE_SOURCE_LINE_(n) #n
@@ -133,6 +139,9 @@ typedef struct {
     bool file_io;                /* Enable disk-backed downloads without uploads. */
     bare_logger *logger;         /* Optional. Keep it alive through successful stop. */
     bool measure_requests;       /* Collect bounded Prometheus request latency histograms. */
+    /* Comma-separated numeric IPv4 or IPv6 proxy addresses, at most 16. Their
+     * X-Forwarded-For hops set bare_request_client_ip. Copied at start. */
+    const char *trusted_proxies;
 } bare_server_options;
 
 typedef struct {
@@ -171,6 +180,10 @@ bare_str bare_request_body(const bare_request *request);
 /* The immediate numeric network peer, or an empty view in bare_test_request.
  * Forwarded headers cannot change this value. */
 bare_str bare_request_peer(const bare_request *request);
+/* The client address for rate limits and audit. When the peer is a trusted
+ * proxy, the rightmost X-Forwarded-For hop that is not one, else the peer.
+ * A request with two X-Forwarded-For headers is rejected with 400. */
+bare_str bare_request_client_ip(const bare_request *request);
 bare_str bare_request_cookie(const bare_request *request, const char *name);
 void *bare_request_alloc(bare_request *request, size_t size);
 void bare_request_set_actor(bare_request *request, const void *actor);

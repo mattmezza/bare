@@ -79,7 +79,8 @@ static bare_status multipart_csrf(bare_request *request, const char *expected)
 bare_status bare_verify_csrf(bare_request *request)
 {
     if (!request->app->protect_session_writes ||
-        (request->route->access != BARE_SESSION && request->route->access != BARE_WORKSPACE_MEMBER) ||
+        (request->route->access != BARE_SESSION && request->route->access != BARE_WORKSPACE_MEMBER &&
+         request->route->access != BARE_OPTIONAL_SESSION) ||
         request->method == BARE_GET || request->method == BARE_HEAD || request->method == BARE_OPTIONS)
         return BARE_OK;
     const char *expected = request->csrf_token;

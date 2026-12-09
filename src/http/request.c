@@ -171,7 +171,7 @@ bool bare_add_request_header(bare_request *request, const char *name, const char
         !strcasecmp(name, "Authorization") || !strcasecmp(name, "Content-Type") ||
         !strcasecmp(name, "Cookie") || !strcasecmp(name, "If-Match") ||
         !strcasecmp(name, "Idempotency-Key") || !strcasecmp(name, "traceparent") ||
-        !strcasecmp(name, "X-CSRF-Token")) {
+        !strcasecmp(name, "X-CSRF-Token") || !strcasecmp(name, "X-Forwarded-For")) {
         if (bare_request_header(request, name).data) {
             return false;
         }
@@ -311,7 +311,7 @@ const char *bare_method_name(bare_method method)
     return (unsigned)method < sizeof(names) / sizeof(*names) ? names[method] : "";
 }
 
-const bare_route *bare_spool_route(const bare_app *app, bare_method method, const char *target)
+const bare_route *bare_find_route(const bare_app *app, bare_method method, const char *target)
 {
     if (!target || target[0] != '/') return NULL;
     size_t size = strcspn(target, "?");
@@ -321,7 +321,7 @@ const bare_route *bare_spool_route(const bare_app *app, bare_method method, cons
     path[size] = '\0';
     for (size_t i = 0; i < app->route_count; ++i) {
         const bare_route *route = &app->routes[i];
-        if (route->method == method && route->spool_body && match(route->path, path, false, NULL)) return route;
+        if (route->method == method && match(route->path, path, false, NULL)) return route;
     }
     return NULL;
 }
@@ -346,7 +346,7 @@ bare_status bare_app_check(const bare_app *app)
         const bare_route *route = &app->routes[i];
         if (!*bare_method_name(route->method) || !route_pattern(route->path) || !route->handler ||
             (route->name && (strlen(route->name) > 64 || !simple_segment(route->name, strlen(route->name)))) ||
-            route->access < BARE_PUBLIC || route->access > BARE_WORKSPACE_MEMBER ||
+            route->access < BARE_PUBLIC || route->access > BARE_OPTIONAL_SESSION ||
             (route->access != BARE_PUBLIC && !app->authorize) ||
             (route->input && !bare_contract_valid(route->input, false)) ||
             (route->output && !bare_contract_valid(route->output, true)) ||
@@ -393,6 +393,7 @@ bare_str bare_request_path(const bare_request *r) { return r->path; }
 bare_str bare_request_query(const bare_request *r) { return r->query; }
 bare_str bare_request_body(const bare_request *r) { return r->body; }
 bare_str bare_request_peer(const bare_request *r) { return r->peer; }
+bare_str bare_request_client_ip(const bare_request *r) { return r->client.data ? r->client : r->peer; }
 uint64_t bare_request_id(const bare_request *r) { return r->id; }
 void bare_request_set_actor(bare_request *r, const void *actor) { r->actor = actor; }
 const void *bare_request_actor(const bare_request *r) { return r->actor; }
@@ -593,10 +594,17 @@ static bare_response *dispatch_route(bare_request *request)
         (request->route->access != BARE_API_TOKEN || !request->cross_origin_allowed))
         return bare_error(request, BARE_FORBIDDEN);
     bare_status status = request->app->before ? request->app->before(request) : BARE_OK;
+    bool signed_in = false;
     if (status == BARE_OK && request->route->access != BARE_PUBLIC) {
         status = request->app->authorize(request, request->route->access);
+        signed_in = status == BARE_OK;
+        if (status == BARE_UNAUTHENTICATED && request->route->access == BARE_OPTIONAL_SESSION) {
+            request->actor = NULL;
+            request->csrf_token = NULL;
+            status = BARE_OK;
+        }
     }
-    if (status == BARE_OK) status = bare_verify_csrf(request);
+    if (status == BARE_OK && signed_in) status = bare_verify_csrf(request);
     if (status != BARE_OK) {
         if (request->app->on_error) {
             bare_response *response = request->app->on_error(request, status);
@@ -607,8 +615,7 @@ static bare_response *dispatch_route(bare_request *request)
     const bare_route *route = request->route;
     size_t authenticated = 0, entered = 0;
     const bare_layer *authorized = &request->app->authorized;
-    bare_response *response = route->access == BARE_PUBLIC ? NULL :
-        enter_layers(request, authorized, 1, &authenticated);
+    bare_response *response = !signed_in ? NULL : enter_layers(request, authorized, 1, &authenticated);
     if (!response) response = enter_layers(request, route->layers, route->layer_count, &entered);
     if (!response) response = route->handler(request);
     if (!response) response = bare_error(request, BARE_INTERNAL);

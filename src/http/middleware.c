@@ -10,18 +10,30 @@ static bool equals(bare_str value, const char *text)
     return text && value.data && value.len == strlen(text) && !memcmp(value.data, text, value.len);
 }
 
+static void security_header(bare_response *response, const char *name, const char *value)
+{
+    for (size_t i = 0; response && i < response->header_count; ++i)
+        if (!strcasecmp(response->headers[i].name, name)) return;
+    bare_response_header(response, name, value);
+}
+
 static void security_after(bare_request *request, bare_response *response, void *context)
 {
-    (void)request;
     const bare_security_options *options = context;
-    bare_response_header(response, "X-Frame-Options", "DENY");
-    bare_response_header(response, "Referrer-Policy", options && options->referrer_policy
+    security_header(response, "X-Frame-Options", "DENY");
+    security_header(response, "Referrer-Policy", options && options->referrer_policy
         ? options->referrer_policy : "strict-origin-when-cross-origin");
-    bare_response_header(response, "Permissions-Policy", "camera=(), microphone=(), geolocation=()");
-    if (options && options->content_security_policy)
-        bare_response_header(response, "Content-Security-Policy", options->content_security_policy);
+    security_header(response, "Permissions-Policy", options && options->permissions_policy
+        ? options->permissions_policy : "camera=(), microphone=(), geolocation=()");
+    const char *policy = options ? options->content_security_policy : NULL;
+    char built[4096] = {0};
+    if (options && options->content_security_policy_for &&
+        options->content_security_policy_for(request, built, sizeof(built), options->context) &&
+        built[0] && !built[sizeof(built) - 1] && bare_valid_header("Content-Security-Policy", built))
+        policy = built;
+    if (policy) security_header(response, "Content-Security-Policy", policy);
     if (options && options->hsts)
-        bare_response_header(response, "Strict-Transport-Security", "max-age=31536000");
+        security_header(response, "Strict-Transport-Security", "max-age=31536000");
 }
 
 bare_layer bare_security_headers(const bare_security_options *options)

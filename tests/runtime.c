@@ -8,6 +8,7 @@
 #include "bare_url.h"
 #include "bare_trace.h"
 #include "bare_metrics.h"
+#include "bare_contract.h"
 
 #include <arpa/inet.h>
 #include <assert.h>
@@ -407,6 +408,9 @@ static void file_transport(void)
     assert(!unlink(filename) && !rmdir(directory));
 }
 
+static bool socket_policy(bare_request *, char *, size_t, void *);
+static bare_response *framed_page(bare_request *);
+
 static void middleware(void)
 {
     bare_rate_limiter *limit;
@@ -446,6 +450,81 @@ static void middleware(void)
     input.target = "/missing";
     assert(bare_test_request(&cross, &input, &response) == BARE_OK);
     assert(response.code == 403 && !bare_test_header(&response, "Access-Control-Allow-Origin").data);
+    bare_test_response_destroy(&response);
+
+    const bare_route framed[] = {route, {.method = BARE_GET, .path = "/framed", .access = BARE_PUBLIC, .handler = framed_page}};
+    const bare_security_options policy = {.content_security_policy = "default-src 'none'",
+        .permissions_policy = "camera=(self)", .content_security_policy_for = socket_policy};
+    const bare_layer security = bare_security_headers(&policy);
+    const bare_app secured = {.routes = framed, .route_count = 2, .layers = &security, .layer_count = 1};
+    const bare_header host = {"Host", "chat.example.test"};
+    input = (bare_test_input){.method = BARE_GET, .target = "/ping", .headers = &host, .header_count = 1};
+    assert(bare_test_request(&secured, &input, &response) == BARE_OK);
+    assert(!strcmp(bare_test_header(&response, "Content-Security-Policy").data,
+                   "default-src 'self'; connect-src 'self' wss://chat.example.test"));
+    assert(!strcmp(bare_test_header(&response, "Permissions-Policy").data, "camera=(self)"));
+    bare_test_response_destroy(&response);
+    input = (bare_test_input){.method = BARE_GET, .target = "/framed"};
+    assert(bare_test_request(&secured, &input, &response) == BARE_OK);
+    assert(!strcmp(bare_test_header(&response, "Content-Security-Policy").data, "default-src 'none'"));
+    assert(!strcmp(bare_test_header(&response, "X-Frame-Options").data, "SAMEORIGIN"));
+    bare_test_response_destroy(&response);
+}
+
+static bool socket_policy(bare_request *request, char *buffer, size_t capacity, void *context)
+{
+    (void)context;
+    bare_str host = bare_request_header(request, "Host");
+    if (!host.data) return false;
+    int size = snprintf(buffer, capacity, "default-src 'self'; connect-src 'self' wss://%.*s", (int)host.len, host.data);
+    return size > 0 && (size_t)size < capacity;
+}
+
+static bare_response *framed_page(bare_request *request)
+{
+    bare_response *response = ping(request);
+    assert(bare_response_header(response, "X-Frame-Options", "SAMEORIGIN") == BARE_OK);
+    return response;
+}
+
+static const bare_asset fixture_asset = {.content_type = "text/css; charset=utf-8",
+    .data = {"body{}", 6}, .gzip = {"zipped", 6}, .etag = "\"abc\""};
+
+static bare_response *asset_page(bare_request *request)
+{
+    return bare_asset_reply(request, &fixture_asset, bare_request_query(request).len);
+}
+
+static void assets(void)
+{
+    const bare_route route = {.method = BARE_GET, .path = "/app.css", .access = BARE_PUBLIC, .handler = asset_page};
+    const bare_app app = {.routes = &route, .route_count = 1};
+    const struct { const char *name, *value, *body, *etag; int code; } cases[] = {
+        {"Accept", "*/*", "body{}", "\"abc\"", 200},
+        {"Accept-Encoding", "br, gzip", "zipped", "\"abc-gzip\"", 200},
+        {"Accept-Encoding", "gzip;q=0, *", "body{}", "\"abc\"", 200},
+        {"Accept-Encoding", "*;q=0.5", "zipped", "\"abc-gzip\"", 200},
+        {"Accept-Encoding", "br, *;q=0.000", "body{}", "\"abc\"", 200},
+        {"If-None-Match", "\"old\", W/\"abc\"", "", "\"abc\"", 304},
+        {"If-None-Match", "\"abc-gzip\"", "body{}", "\"abc\"", 200},
+    };
+    bare_test_response response;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        const bare_header header = {cases[i].name, cases[i].value};
+        bare_test_input input = {.method = BARE_GET, .target = "/app.css", .headers = &header, .header_count = 1};
+        assert(bare_test_request(&app, &input, &response) == BARE_OK);
+        assert(response.code == cases[i].code && response.body.len == strlen(cases[i].body) &&
+               !memcmp(response.body.data, cases[i].body, response.body.len));
+        assert(!strcmp(bare_test_header(&response, "ETag").data, cases[i].etag));
+        assert(!strcmp(bare_test_header(&response, "Vary").data, "Accept-Encoding"));
+        assert(!strcmp(bare_test_header(&response, "Cache-Control").data, "no-cache"));
+        bool encoded = !strcmp(cases[i].body, "zipped");
+        assert(encoded == (bare_test_header(&response, "Content-Encoding").data != NULL));
+        bare_test_response_destroy(&response);
+    }
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/app.css?v=abc"},
+                             &response) == BARE_OK);
+    assert(!strcmp(bare_test_header(&response, "Cache-Control").data, "public, max-age=31536000, immutable"));
     bare_test_response_destroy(&response);
 }
 
@@ -554,9 +633,49 @@ static void named_urls(void)
 static bare_status csrf_guard(bare_request *request, bare_access access)
 {
     bare_str cookie = bare_request_cookie(request, "session");
+    if (cookie.len == 5 && !memcmp(cookie.data, "error", 5)) return BARE_BUSY;
     if (access == BARE_API_TOKEN || cookie.len != 5 || memcmp(cookie.data, "valid", 5))
         return BARE_UNAUTHENTICATED;
     return bare_request_set_csrf(request, BARE_STR(FIXTURE_CSRF));
+}
+
+static bare_response *who(bare_request *request)
+{
+    return bare_reply(request, 200, "text/plain",
+                      bare_request_csrf(request).data ? BARE_STR("member") : BARE_STR("guest"));
+}
+
+static void optional_session(void)
+{
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/", .access = BARE_OPTIONAL_SESSION, .handler = who},
+        {.method = BARE_POST, .path = "/", .access = BARE_OPTIONAL_SESSION, .handler = who},
+    };
+    const bare_app app = {.routes = routes, .route_count = 2, .authorize = csrf_guard,
+        .protect_session_writes = true};
+    const bare_header valid[] = {{"Cookie", "session=valid"}, {"X-CSRF-Token", FIXTURE_CSRF}};
+    const bare_header error = {"Cookie", "session=error"}, expired = {"Cookie", "session=gone"};
+    const struct { bare_method method; const bare_header *headers; size_t count; int code; const char *body; } cases[] = {
+        {BARE_GET, NULL, 0, 200, "guest"},
+        {BARE_GET, valid, 1, 200, "member"},
+        {BARE_GET, &error, 1, 503, NULL},
+        {BARE_POST, &expired, 1, 200, "guest"},
+        {BARE_POST, valid, 1, 403, NULL},
+        {BARE_POST, valid, 2, 200, "member"},
+    };
+    bare_test_response response;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        bare_test_input input = {.method = cases[i].method, .target = "/", .headers = cases[i].headers,
+                                 .header_count = cases[i].count};
+        assert(bare_test_request(&app, &input, &response) == BARE_OK && response.code == cases[i].code);
+        assert(!cases[i].body || !strcmp(response.body.data, cases[i].body));
+        assert(!bare_test_header(&response, "Cache-Control").data);
+        bare_test_response_destroy(&response);
+    }
+    size_t length;
+    char *explained = bare_explain_route(&app, BARE_GET, "/", &length);
+    assert(explained && strstr(explained, "\"optional_session\""));
+    free(explained);
 }
 
 static void session_write_protection(void)
@@ -599,15 +718,83 @@ static void session_write_protection(void)
     bare_test_response_destroy(&response);
 }
 
+static bare_response *client(bare_request *request)
+{
+    bare_str ip = bare_request_client_ip(request);
+    char body[96];
+    int size = snprintf(body, sizeof(body), "client=%.*s;", (int)ip.len, ip.data ? ip.data : "");
+    return bare_reply(request, 200, "text/plain", (bare_str){body, (size_t)size});
+}
+
+static void proxies_and_machines(void)
+{
+    bare_rate_limiter *limit;
+    assert(bare_rate_open(&(bare_rate_options){.requests = 1, .window_ms = 60000, .capacity = 8}, &limit) == BARE_OK);
+    const bare_layer layers[] = {bare_rate_limit(limit)};
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/client", .access = BARE_PUBLIC, .handler = client},
+        {.method = BARE_GET, .path = "/limited", .access = BARE_PUBLIC, .handler = client,
+         .layers = layers, .layer_count = 1},
+        {.method = BARE_POST, .path = "/hook", .access = BARE_PUBLIC, .handler = ping, .machine = true},
+        {.method = BARE_POST, .path = "/ping", .access = BARE_PUBLIC, .handler = ping},
+    };
+    const bare_app app = {.routes = routes, .route_count = 4};
+    bare_server *server;
+    const char *invalid[] = {"127.0.0.1,", "127.0.0.1,,::1", "localhost", "10.0.0.0/8"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i)
+        assert(bare_server_start(&app, &(bare_server_options){.trusted_proxies = invalid[i]}, &server) == BARE_INVALID);
+    assert(bare_server_start(&app, NULL, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    expect(send_request(address, "GET", "/client", "X-Forwarded-For: 203.0.113.9\r\n\r\n"),
+           "client=127.0.0.1;", true);
+    expect(send_request(address, "POST", "/hook", "Content-Type: application/x-www-form-urlencoded\r\n"
+                        "Content-Length: 3\r\n\r\na=1"), "pong", true);
+    expect(send_request(address, "POST", "/hook", "Cookie: a=b\r\nContent-Length: 0\r\n\r\n"), " 403 ", true);
+    expect(send_request(address, "POST", "/hook", "Origin: http://evil.test\r\nContent-Length: 0\r\n\r\n"),
+           " 403 ", true);
+    expect(send_request(address, "POST", "/ping", "Content-Length: 0\r\n\r\n"), " 403 ", true);
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+
+    assert(bare_server_start(&app, &(bare_server_options){.trusted_proxies = "::1, 127.0.0.1"}, &server) == BARE_OK);
+    address = bare_server_address(server);
+    const struct { const char *headers, *expected; } cases[] = {
+        {"\r\n", "client=127.0.0.1;"},
+        {"X-Forwarded-For: 203.0.113.9\r\n\r\n", "client=203.0.113.9;"},
+        {"X-Forwarded-For: 198.51.100.1, 203.0.113.9\r\n\r\n", "client=203.0.113.9;"},
+        {"X-Forwarded-For: 2001:db8::7 ,127.0.0.1, ::ffff:127.0.0.1\r\n\r\n", "client=2001:db8::7;"},
+        {"X-Forwarded-For: 198.51.100.1, unknown\r\n\r\n", "client=127.0.0.1;"},
+        {"X-Forwarded-For: 198.51.100.1\r\nX-Forwarded-For: 203.0.113.9\r\n\r\n", " 400 "},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+        expect(send_request(address, "GET", "/client", cases[i].headers), cases[i].expected, true);
+    expect(send_request(address, "GET", "/limited", "X-Forwarded-For: 203.0.113.9\r\n\r\n"), "client=", true);
+    expect(send_request(address, "GET", "/limited", "X-Forwarded-For: 203.0.113.10\r\n\r\n"), "client=", true);
+    expect(send_request(address, "GET", "/limited", "X-Forwarded-For: 203.0.113.9\r\n\r\n"), " 429 ", true);
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+    bare_rate_close(limit);
+
+    bare_test_response response;
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/client"}, &response) == BARE_OK);
+    assert(!strcmp(response.body.data, "client=;"));
+    bare_test_response_destroy(&response);
+    size_t length;
+    char *explained = bare_explain_route(&app, BARE_POST, "/hook", &length);
+    assert(explained && strstr(explained, "\"machine\": true"));
+    free(explained);
+}
+
 int main(void)
 {
     trace_backpressure();
     logger_backpressure();
     metrics_queue_wait();
     middleware();
+    assets();
     shared_writers();
     session_store();
     session_write_protection();
+    optional_session();
+    proxies_and_machines();
     named_urls();
     websocket_transport();
     file_transport();

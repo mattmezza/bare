@@ -487,20 +487,12 @@ static bare_response *change_member(bare_request *request, bool transfer)
 bare_response *web_remove(bare_request *request) { return change_member(request, false); }
 bare_response *web_transfer(bare_request *request) { return change_member(request, true); }
 
-static bare_response *asset(bare_request *request, const char *type, bare_str content)
-{
-    bare_response *response = bare_reply(request, 200, type, content);
-    if (bare_response_header(response, "Cache-Control", "public, max-age=300") != BARE_OK)
-        return bare_error(request, BARE_INTERNAL);
-    return response;
-}
-
 bare_response *web_css(bare_request *request)
 {
 #ifdef BARE_DEV
     return bare_reply(request, 200, "text/css", app_dev_css(request));
 #else
-    return asset(request, "text/css", app_css);
+    return bare_asset_reply(request, &app_css_asset, false);
 #endif
 }
-bare_response *web_htmx(bare_request *request) { return asset(request, "text/javascript", app_htmx); }
+bare_response *web_htmx(bare_request *request) { return bare_asset_reply(request, &app_htmx_asset, false); }
