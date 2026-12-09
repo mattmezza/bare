@@ -22,7 +22,7 @@ Start with the closest recipe. The feature recipes use the team starter as a wor
 
 - [Routes, JSON, htmx forms, write correctness and rollout controls](references/feature.md)
 - [Call an HTTPS provider with a replaceable client](references/http-client.md)
-- [Schema, backfills, rollback and backups](references/schema.md)
+- [Schema, request transactions, backfills, rollback and backups](references/schema.md)
 - [Cache an expensive read](references/caching.md)
 - [Broker login, per-actor limits and workspace denial tests](references/identity.md)
 - [Durable jobs, email previews and invitation key rotation](references/jobs.md)

@@ -1,5 +1,11 @@
 # bare release notes
 
+## Unreleased
+
+- A request can share one SQLite transaction between its guard, middleware and handler with `bare_request_tx()`. It commits when the response status is below 400 and rolls back otherwise, before anything is sent. A failed commit replaces the response with the matching error. [Request transactions](storage.md#share-one-transaction-across-a-request)
+- `bare_tx_i64()`, `bare_tx_text()`, `bare_tx_row()` and `bare_tx_json()` read one value, one row or a JSON array. `bare_tx_last_insert_id()` and `bare_tx_changes()` report the latest insert and change count. `bare_tx_sqlite()` exposes the connection for SQLite APIs bare doesn't wrap. bare denies transaction control through it, and read transactions reject writes made through it.
+- `bare_db_options.committed` runs after each successful write commit on a handle.
+
 ## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.
