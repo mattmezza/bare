@@ -1,10 +1,10 @@
 ---
-description: Render an escaped HTML template and choose a full page or an htmx fragment in C.
+description: Render escaped HTML from a template or from C, and choose a full page or an htmx fragment.
 ---
 
 # HTML and htmx
 
-Pass a template name and a few named values to `bare_html()`. The renderer escapes values in HTML text and quoted attributes and builds the response during the call.
+Pass a template name and a few named values to `bare_html()`. The renderer escapes values in HTML text and quoted attributes and builds the response during the call. For lists and other views shaped by data, [build the HTML in C](#build-html-in-c).
 
 ## Render a page
 
@@ -51,6 +51,50 @@ Bind fields the same way you would for a JSON handler. On validation failure, re
 Call `bare_htmx_redirect(request, "/sign-in")` to redirect an expired session. A normal document request receives an HTTP redirect. An htmx request receives the `HX-Redirect` instruction to navigate the whole browser.
 
 [Validate a form](validation.md) · [Complete browser interaction](issue-editor.md#follow-the-edit-in-a-browser)
+
+## Build HTML in C
+
+Templates have no loops. For a list, a table or any view that branches on data, write the markup in C with the builder in `bare_html.h`. This handler renders one link per project.
+
+```c
+static bare_response *projects(bare_request *request)
+{
+    bare_buffer page = {0};
+    bare_html_format(&page, "<h1>%s</h1><ul>", workspace_name);
+    for (size_t i = 0; i < count; ++i) {
+        bare_html_format(&page, "<li><a href=\"/projects/%lld\" title=\"%s\">%s</a> (%d open)</li>",
+                         rows[i].id, rows[i].summary, rows[i].name, rows[i].open);
+    }
+    bare_html_raw(&page, BARE_STR("</ul>"));
+    return bare_html_reply(request, 200, &page);
+}
+```
+
+A project called `<b>Q&A</b>` appears as text, not bold markup. The format is markup you wrote, so pass a string literal. Every `%s`, `%.*s` and `%c` argument is escaped: `&`, `<`, `>`, `"` and `'` become entities, which is safe in element text and in quoted attribute values. Numbers format as in `printf`, and the compiler checks each argument against its conversion. A `NULL` string writes nothing.
+
+`bare_html_reply()` sends the buffer as `text/html; charset=utf-8` and frees it. When any write failed, from memory, the 16 MiB `BARE_BUFFER_MAX` ceiling or an unsupported conversion such as `%p` or `%n`, the client gets a 500 instead of a partial page. To use the output elsewhere, read `page.data` and `page.len`, check `page.failed` and call `bare_buffer_free()`.
+
+The other writers cover the remaining places a value can go.
+
+| Writer | Writes | Use it for |
+| --- | --- | --- |
+| `bare_html_text(&page, s)` | `s` escaped | Text with no surrounding markup. `bare_html_text_str()` takes a `bare_str`, such as a request parameter |
+| `bare_html_attr(&page, "title", s)` | ` title="s"` with `s` escaped | Optional attributes. A `NULL` value writes nothing |
+| `bare_html_url(&page, url)` | `url` escaped, or `about:invalid` | A user-supplied link inside `href="..."` or `src="..."` |
+| `bare_html_raw(&page, trusted)` | `trusted` unchanged | Markup from another view or a constant in your code |
+
+`bare_html_url()` accepts `http:`, `https:` and `mailto:` URLs and relative references such as `/path`, `../file`, `?q=1`, `#top` and `//host/path`. It writes `about:invalid` and returns `false` for any other scheme, including `javascript:` and `data:`, in any case and with spaces, tabs or newlines hidden inside, as browsers read them. `bare_html_attr()` applies the same check to `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data` and `xlink:href`. It fails the buffer for names that are not lowercase letters, digits, `-` and `:`, and for attributes that run script or CSS: `on*`, `style`, `srcdoc`, `srcset`, htmx's `hx-on*`, `hx-vals`, `hx-headers`, `hx-vars` and `hx-trigger`, and Alpine's `x-*`.
+
+```c
+bare_html_raw(&page, BARE_STR("<a"));
+bare_html_attr(&page, "href", profile.website); /* about:invalid for javascript: */
+bare_html_attr(&page, "aria-current", is_current ? "page" : NULL);
+bare_html_format(&page, ">%s</a>", profile.name);
+```
+
+The builder does not make a value safe inside `<script>` or `<style>`, in an event handler or `style` attribute written in the format string, in an unquoted attribute or in a CSS `url()`. Keep user data out of those places, or pass it in a `data-` attribute and read it from a static script. `bare_html_url()` stops script URLs, not links to other sites: build redirects from your own paths.
+
+Use a template when the page is mostly fixed markup with a few values, and the builder when its shape depends on the data. They combine: render a list with the builder and pass `page.data` to a template field with `.trusted_html = true`, or append a `bare_html_render()` result with `bare_html_raw()`.
 
 ## Serve CSS and scripts
 

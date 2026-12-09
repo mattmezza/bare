@@ -79,6 +79,28 @@ static void email(bare_str input, bool subject_input)
     }
 }
 
+/* Untrusted text through every builder writer: no raw markup character may
+ * survive outside the trusted format, and unsafe URLs become about:invalid. */
+static void html_builder(const char *data, size_t size)
+{
+    char text[1024];
+    if (size >= sizeof(text)) size = sizeof(text) - 1;
+    memcpy(text, data, size);
+    text[size] = '\0';
+    bare_buffer page = {0};
+    bare_html_format(&page, "%s|%.*s|%5.2s|%c", text, (int)size, data, text, size ? data[0] : 'x');
+    bare_html_text_str(&page, (bare_str){data, size});
+    bare_html_attr(&page, "title", text);
+    bare_html_attr(&page, "href", text);
+    if (!page.failed && page.data) {
+        for (size_t i = 0; i < page.len; ++i)
+            if (strchr("<>'", page.data[i]) && page.data[i]) __builtin_trap();
+    }
+    bare_buffer_free(&page);
+    if (!bare_html_url(&page, text) && strcmp(page.data, "about:invalid")) __builtin_trap();
+    bare_buffer_free(&page);
+}
+
 static bare_status authorize_form(bare_request *request, bare_access access)
 {
     (void)access;
@@ -89,6 +111,10 @@ static bare_status authorize_form(bare_request *request, bare_access access)
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     if (!size || size > 16384) return 0;
+    if ((data[0] & 40) == 40) {
+        html_builder((const char *)data + 1, size - 1);
+        return 0;
+    }
     if (data[0] & 32) {
         email((bare_str){(const char *)data + 1, size - 1}, data[0] & 1);
         return 0;
