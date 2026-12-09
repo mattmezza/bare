@@ -57,6 +57,7 @@ void bare_request_init(bare_request *request, const bare_app *app, bare_method m
 
 void bare_request_clear(bare_request *request)
 {
+    if (request->tx_end) request->tx_end(request, NULL);
     for (struct bare_cleanup *entry = request->cleanups; entry; entry = entry->next)
         entry->callback(entry->context);
     struct bare_allocation *allocation = request->allocations;
@@ -633,7 +634,7 @@ bare_response *bare_dispatch(bare_request *request)
     if (!response) response = dispatch_route(request);
     if (!response) response = bare_error(request, BARE_INTERNAL);
     leave_layers(request, response, app->layers, entered);
-    return response;
+    return request->tx_end ? request->tx_end(request, response) : response;
 }
 
 bare_status bare_test_request(const bare_app *app, const bare_test_input *input,

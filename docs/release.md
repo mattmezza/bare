@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A request can share one SQLite transaction between its guard, middleware and handler with `bare_request_tx()`. It commits when the response status is below 400 and rolls back otherwise, before anything is sent. A failed commit replaces the response with the matching error. [Request transactions](storage.md#share-one-transaction-across-a-request)
+- `bare_tx_i64()`, `bare_tx_text()`, `bare_tx_row()` and `bare_tx_json()` read one value, one row or a JSON array. `bare_tx_last_insert_id()` and `bare_tx_changes()` report the latest insert and change count. `bare_tx_sqlite()` exposes the connection for SQLite APIs bare doesn't wrap. bare denies transaction control through it, and read transactions reject writes made through it.
+- `bare_db_options.committed` runs after each successful write commit on a handle.
 - WebSocket topics: subscribe a socket with `bare_ws_subscribe()` and publish to every subscriber from any thread with `bare_server_publish()`, or `bare_request_publish()` in a handler. The publish queue is bounded by `publish_queue` and `publish_bytes` in `bare_server_options` and returns `BARE_BUSY` when full. A socket that falls 64 KiB behind is closed with `1013`. Prometheus reports `bare_websocket_published_total` and `bare_websocket_publish_rejected_total`. [Push updates from other threads](connections.md#push-updates-from-other-threads)
 
 ## 0.8.1
