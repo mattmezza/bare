@@ -3,13 +3,18 @@
 
 #include "bare.h"
 
-typedef enum { BARE_FIELD_TEXT, BARE_FIELD_I64, BARE_FIELD_BOOL } bare_field_type;
+typedef enum {
+    BARE_FIELD_TEXT, BARE_FIELD_I64, BARE_FIELD_BOOL, BARE_FIELD_OBJECT, BARE_FIELD_ARRAY
+} bare_field_type;
 typedef enum { BARE_PATH_FIELD, BARE_QUERY_FIELD, BARE_BODY_FIELD, BARE_OUTPUT_FIELD } bare_field_source;
 
 typedef enum { BARE_TEXT_PLAIN, BARE_TEXT_SLUG, BARE_TEXT_EMAIL } bare_text_format;
 
 /* Rules and choice strings are borrowed for the lifetime of the contract.
- * Text lengths count UTF-8 bytes. Choices compare exact, case-sensitive bytes. */
+ * Text lengths count UTF-8 bytes. Choices compare exact, case-sensitive bytes.
+ * An optional app check runs after the declared rules wherever the value is
+ * bound, validated or encoded, on that caller's thread. It must be pure, fast
+ * and thread-safe. Returning false reports BARE_FIELD_INVALID. */
 typedef struct {
     size_t min_bytes;
     bool nonblank;
@@ -20,7 +25,15 @@ typedef struct {
     bool has_maximum;
     int64_t minimum;
     int64_t maximum;
+    bool (*text_check)(bare_str value);
+    bool (*i64_check)(int64_t value);
 } bare_rules;
+
+/* Array members. Bound items live in request memory; output items are
+ * borrowed for the encoding call. Object arrays use the same layout. */
+typedef struct { const bare_str *items; size_t count; } bare_text_list;
+typedef struct { const int64_t *items; size_t count; } bare_i64_list;
+typedef struct { const bool *items; size_t count; } bare_bool_list;
 
 typedef struct {
     const char *name;
@@ -30,14 +43,24 @@ typedef struct {
     size_t presence_offset; /* SIZE_MAX means required. */
     size_t max_bytes;
     const bare_rules *rules;
+    /* Arrays: max_bytes and rules apply to each scalar item. */
+    bare_field_type item_type;
+    size_t min_items, max_items;
+    const bare_contract *object; /* Fields of an object, or of each object item. */
+    bool nullable; /* JSON null sets the bool at null_offset and leaves the value zero. */
+    size_t null_offset;
+    const char *path; /* Report name for a nested field, such as "keys.auth". */
 } bare_field;
 
+/* Nested contracts hold body or output fields and nest at most 8 levels,
+ * counting the root object and each array. */
 struct bare_contract {
     const char *name;
     const char *source;
     size_t size;
     const bare_field *fields;
     size_t count;
+    bool ignore_unknown; /* Skip undeclared input names at this level instead of rejecting them. */
 };
 
 typedef enum {
@@ -62,7 +85,11 @@ typedef struct {
 } bare_validation;
 
 /* Binders fill request-owned views. On input rejection the typed record is
- * cleared. Strict binding rejects duplicates, unknown fields and nested JSON.
+ * cleared. Binding rejects duplicate names and, unless the contract ignores
+ * them, unknown names. Strict JSON may nest only as deep as declared. Query
+ * and form bodies bind scalars and repeated names into scalar arrays. Form
+ * bodies bind on browser and machine routes. Arrays use at most 1 MiB of
+ * request memory per call.
  * The optional caller-owned report is reset. Field names borrow the contract.
  * Call from the handler or another thread owning the request. */
 bare_status bare_bind(bare_request *, const bare_contract *, void *output);
