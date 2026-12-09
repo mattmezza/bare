@@ -87,6 +87,8 @@ bare_response *bare_prometheus(bare_request *request, const bare_prometheus_opti
     metric(&out, "bare_requests_completed_total", "counter", "Admitted requests released by the server.", http.completed);
     metric(&out, "bare_requests_cancelled_total", "counter", "Admitted requests cancelled by the server.", http.cancelled);
     metric(&out, "bare_connections_rejected_total", "counter", "Connections refused by the server.", http.connection_rejects);
+    metric(&out, "bare_websocket_published_total", "counter", "Messages accepted by bare_server_publish.", http.published);
+    metric(&out, "bare_websocket_publish_rejected_total", "counter", "Publishes refused by a full queue.", http.publish_rejects);
     metric(&out, "bare_requests_queued", "gauge", "Requests waiting for a worker.", http.queued);
     metric(&out, "bare_requests_active", "gauge", "Requests running on workers.", http.active);
     metric(&out, "bare_streams_active", "gauge", "Active streaming responses.", http.streams);

@@ -344,6 +344,245 @@ static void websocket_transport(void)
     assert(bare_server_destroy(server) == BARE_OK);
 }
 
+static atomic_bool topics_stall, topics_stalled, topics_limits;
+
+static bool same_str(bare_str value, bare_str expected)
+{
+    return value.len == expected.len && !memcmp(value.data, expected.data, value.len);
+}
+
+static void topic_open(bare_ws *ws, void *context)
+{
+    bare_str *topic = context;
+    if (!same_str(*topic, BARE_STR("limits"))) {
+        assert(bare_ws_subscribe(ws, *topic) == BARE_OK);
+        return;
+    }
+    char wide[BARE_WS_TOPIC_BYTES + 1];
+    memset(wide, 'w', sizeof(wide));
+    assert(bare_ws_subscribe(ws, BARE_STR("")) == BARE_INVALID);
+    assert(bare_ws_subscribe(ws, (bare_str){wide, sizeof(wide)}) == BARE_INVALID);
+    assert(bare_ws_subscribe(ws, (bare_str){wide, BARE_WS_TOPIC_BYTES}) == BARE_OK);
+    char name[] = "limit:0";
+    for (char i = '1'; i < '1' + BARE_WS_SUBSCRIPTIONS - 1; ++i) {
+        name[6] = i;
+        assert(bare_ws_subscribe(ws, BARE_STR(name)) == BARE_OK);
+    }
+    assert(bare_ws_subscribe(ws, BARE_STR("limit:1")) == BARE_OK);
+    assert(bare_ws_subscribe(ws, BARE_STR("limits")) == BARE_BUSY);
+    assert(bare_ws_unsubscribe(ws, BARE_STR("limit:1")) == BARE_OK);
+    assert(bare_ws_unsubscribe(ws, BARE_STR("never")) == BARE_OK);
+    assert(bare_ws_subscribe(ws, BARE_STR("limits")) == BARE_OK);
+    atomic_store(&topics_limits, true);
+}
+
+static void topic_message(bare_ws *ws, void *context, bare_ws_message_type type, bare_str message)
+{
+    (void)type;
+    assert(same_str(message, BARE_STR("u")));
+    assert(bare_ws_unsubscribe(ws, *(bare_str *)context) == BARE_OK);
+    assert(bare_ws_subscribe(ws, BARE_STR("after")) == BARE_OK);
+    assert(bare_ws_send(ws, BARE_WS_TEXT, BARE_STR("ok")) == BARE_OK);
+}
+
+static void topic_tick(bare_ws *ws, void *context)
+{
+    (void)ws;
+    (void)context;
+    while (atomic_load(&topics_stall)) {
+        atomic_store(&topics_stalled, true);
+        pause_ms();
+    }
+}
+
+static bare_response *topic_socket(bare_request *request)
+{
+    bare_str *topic = bare_request_alloc(request, sizeof(*topic));
+    if (!topic) return NULL;
+    *topic = bare_request_query(request);
+    return bare_websocket(request, &(bare_websocket_options){.context = topic, .open = topic_open,
+        .message = topic_message, .tick = topic_tick});
+}
+
+static bare_response *announce(bare_request *request)
+{
+    assert(bare_request_publish(request, BARE_STR(""), BARE_WS_TEXT, BARE_STR("x")) == BARE_INVALID);
+    bare_status status = bare_request_publish(request, BARE_STR("workspace:7"), BARE_WS_TEXT, BARE_STR("handler"));
+    return status == BARE_OK ? bare_reply(request, 200, "text/plain", BARE_STR("published")) : bare_error(request, status);
+}
+
+static int open_topic(const char *address, const char *target)
+{
+    char headers[256], response[1024];
+    snprintf(headers, sizeof(headers), "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+        "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nOrigin: http://%s\r\n\r\n", address);
+    int fd = send_request(address, "GET", target, headers);
+    size_t length = 0;
+    while (length < 4 || memcmp(response + length - 4, "\r\n\r\n", 4)) {
+        assert(length < sizeof(response) - 1 && read(fd, response + length, 1) == 1);
+        ++length;
+    }
+    response[length] = '\0';
+    assert(strstr(response, " 101 "));
+    return fd;
+}
+
+static void read_text(int fd, const char *text)
+{
+    unsigned char frame[128] = {0x81, (unsigned char)strlen(text)};
+    memcpy(frame + 2, text, strlen(text));
+    read_frame(fd, frame, strlen(text) + 2);
+}
+
+typedef struct {
+    bare_server *server;
+    const char *topic, *payload;
+    atomic_bool cancelled;
+} publisher;
+
+static void *publish_once(void *argument)
+{
+    publisher *job = argument;
+    assert(bare_server_publish(job->server, (bare_str){job->topic, strlen(job->topic)}, BARE_WS_TEXT,
+                               (bare_str){job->payload, strlen(job->payload)}) == BARE_OK);
+    return NULL;
+}
+
+static void *publish_until_stop(void *argument)
+{
+    publisher *job = argument;
+    for (;;) {
+        bare_status status = bare_server_publish(job->server, BARE_STR("race"), BARE_WS_TEXT, BARE_STR("tick"));
+        if (status == BARE_CANCELLED) break;
+        assert(status == BARE_OK || status == BARE_BUSY);
+    }
+    atomic_store(&job->cancelled, true);
+    return NULL;
+}
+
+static void publish_from(bare_server *server, const char *topic, const char *payload)
+{
+    publisher job = {.server = server, .topic = topic, .payload = payload};
+    pthread_t thread;
+    assert(!pthread_create(&thread, NULL, publish_once, &job));
+    assert(!pthread_join(thread, NULL));
+}
+
+static void stall_reactor(bool on)
+{
+    atomic_store(&topics_stalled, false);
+    atomic_store(&topics_stall, on);
+    if (on) wait_flag(&topics_stalled);
+}
+
+static void websocket_topics(void)
+{
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/topic", .access = BARE_PUBLIC, .handler = topic_socket},
+        {.method = BARE_GET, .path = "/announce", .access = BARE_PUBLIC, .handler = announce},
+    };
+    const bare_app app = {.routes = routes, .route_count = 2};
+    bare_test_response response;
+    assert(bare_test_request(&app, &(bare_test_input){.method = BARE_GET, .target = "/announce"}, &response) == BARE_OK);
+    assert(response.code == 200);
+    bare_test_response_destroy(&response);
+
+    bare_server *server;
+    assert(bare_server_start(&app, &(bare_server_options){.publish_queue = 4097}, &server) == BARE_INVALID);
+    const bare_server_options options = {.workers = 2, .max_websockets = 8, .publish_queue = 4, .publish_bytes = 256};
+    assert(bare_server_start(&app, &options, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    int first = open_topic(address, "/topic?workspace:7"), second = open_topic(address, "/topic?workspace:7");
+    int user = open_topic(address, "/topic?user:42"), other = open_topic(address, "/topic?workspace:8");
+    int limits = open_topic(address, "/topic?limits");
+    wait_flag(&topics_limits);
+
+    publish_from(server, "workspace:7", "hello");
+    publish_from(server, "user:42", "only you");
+    publish_from(server, "workspace:8", "eight");
+    read_text(first, "hello");
+    read_text(second, "hello");
+    read_text(user, "only you");
+    read_text(other, "eight");
+
+    const unsigned char unsubscribe[] = {0x81, 0x81, 0, 0, 0, 0, 'u'};
+    assert(write(first, unsubscribe, sizeof(unsubscribe)) == sizeof(unsubscribe));
+    read_text(first, "ok");
+    publish_from(server, "workspace:7", "again");
+    publish_from(server, "after", "later");
+    read_text(second, "again");
+    read_text(first, "later");
+    publish_from(server, "limits", "cap");
+    read_text(limits, "cap");
+    expect(send_request(address, "GET", "/announce", "\r\n"), "published", true);
+    read_text(second, "handler");
+
+    char large[200];
+    memset(large, 'l', sizeof(large));
+    assert(bare_server_publish(server, BARE_STR(""), BARE_WS_TEXT, BARE_STR("x")) == BARE_INVALID);
+    assert(bare_server_publish(server, BARE_STR("t"), BARE_WS_BINARY + 1, BARE_STR("x")) == BARE_INVALID);
+    assert(bare_server_publish(server, BARE_STR("t"), BARE_WS_TEXT, (bare_str){large, 65537}) == BARE_TOO_LARGE);
+    stall_reactor(true);
+    assert(bare_server_publish(server, BARE_STR("nobody"), BARE_WS_BINARY, (bare_str){large, 200}) == BARE_OK);
+    assert(bare_server_publish(server, BARE_STR("nobody"), BARE_WS_BINARY, (bare_str){large, 100}) == BARE_BUSY);
+    for (int i = 0; i < 3; ++i)
+        assert(bare_server_publish(server, BARE_STR("nobody"), BARE_WS_TEXT, BARE_STR("x")) == BARE_OK);
+    assert(bare_server_publish(server, BARE_STR("nobody"), BARE_WS_TEXT, BARE_STR("x")) == BARE_BUSY);
+    stall_reactor(false);
+    bare_metrics metrics = bare_server_metrics(server);
+    assert(metrics.published == 11 && metrics.publish_rejects == 2);
+    for (unsigned i = 0; i < 1000 && bare_server_publish(server, BARE_STR("user:42"), BARE_WS_TEXT,
+                                                         BARE_STR("drained")) == BARE_BUSY; ++i) pause_ms();
+    read_text(user, "drained");
+    assert(bare_server_stop(server, 2000) == BARE_OK);
+    assert(bare_server_publish(server, BARE_STR("user:42"), BARE_WS_TEXT, BARE_STR("late")) == BARE_CANCELLED);
+    assert(bare_server_destroy(server) == BARE_OK);
+    close(first);
+    close(second);
+    close(user);
+    close(other);
+    close(limits);
+
+    /* One drain bursting past a socket's outbound limit closes it like a slow consumer. */
+    assert(bare_server_start(&app, &(bare_server_options){.workers = 2}, &server) == BARE_OK);
+    address = bare_server_address(server);
+    int burst = open_topic(address, "/topic?burst");
+    char *payload = malloc(40000);
+    assert(payload);
+    memset(payload, 'b', 40000);
+    stall_reactor(true);
+    assert(bare_server_publish(server, BARE_STR("burst"), BARE_WS_TEXT, (bare_str){payload, 40000}) == BARE_OK);
+    assert(bare_server_publish(server, BARE_STR("burst"), BARE_WS_TEXT, (bare_str){payload, 40000}) == BARE_OK);
+    stall_reactor(false);
+    read_frame(burst, (unsigned char[]){0x81, 126, 40000 >> 8, 40000 & 255}, 4);
+    for (size_t left = 40000; left;) {
+        ssize_t count = read(burst, payload, left);
+        assert(count > 0);
+        left -= (size_t)count;
+    }
+    read_frame(burst, (unsigned char[]){0x88, 2, 1013 >> 8, 1013 & 255}, 4);
+    free(payload);
+    close(burst);
+
+    /* Publishers racing stop see BARE_CANCELLED and leave nothing behind. */
+    int racer = open_topic(address, "/topic?race");
+    publisher jobs[8];
+    pthread_t threads[8];
+    for (size_t i = 0; i < 8; ++i) {
+        jobs[i] = (publisher){.server = server};
+        assert(!pthread_create(&threads[i], NULL, publish_until_stop, &jobs[i]));
+    }
+    read_text(racer, "tick");
+    assert(bare_server_stop(server, 2000) == BARE_OK);
+    for (size_t i = 0; i < 8; ++i) {
+        assert(!pthread_join(threads[i], NULL));
+        assert(atomic_load(&jobs[i].cancelled));
+    }
+    assert(bare_server_metrics(server).published > 0);
+    assert(bare_server_destroy(server) == BARE_OK);
+    close(racer);
+}
+
 static bare_response *upload_file(bare_request *request)
 {
     char bytes[193];
@@ -888,6 +1127,7 @@ int main(void)
     proxies_and_machines();
     named_urls();
     websocket_transport();
+    websocket_topics();
     file_transport();
     blob_transport();
     fixture state = {.mutex = PTHREAD_MUTEX_INITIALIZER, .main = pthread_self()};
@@ -987,6 +1227,6 @@ int main(void)
     assert(bare_server_stop(second, 2000) == BARE_OK);
     assert(bare_server_destroy(second) == BARE_OK);
     pthread_mutex_destroy(&state.mutex);
-    puts("runtime: middleware, sessions, WebSockets, files, diagnostics, dispatch, limits and shutdown pass");
+    puts("runtime: middleware, sessions, WebSockets, topics, files, diagnostics, dispatch, limits and shutdown pass");
     return 0;
 }

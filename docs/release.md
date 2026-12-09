@@ -1,5 +1,9 @@
 # bare release notes
 
+## Unreleased
+
+- WebSocket topics: subscribe a socket with `bare_ws_subscribe()` and publish to every subscriber from any thread with `bare_server_publish()`, or `bare_request_publish()` in a handler. The publish queue is bounded by `publish_queue` and `publish_bytes` in `bare_server_options` and returns `BARE_BUSY` when full. A socket that falls 64 KiB behind is closed with `1013`. Prometheus reports `bare_websocket_published_total` and `bare_websocket_publish_rejected_total`. [Push updates from other threads](connections.md#push-updates-from-other-threads)
+
 ## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.

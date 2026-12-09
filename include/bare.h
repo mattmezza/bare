@@ -142,11 +142,14 @@ typedef struct {
     /* Comma-separated numeric IPv4 or IPv6 proxy addresses, at most 16. Their
      * X-Forwarded-For hops set bare_request_client_ip. Copied at start. */
     const char *trusted_proxies;
+    unsigned publish_queue;      /* Pending bare_server_publish messages. Defaults to 256, maximum 4096. */
+    size_t publish_bytes;        /* Their topic and payload bytes. Defaults to 1 MiB, maximum 64 MiB. */
 } bare_server_options;
 
 typedef struct {
     uint64_t admitted, rejected, completed, cancelled;
     uint64_t queued, active, streams, websockets, connections, connection_rejects;
+    uint64_t published, publish_rejects; /* bare_server_publish accepted, refused with BARE_BUSY. */
 } bare_metrics;
 
 /* Lifecycle functions are serialized by the host. App, callbacks and contexts

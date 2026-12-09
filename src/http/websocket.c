@@ -16,8 +16,24 @@
 
 enum { WS_BUFFER = 65536, WS_MAX_QUEUED = 32 };
 
+/* One slot of a socket's subscriptions, chained into the topic index bucket. */
+typedef struct subscription {
+    struct subscription *next;
+    bare_ws *ws;
+    uint64_t hash;
+    size_t length; /* Zero for a free slot. */
+    char topic[BARE_WS_TOPIC_BYTES];
+} subscription;
+
+struct bare_ws_topics {
+    size_t mask;
+    subscription *buckets[];
+};
+
 struct bare_ws {
     struct bufferevent *transport;
+    bare_ws_topics *topics;
+    subscription subscriptions[BARE_WS_SUBSCRIPTIONS];
     wslay_event_context_ptr framing;
     const bare_websocket_options *options;
     uint64_t last_read, next_tick, close_at;
@@ -175,7 +191,8 @@ static int handshake(bare_request *request, struct evhttp_request *http, const c
     return 0;
 }
 
-int bare_ws_upgrade(bare_request *request, struct evhttp_request *http, const char *origin, bare_ws **out)
+int bare_ws_upgrade(bare_request *request, struct evhttp_request *http, const char *origin,
+                    bare_ws_topics *topics, bare_ws **out)
 {
     char accepted[29];
     int error = handshake(request, http, origin, accepted);
@@ -192,6 +209,7 @@ int bare_ws_upgrade(bare_request *request, struct evhttp_request *http, const ch
         return 503;
     }
     ws->options = request->response->websocket;
+    ws->topics = topics;
     wslay_event_config_set_max_recv_msg_length(ws->framing,
         ws->options->message_bytes ? ws->options->message_bytes : 16384);
     bool ok = evbuffer_add_printf(headers, "HTTP/1.1 101 Switching Protocols\r\n"
@@ -254,6 +272,93 @@ bare_status bare_ws_close(bare_ws *ws, uint16_t code)
     return BARE_OK;
 }
 
+bare_ws_topics *bare_ws_topics_new(unsigned sockets)
+{
+    /* Buckets for every socket's full set keep chains short at the limit. */
+    size_t count = 16;
+    while (count < (size_t)sockets * BARE_WS_SUBSCRIPTIONS) count *= 2;
+    bare_ws_topics *topics = calloc(1, sizeof(*topics) + count * sizeof(*topics->buckets));
+    if (topics) topics->mask = count - 1;
+    return topics;
+}
+
+void bare_ws_topics_free(bare_ws_topics *topics) { free(topics); }
+
+static bool valid_topic(bare_str topic)
+{
+    return topic.data && topic.len && topic.len <= BARE_WS_TOPIC_BYTES;
+}
+
+static uint64_t topic_hash(bare_str topic)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (size_t i = 0; i < topic.len; ++i) hash = (hash ^ (unsigned char)topic.data[i]) * UINT64_C(1099511628211);
+    return hash;
+}
+
+static bool same_topic(const subscription *entry, uint64_t hash, bare_str topic)
+{
+    return entry->length == topic.len && entry->hash == hash && !memcmp(entry->topic, topic.data, topic.len);
+}
+
+static void unlink_subscription(bare_ws *ws, subscription *entry)
+{
+    subscription **link = &ws->topics->buckets[entry->hash & ws->topics->mask];
+    while (*link != entry) link = &(*link)->next;
+    *link = entry->next;
+    entry->length = 0;
+}
+
+bare_status bare_ws_subscribe(bare_ws *ws, bare_str topic)
+{
+    if (!ws || !valid_topic(topic)) return BARE_INVALID;
+    uint64_t hash = topic_hash(topic);
+    subscription *free_slot = NULL;
+    for (size_t i = 0; i < BARE_WS_SUBSCRIPTIONS; ++i) {
+        subscription *entry = &ws->subscriptions[i];
+        if (!entry->length) {
+            if (!free_slot) free_slot = entry;
+        } else if (same_topic(entry, hash, topic)) return BARE_OK;
+    }
+    if (!free_slot) return BARE_BUSY;
+    subscription **bucket = &ws->topics->buckets[hash & ws->topics->mask];
+    *free_slot = (subscription){.next = *bucket, .ws = ws, .hash = hash, .length = topic.len};
+    memcpy(free_slot->topic, topic.data, topic.len);
+    *bucket = free_slot;
+    return BARE_OK;
+}
+
+bare_status bare_ws_unsubscribe(bare_ws *ws, bare_str topic)
+{
+    if (!ws || !valid_topic(topic)) return BARE_INVALID;
+    uint64_t hash = topic_hash(topic);
+    for (size_t i = 0; i < BARE_WS_SUBSCRIPTIONS; ++i)
+        if (ws->subscriptions[i].length && same_topic(&ws->subscriptions[i], hash, topic))
+            unlink_subscription(ws, &ws->subscriptions[i]);
+    return BARE_OK;
+}
+
+bare_status bare_ws_check_publish(bare_str topic, bare_ws_message_type type, bare_str payload)
+{
+    if (!valid_topic(topic) || (payload.len && !payload.data) || (type != BARE_WS_TEXT && type != BARE_WS_BINARY))
+        return BARE_INVALID;
+    return payload.len > WS_BUFFER ? BARE_TOO_LARGE : BARE_OK;
+}
+
+/* ponytail: each delivery flushes into the socket's 64 KiB output, so one drain
+ * that bursts more than that to a single socket closes it with 1013. Budget the
+ * drain per turn if real publishers burst that much. */
+void bare_ws_deliver(bare_ws_topics *topics, bare_str topic, bare_ws_message_type type, bare_str payload)
+{
+    uint64_t hash = topic_hash(topic);
+    for (subscription *entry = topics->buckets[hash & topics->mask]; entry; entry = entry->next) {
+        if (!same_topic(entry, hash, topic)) continue;
+        bare_status status = bare_ws_send(entry->ws, type, payload);
+        if (status == BARE_OK) flush(entry->ws);
+        else if (status != BARE_CANCELLED) (void)bare_ws_close(entry->ws, 1013);
+    }
+}
+
 bool bare_ws_tick(bare_ws *ws, uint64_t now, unsigned idle_ms, bool stopping)
 {
     if (ws->failed) return false;
@@ -275,6 +380,8 @@ bool bare_ws_tick(bare_ws *ws, uint64_t now, unsigned idle_ms, bool stopping)
 void bare_ws_destroy(bare_ws *ws)
 {
     if (!ws) return;
+    for (size_t i = 0; i < BARE_WS_SUBSCRIPTIONS; ++i)
+        if (ws->subscriptions[i].length) unlink_subscription(ws, &ws->subscriptions[i]);
     uint16_t status = ws->status;
     if (!status && wslay_event_get_close_sent(ws->framing))
         status = wslay_event_get_status_code_sent(ws->framing);

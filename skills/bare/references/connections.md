@@ -11,7 +11,7 @@ make -C starters/team BUILD="$PWD/build/team" BARE_LIB_DIR="$PWD/build" test
 python3 tools/file_smoke.py build/team/app
 ```
 
-Follow the [embedded echo route](../../../examples/embedded/main.c) for an authorized WebSocket upgrade. Use nonblocking reactor callbacks and handle `BARE_BUSY` from `bare_ws_send`. Verify the transport with `make test` from the framework. Configure `BARE_ADMIN=1` and grant an existing local account with `app admin grant USER_ID` to inspect counters, jobs and redacted request history. [Operator console](../../../docs/operations.md)
+Follow the [embedded echo route](../../../examples/embedded/main.c) for an authorized WebSocket upgrade. Use nonblocking reactor callbacks and handle `BARE_BUSY` from `bare_ws_send`. To push from a handler, job or background thread, call `bare_ws_subscribe(socket, BARE_STR("workspace:7"))` in `open` and `bare_request_publish` or `bare_server_publish` after the write commits. Give each socket its own topic, such as `user:42`, when frames differ per user. Treat `BARE_BUSY` as a full queue and expect close code `1013` for a slow client. Stop publishing threads before `bare_server_destroy`. [Topics guide](../../../docs/connections.md#push-updates-from-other-threads) Verify the transport with `make test` from the framework. Configure `BARE_ADMIN=1` and grant an existing local account with `app admin grant USER_ID` to inspect counters, jobs and redacted request history. [Operator console](../../../docs/operations.md)
 
 ## Limit verified actors
 
