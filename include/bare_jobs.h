@@ -70,4 +70,55 @@ bare_status bare_schedule_tick(bare_db *, const bare_schedule_spec *, size_t cou
 typedef int64_t (*bare_clock_now)(void *context);
 typedef struct { bare_clock_now now; void *context; } bare_clock;
 int64_t bare_clock_system(void *context);
+
+/* Background workers own their threads. Job threads claim due jobs, run the
+ * handler for the job's kind and ack on BARE_OK or fail with backoff on any
+ * other status, including an unknown kind. A lease can expire and deliver the
+ * same job again, so handlers must be redelivery-safe and should finish well
+ * inside lease_seconds. Each periodic task has its own thread: it runs once at
+ * start, then again interval_ms after each run returns, so a slow task delays
+ * only itself. Run bare_schedule_tick from a task to enqueue recurring jobs.
+ * Handlers and tasks run on these threads, which inherit the caller's signal
+ * mask. Do not call bare_workers_stop from them. */
+typedef struct bare_workers bare_workers;
+typedef struct bare_worker_control bare_worker_control;
+
+typedef struct {
+    const char *kind; /* Exact job kind. */
+    bare_status (*run)(void *context, const bare_job *, const bare_worker_control *);
+} bare_job_handler;
+
+typedef struct {
+    const char *name;     /* Optional thread name, first 15 bytes. */
+    unsigned interval_ms; /* From 1 ms to one day. */
+    void (*run)(void *context, const bare_worker_control *);
+} bare_worker_task;
+
+typedef struct {
+    void *context;                    /* Passed to every handler and task. */
+    bare_db *db;                      /* Required with job threads. */
+    const bare_job_handler *handlers; /* Up to 64, required with job threads. */
+    size_t handler_count;
+    unsigned job_threads;             /* Up to 8. */
+    unsigned lease_seconds;           /* Default 60, maximum one day. */
+    unsigned poll_ms;                 /* Wait after finding no due job. Default 1 s, maximum 60 s. */
+    bare_clock clock;                 /* Defaults to the system clock. */
+    const bare_worker_task *tasks;    /* Up to 16. */
+    size_t task_count;
+} bare_workers_options;
+
+/* Start copies options. Arrays, strings, the database and context stay alive
+ * until stop succeeds. Returns BARE_INVALID for bad options and
+ * BARE_INTERNAL if a thread cannot start, after stopping any it started. */
+bare_status bare_workers_start(const bare_workers_options *, bare_workers **);
+/* True once stop begins. Long handlers and tasks check it between units of
+ * work and return early. A job handler that returns early should return a
+ * non-OK status so the job is retried. */
+bool bare_workers_stopping(const bare_worker_control *);
+/* Call from the host thread that started the workers, usually right before
+ * bare_server_stop. Wakes idle threads at once and waits up to wait_ms for
+ * running handlers and tasks to return. Threads are never cancelled. Success
+ * joins them and frees the handle. BARE_DEADLINE leaves the handle live and
+ * stopping, so the host can call stop again. */
+bare_status bare_workers_stop(bare_workers *, unsigned wait_ms);
 #endif

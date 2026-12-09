@@ -37,6 +37,48 @@ Here `now` is the current UTC epoch second. Set a future `.available_at` to dela
 
 Delivery is at least once. A crash after sending a receipt can cause the same job to run again. Use its stable ID as an idempotency key when the destination supports one. Keep I/O outside the write transaction. Pass current time to acknowledgement and failure so the queue can reject a stale attempt. [Queue API](../include/bare_jobs.h) · [Inspect failures](operations.md#read-request-timings)
 
+## Run workers in the server process
+
+An app that serves HTTP and runs jobs in one process can let bare own its background threads. List a handler for each job kind and any periodic tasks, then start the workers next to the server.
+
+```c
+static bare_status send_receipt(void *context, const bare_job *job, const bare_worker_control *control)
+{
+    (void)control;
+    return receipt_deliver(context, (bare_str){job->payload, job->payload_size});
+}
+
+static void tick_schedules(void *context, const bare_worker_control *control)
+{
+    (void)control;
+    app_state *app = context;
+    bare_schedule_tick(app->db, app->schedules, app->schedule_count, time(NULL), NULL);
+}
+
+const bare_job_handler handlers[] = {{"send_receipt", send_receipt}};
+const bare_worker_task tasks[] = {{"schedules", 10000, tick_schedules}};
+bare_workers *workers;
+bare_status status = bare_workers_start(&(bare_workers_options){
+    .context = app, .db = app->db,
+    .handlers = handlers, .handler_count = 1, .job_threads = 2, .lease_seconds = 120,
+    .tasks = tasks, .task_count = 1,
+}, &workers);
+```
+
+Each job thread claims a due job, runs the handler for its kind, and acknowledges it when the handler returns `BARE_OK`. Any other status, or a kind with no handler, fails that attempt and lets the queue retry it with backoff. Each periodic task runs on its own thread. It runs once at start and then again `interval_ms` after each run returns, so a slow webhook task does not hold up scheduled messages. Threads that find no work wait `.poll_ms`, which defaults to one second.
+
+Leases do not renew. Keep each handler well inside `.lease_seconds`, because an expired lease delivers the job again. Write every handler so that a second delivery is harmless.
+
+On shutdown, stop the workers before the server:
+
+```c
+while (bare_workers_stop(workers, 5000) == BARE_DEADLINE) {}
+while (bare_server_stop(server, 5000) == BARE_DEADLINE) {}
+bare_server_destroy(server);
+```
+
+Stop wakes idle threads immediately. A running handler or task finishes its current call, and nothing cancels a thread. A long task can check `bare_workers_stopping(control)` between units of work and return early. A handler that stops early should return a non-OK status so the job runs again later. A successful stop joins every thread and frees the handle. `BARE_DEADLINE` leaves it running down, so you can call stop again. Block `SIGTERM` and `SIGINT` before starting workers so the threads inherit the mask. [Worker API](../include/bare_jobs.h)
+
 ## Run a recurring job
 
 Declare a stable schedule name, a UTC cadence and the job it should enqueue. This example queues a daily cleanup at 03:00 UTC.
@@ -53,7 +95,7 @@ const bare_schedule_spec cleanup = {
 bare_status status = bare_schedule_tick(db, &cleanup, 1, now, NULL);
 ```
 
-Call this from your worker on a regular poll. The first tick registers the next matching slot, including the current second if it matches. After downtime, the scheduler queues the newest due slot and counts older missed slots. The ledger update and job insert commit together. Use a new name for a cadence change and retire the previous declaration on all workers. [Scheduler API](../include/bare_jobs.h) · [Run nightly retention](team-operations.md#enable-nightly-retention)
+Call this from your worker on a regular poll, or from a [periodic task](#run-workers-in-the-server-process). The first tick registers the next matching slot, including the current second if it matches. After downtime, the scheduler queues the newest due slot and counts older missed slots. The ledger update and job insert commit together. Use a new name for a cadence change and retire the previous declaration on all workers. [Scheduler API](../include/bare_jobs.h) · [Run nightly retention](team-operations.md#enable-nightly-retention)
 
 ### Keep one occurrence active
 
