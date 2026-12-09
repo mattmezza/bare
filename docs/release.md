@@ -1,5 +1,12 @@
 # bare release notes
 
+## Unreleased
+
+- Contracts accept arrays of text, integers, booleans or objects with item limits, and nested objects with their own fields. JSON `null` can be accepted and is reported apart from a missing field. Errors inside objects name the path, such as `notify.mode`. JSON encoding and OpenAPI cover the same shapes. [Lists and nested objects](validation.md#accept-lists-and-nested-objects) · [Nullable fields](validation.md#tell-null-from-a-missing-field)
+- A contract or nested object can ignore undeclared fields, and machine routes bind URL-encoded form posts. A Slack-style command post binds only the fields the app declares. Repeated query or form names fill text, integer or boolean arrays. [Form posts](validation.md#bind-a-form-post-from-another-service)
+- A text or integer field can name an app C function with `check` for a semantic rule. It reports `invalid` when it returns false. [App checks](validation.md#add-an-app-check)
+- Upgrade notes: contracts without the new keys generate the same C and bind as before. A machine API route now binds a URL-encoded body instead of reporting `media_type`, and OpenAPI lists that media type for it.
+
 ## 0.8.1
 
 The bundled SQLite no longer keeps memory statistics. Every SQLite allocation took one process-wide mutex to update them, so request workers queued behind each other on database-heavy routes. In Super Simple Chat's benchmark at eight concurrent clients, a workspace snapshot fell from 73 to 8 ms at p50 and a roster search from 174 to 10 ms. Existing build directories keep the old object until it is rebuilt: delete `build/sqlite3.o` once, or start from a clean build.

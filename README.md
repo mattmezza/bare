@@ -145,7 +145,7 @@ if (status != BARE_OK) {
 /* Pass the validated record to the application service. */
 ```
 
-An omitted `bookable` leaves `has_bookable` clear. Sending `false` sets the field explicitly. A JSON number in its place returns 422 with a field-level `type` error. The contract can also enforce lengths, integer bounds and allowed choices. Keep resource permissions and cross-field rules in the service. A separate response contract governs JSON fields. [Validation guide](docs/validation.md) · [Public API](include/bare_contract.h)
+An omitted `bookable` leaves `has_bookable` clear. Sending `false` sets the field explicitly. A JSON number in its place returns 422 with a field-level `type` error. The contract can also enforce lengths, integer bounds and allowed choices, and accept arrays, nested objects, nullable fields and URL-encoded posts from other services. Keep resource permissions and cross-field rules in the service. A separate response contract governs JSON fields. [Validation guide](docs/validation.md) · [Public API](include/bare_contract.h)
 
 ## Work on a feature
 
