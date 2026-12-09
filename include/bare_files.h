@@ -39,4 +39,24 @@ typedef struct {
  * and matching If-None-Match. Keep the inode contents immutable during send. */
 bare_response *bare_file_reply(bare_request *, int fd, const bare_file_options *);
 
+typedef struct {
+    size_t size;              /* Stored object size from app metadata. Ignored for local blobs. */
+    const char *content_type; /* As in bare_file_options. */
+    const char *attachment;
+    const char *etag;
+    size_t max_window;        /* Most bytes fetched for one range. Defaults to 1 MiB. */
+} bare_blob_reply_options;
+
+/* Reply with a stored object on a request worker after authorization, with
+ * the same HEAD, Range, If-Range and If-None-Match rules as bare_file_reply.
+ * Local blobs are sent from their file. Other drivers fetch synchronously
+ * within the request deadline into an unlinked file in the server's
+ * upload_directory, which they require. A range fetches only its window from
+ * the start of the requested bytes and replies 206 with the window's
+ * Content-Range, so clients ask again for the rest. Without Range, or when the
+ * driver has no get_range, the full object is fetched. HEAD, 304 and 416
+ * fetch nothing. Bytes that disagree with size fail with a 5xx reply. */
+bare_response *bare_blob_reply(bare_request *, const bare_blob_driver *, bare_str key,
+                               const bare_blob_reply_options *);
+
 #endif

@@ -91,10 +91,24 @@ class ObjectFixture(BaseHTTPRequestHandler):
         if not self.authorized():
             self.send_error(401)
             return
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(ObjectFixture.data)))
+        data, size = ObjectFixture.data, len(ObjectFixture.data)
+        if requested := self.headers.get("Range"):
+            first, last = (int(value) for value in requested.removeprefix("bytes=").split("-"))
+            if first >= size:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            last = min(last, size - 1)
+            data = data[first:last + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+        else:
+            self.send_response(200)
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(ObjectFixture.data)
+        self.wfile.write(data)
 
 
 class MailFixture(socketserver.StreamRequestHandler):
@@ -301,7 +315,7 @@ def main():
             probe_drivers(probe, cert, key)
             probe_http_client(probe, cert, key)
             probe_outbox(app, folder, cert, key)
-            print("HTTPS client, S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
+            print("HTTPS client, ranged S3 and SMTP TLS fixtures, signed webhook retry, unknown CA rejected")
 
 
 if __name__ == "__main__":

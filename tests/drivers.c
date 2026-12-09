@@ -258,12 +258,19 @@ int main(void)
     sink output = {0};
     assert(bare_blob_get(&blobs, NULL, BARE_STR("local"), stream_write, &output) == BARE_OK);
     assert(output.used == 4 && !memcmp(output.data, "blob", 4));
+    output = (sink){0};
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 1, 2, stream_write, &output) == BARE_OK);
+    assert(output.used == 2 && !memcmp(output.data, "lo", 2));
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 3, 2, stream_write, &output) == BARE_BAD_INPUT);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 4, 0, stream_write, &output) == BARE_INVALID);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("local"), 7, 2, stream_write, &output) == BARE_BAD_INPUT);
+    assert(bare_blob_get_range(&blobs, NULL, BARE_STR("absent"), 0, 1, stream_write, &output) == BARE_NOT_FOUND);
     bare_local_blobs_close(local);
     char path[128];
     snprintf(path, sizeof(path), "%s/local", folder);
     assert(!unlink(path) && !rmdir(folder));
 
     mail_cases();
-    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic blobs and mail pass");
+    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs and mail pass");
     return 0;
 }

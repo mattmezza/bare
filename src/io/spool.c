@@ -50,6 +50,11 @@ static int temporary_file(int directory)
     return fd;
 }
 
+int bare_spool_temporary(bare_spool_pool *pool)
+{
+    return pool && pool->directory >= 0 ? temporary_file(pool->directory) : -1;
+}
+
 static bool write_spool(bare_spool *upload)
 {
     if (upload->fd < 0) upload->fd = temporary_file(upload->pool->directory);

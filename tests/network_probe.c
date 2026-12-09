@@ -41,7 +41,16 @@ static bare_status s3(void)
         status = bare_blob_put(&driver, NULL, key, payload.len, send_bytes, &payload);
     payload = BARE_STR("bare fixture bytes\n");
     if (status == BARE_OK) status = bare_blob_get(&driver, NULL, key, verify_bytes, &payload);
-    return status == BARE_OK && payload.len ? BARE_CONFLICT : status;
+    if (status == BARE_OK && payload.len) return BARE_CONFLICT;
+    payload = BARE_STR("fixture");
+    if (status == BARE_OK) status = bare_blob_get_range(&driver, NULL, key, 5, 7, verify_bytes, &payload);
+    if (status == BARE_OK && payload.len) return BARE_CONFLICT;
+    payload = BARE_STR("bytes\n");
+    if (status == BARE_OK &&
+        (bare_blob_get_range(&driver, NULL, key, 13, 10, verify_bytes, &payload) != BARE_BAD_INPUT ||
+         bare_blob_get_range(&driver, NULL, key, 40, 1, verify_bytes, &payload) != BARE_BAD_INPUT))
+        return BARE_CONFLICT;
+    return status;
 }
 
 static bare_status smtp(void)

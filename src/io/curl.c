@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static bool endpoint(const bare_curl_endpoint *config, const char *scheme)
 {
@@ -66,6 +67,8 @@ typedef struct {
     void *context;
     size_t remaining;
     bare_status status;
+    char range[48], content_range[56]; /* Requested window and the reply prefix it requires. */
+    bool range_matched;
 } transfer_body;
 
 static size_t upload_blob(char *bytes, size_t size, size_t count, void *context)
@@ -91,6 +94,10 @@ static size_t download_blob(char *bytes, size_t size, size_t count, void *contex
     transfer_body *transfer = context;
     if (size && count > SIZE_MAX / size) return CURL_WRITEFUNC_ERROR;
     size_t length = size * count;
+    if (*transfer->range && !transfer->range_matched) {
+        transfer->status = BARE_BAD_INPUT;
+        return CURL_WRITEFUNC_ERROR;
+    }
     if (length > transfer->remaining) {
         transfer->status = BARE_TOO_LARGE;
         return CURL_WRITEFUNC_ERROR;
@@ -99,6 +106,19 @@ static size_t download_blob(char *bytes, size_t size, size_t count, void *contex
     if (transfer->sink) {
         transfer->status = transfer->sink(transfer->context, (bare_str){bytes, length});
         if (transfer->status != BARE_OK) return CURL_WRITEFUNC_ERROR;
+    }
+    return length;
+}
+
+static size_t range_header(char *bytes, size_t size, size_t count, void *context)
+{
+    transfer_body *transfer = context;
+    size_t length = size * count, name = strlen("Content-Range:"), expected = strlen(transfer->content_range);
+    if (length > name && !strncasecmp(bytes, "Content-Range:", name)) {
+        const char *value = bytes + name;
+        while (value < bytes + length && *value == ' ') ++value;
+        transfer->range_matched = (size_t)(bytes + length - value) > expected &&
+                                  !memcmp(value, transfer->content_range, expected);
     }
     return length;
 }
@@ -127,6 +147,11 @@ static bare_status s3_transfer(const bare_s3_options *options, const bare_reques
              curl_easy_setopt(curl, CURLOPT_READDATA, transfer) == CURLE_OK;
     }
     if (ok && remove) ok = curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE") == CURLE_OK;
+    if (ok && *transfer->range) {
+        ok = curl_easy_setopt(curl, CURLOPT_RANGE, transfer->range) == CURLE_OK &&
+             curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, range_header) == CURLE_OK &&
+             curl_easy_setopt(curl, CURLOPT_HEADERDATA, transfer) == CURLE_OK;
+    }
     CURLcode result = ok ? curl_easy_perform(curl) : CURLE_FAILED_INIT;
     long status_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status_code);
@@ -134,6 +159,8 @@ static bare_status s3_transfer(const bare_s3_options *options, const bare_reques
     if (transfer->status != BARE_OK) return transfer->status;
     if (status_code == 404) return BARE_NOT_FOUND;
     if (status_code == 401 || status_code == 403) return BARE_FORBIDDEN;
+    if (status_code == 416) return BARE_BAD_INPUT;
+    if (result == CURLE_OK && *transfer->range && (status_code != 206 || transfer->remaining)) return BARE_IO;
     if (result == CURLE_OK && (status_code < 200 || status_code >= 300)) return BARE_IO;
     if (result == CURLE_OK && transfer->source && transfer->remaining) return BARE_IO;
     return bare_curl_result(result, request);
@@ -154,6 +181,15 @@ static bare_status s3_get(void *context, const bare_request *request, bare_str k
     return s3_transfer(options, request, key, &transfer, false);
 }
 
+static bare_status s3_get_range(void *context, const bare_request *request, bare_str key, size_t offset,
+                                size_t length, bare_blob_sink sink, void *output)
+{
+    transfer_body transfer = {.sink = sink, .context = output, .remaining = length};
+    snprintf(transfer.range, sizeof(transfer.range), "%zu-%zu", offset, offset + length - 1);
+    snprintf(transfer.content_range, sizeof(transfer.content_range), "bytes %s/", transfer.range);
+    return s3_transfer(context, request, key, &transfer, false);
+}
+
 static bare_status s3_remove(void *context, const bare_request *request, bare_str key)
 {
     transfer_body transfer = {.remaining = 65536};
@@ -170,7 +206,7 @@ bare_status bare_curl_s3(const bare_s3_options *options, bare_blob_driver *drive
         strspn(options->region, "0123456789abcdefghijklmnopqrstuvwxyz-") != strlen(options->region))
         return BARE_INVALID;
     *driver = (bare_blob_driver){.context = (void *)options, .put = s3_put, .get = s3_get,
-        .max_bytes = options->max_bytes, .remove = s3_remove};
+        .max_bytes = options->max_bytes, .remove = s3_remove, .get_range = s3_get_range};
     return BARE_OK;
 }
 
