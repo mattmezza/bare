@@ -32,12 +32,12 @@ static bool managed_header(const char *name)
     return false;
 }
 
-static bool valid_headers(const bare_http_call *call)
+bool bare_http_headers_valid(const bare_header *headers, size_t count)
 {
-    if (call->header_count > 32 || (call->header_count && !call->headers)) return false;
+    if (count > 32 || (count && !headers)) return false;
     size_t remaining = 8192;
-    for (size_t i = 0; i < call->header_count; ++i) {
-        const bare_header *header = &call->headers[i];
+    for (size_t i = 0; i < count; ++i) {
+        const bare_header *header = &headers[i];
         if (!header->name || !header->value) return false;
         size_t name = strnlen(header->name, 129);
         size_t value = strnlen(header->value, 8193);
@@ -59,7 +59,7 @@ bare_status bare_http_send(const bare_http_client *client, const bare_request *p
     if (!out) return BARE_INVALID;
     *out = (bare_http_result){0};
     if (!client || !client->send || !call || !*bare_method_name(call->method) ||
-        !valid_target(call->target) || !valid_headers(call) ||
+        !valid_target(call->target) || !bare_http_headers_valid(call->headers, call->header_count) ||
         (call->body.len && (!call->body.data || call->method == BARE_HEAD || call->method == BARE_GET)) ||
         (buffers.body_capacity && !buffers.body) || (buffers.headers_capacity && !buffers.headers))
         return BARE_INVALID;
@@ -99,6 +99,13 @@ bare_status bare_curl_http(const bare_http_options *options, bare_http_client *o
 {
     (void)options;
     if (out) *out = (bare_http_client){0};
+    return BARE_INVALID;
+}
+
+bare_status bare_public_fetch(const bare_public_request *request, bare_public_response *out)
+{
+    (void)request;
+    if (out) *out = (bare_public_response){0};
     return BARE_INVALID;
 }
 #endif

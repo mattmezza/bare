@@ -59,3 +59,35 @@ To send JSON, set `.body` and add `Content-Type: application/json`. Supply an `A
 ### Decide how to retry
 
 The client makes a synchronous transfer with no application retry policy or connection pool. If a timeout occurs after a POST, the upstream may have received it. Use the provider's idempotency mechanism and the [durable job queue](jobs.md) when a write should be retried. For live verification against a local CA, run the [network fixture](deployment.md#optional-direct-https-and-external-drivers). [Verified HTTPS tests](../tools/tls_smoke.py)
+
+## Fetch a user-supplied URL
+
+Use `bare_public_fetch` when a user, not the operator, picks the destination. Link previews and outgoing webhook endpoints are common examples. The fetch only connects to public addresses and checks every redirect again before following it.
+
+```c
+char page[192 * 1024];
+bare_public_response preview;
+bare_status status = bare_public_fetch(&(bare_public_request){
+    .method = BARE_GET,
+    .url = link_url,
+    .buffer = page, .max_bytes = sizeof(page), .truncate = true,
+    .connect_ms = 850, .timeout_ms = 1700,
+    .max_redirects = 4,
+    .user_agent = "Example Link Preview",
+}, &preview);
+if (status == BARE_OK && preview.status == 200) parse_preview(preview.body, preview.content_type, preview.url);
+```
+
+Build with `NETWORK=1`. Call it from a job, a [worker task](jobs.md#run-workers-in-the-server-process) or another thread that can block for up to `.timeout_ms`, outside a write transaction. The timeout covers every redirect hop.
+
+| Check | What bare does |
+| --- | --- |
+| Address | Refuses loopback, private, link-local, shared (CGNAT), documentation, benchmarking, multicast, reserved, IPv4-mapped and unique local addresses when the socket opens, after DNS. A name that rebinds to a private address is still refused. |
+| URL | Accepts `http://` and `https://`, or only `https://` with `.require_https`. Ports 80 and 443 unless `.any_port` is set. URLs with credentials are refused. |
+| Redirects | Followed for GET only, up to `.max_redirects`. Each hop is checked like the first URL. |
+| Body | Writes at most `.max_bytes` into your buffer. A larger body returns `BARE_TOO_LARGE`, or with `.truncate` keeps the first bytes and sets `.truncated`. |
+| Transport | Verifies TLS. The pinned libcurl has no proxy, cookie or netrc support. Responses are not decompressed. |
+
+`BARE_OK` means a response arrived. Check `.status`, which can be a 3xx when the redirect limit runs out. `.url` names the final hop for resolving relative links. `.content_type` is empty when the header is missing or too long. `BARE_FORBIDDEN` means the URL, a redirect or every resolved address was refused.
+
+For a signed webhook, send `.method = BARE_POST` with `.body`, a `Content-Type` header and your signature headers. Set `.require_https` and leave `.max_redirects` at zero. Tests that serve fixtures on loopback can set `.allow_private` and `.any_port`. Never set `.allow_private` in production code. [Public API](../include/bare_http_client.h) · [Loopback fixture](../tools/tls_smoke.py)

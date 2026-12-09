@@ -55,4 +55,46 @@ typedef struct {
  * performs no application retries. Each call uses its own connection state. */
 bare_status bare_curl_http(const bare_http_options *, bare_http_client *);
 
+/* Fetch a URL that a user supplied, such as a link preview or an outgoing
+ * webhook endpoint. Every connection must reach a public unicast address:
+ * loopback, private, link-local, shared, documentation, benchmarking,
+ * multicast, reserved, IPv4-mapped and unique local addresses are refused
+ * when the socket opens, after DNS, so rebinding cannot bypass the check.
+ * Proxies, URL credentials and cookies are disabled and TLS is verified. */
+typedef struct {
+    bare_method method;         /* BARE_GET or BARE_POST. */
+    const char *url;            /* Absolute http:// or https:// URL, up to 2048 bytes. */
+    bool require_https;
+    const bare_header *headers; /* Same rules as bare_http_call headers. */
+    size_t header_count;
+    bare_str body;              /* POST only. Set Content-Type in headers. */
+    char *buffer;               /* Caller storage for the response body. */
+    size_t max_bytes;           /* Buffer capacity and body ceiling, up to 4 MiB. */
+    bool truncate;              /* Keep the first max_bytes instead of returning BARE_TOO_LARGE. */
+    unsigned connect_ms;        /* Per connection. Default 2 s, maximum 10 s. */
+    unsigned timeout_ms;        /* Whole fetch with redirects. Default 5 s, maximum 60 s. */
+    unsigned max_redirects;     /* GET only, up to 8. Every hop is checked again. */
+    bool any_port;              /* Allow ports other than 80 and 443. */
+    const char *user_agent;     /* Optional, up to 256 bytes. */
+    const char *ca_file;        /* NULL uses the pinned libcurl build's system CA bundle. */
+    bool allow_private;         /* Tests only: permits loopback and private addresses. */
+} bare_public_request;
+
+typedef struct {
+    int status;              /* Final HTTP status, including 3xx when redirects run out. */
+    bare_str body;           /* Prefix of the request buffer. */
+    bool truncated;
+    char content_type[128];  /* Empty when absent or longer than the field. */
+    char url[2049];          /* URL of the final hop, for resolving relative links. */
+} bare_public_response;
+
+/* NETWORK=1 and the host's bare_curl_init() are required. Call on a worker,
+ * job or task thread, outside write transactions; the call blocks for up to
+ * timeout_ms and is not tied to a request's cancellation. Arguments are
+ * borrowed for the call. A completed reply returns BARE_OK whatever its
+ * status. BARE_FORBIDDEN means the URL, a redirect or every resolved address
+ * was not an allowed public destination. Other failures return BARE_INVALID,
+ * BARE_TOO_LARGE, BARE_DEADLINE or BARE_IO and leave the response empty. */
+bare_status bare_public_fetch(const bare_public_request *, bare_public_response *);
+
 #endif

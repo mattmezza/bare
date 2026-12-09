@@ -105,11 +105,79 @@ static bare_status http(void)
     return status == BARE_DEADLINE && result.status == 0 ? BARE_OK : BARE_CONFLICT;
 }
 
+static bare_status fetch(const char *base, const char *path, bare_public_request request, bare_public_response *out)
+{
+    char url[256];
+    snprintf(url, sizeof(url), "%s%s", base, path);
+    request.url = url;
+    if (!request.method) request.method = BARE_GET;
+    return bare_public_fetch(&request, out);
+}
+
+static bare_status public_fetch(void)
+{
+    const char *http = getenv("BARE_TEST_PUBLIC_HTTP"), *https = getenv("BARE_TEST_PUBLIC_HTTPS");
+    if (!http || !https) return BARE_INVALID;
+    char body[64];
+    const bare_public_request local = {.buffer = body, .max_bytes = sizeof(body), .allow_private = true,
+        .any_port = true, .max_redirects = 2, .timeout_ms = 2000, .user_agent = "bare probe",
+        .ca_file = getenv("BARE_TEST_CA")};
+    bare_public_response out;
+    bare_public_request request = local;
+    request.allow_private = false;
+    if (fetch(http, "/page", request, &out) != BARE_FORBIDDEN || out.status) return BARE_CONFLICT;
+    static const char *const refused[] = {"http://10.1.2.3/", "http://100.64.0.1/", "http://169.254.169.254/",
+        "http://172.16.0.1/", "http://192.168.1.1/", "http://198.18.0.1/", "http://203.0.113.9/",
+        "http://224.0.0.1/", "http://0.0.0.0/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://[fd00::1]/",
+        "http://[fe80::1]/", "http://[2001:db8::1]/", "http://[64:ff9b::7f00:1]/", "http://[2002:7f00:1::1]/"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i) {
+        if (bare_public_fetch(&(bare_public_request){.method = BARE_GET, .url = refused[i], .buffer = body,
+                .max_bytes = sizeof(body)}, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    }
+    request = local;
+    request.any_port = false;
+    if (fetch(http, "/page", request, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    request = local;
+    request.require_https = true;
+    if (fetch(http, "/page", request, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    if (fetch(https, "/redirect", request, &out) != BARE_OK || out.status != 200 ||
+        out.body.len != 4 || memcmp(out.body.data, "page", 4) ||
+        strcmp(out.content_type, "text/html; charset=utf-8") || !strstr(out.url, "/page")) return BARE_CONFLICT;
+    if (fetch(https, "/to-http", request, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    if (fetch(http, "/redirect", local, &out) != BARE_OK || out.status != 200) return BARE_CONFLICT;
+    if (fetch(http, "/loop", local, &out) != BARE_OK || out.status != 302 || !strstr(out.url, "/loop")) return BARE_CONFLICT;
+    if (fetch(http, "/to-ftp", local, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    if (fetch(http, "/to-credentials", local, &out) != BARE_OK || out.status != 200 || strstr(out.url, "secret"))
+        return BARE_CONFLICT;
+    if (bare_public_fetch(&(bare_public_request){.method = BARE_GET, .url = "http://user:secret@127.0.0.1/",
+            .buffer = body, .max_bytes = sizeof(body)}, &out) != BARE_FORBIDDEN) return BARE_CONFLICT;
+    if (fetch(http, "/to-loopback", (bare_public_request){.buffer = body, .max_bytes = sizeof(body),
+            .any_port = true, .allow_private = true, .max_redirects = 1}, &out) != BARE_OK || out.status != 200)
+        return BARE_CONFLICT;
+    if (fetch(http, "/large", local, &out) != BARE_TOO_LARGE || out.body.data) return BARE_CONFLICT;
+    request = local;
+    request.truncate = true;
+    if (fetch(http, "/large", request, &out) != BARE_OK || !out.truncated || out.body.len != sizeof(body) ||
+        out.body.data[0] != 'A') return BARE_CONFLICT;
+    const bare_header headers[] = {{"Content-Type", "application/json"}, {"X-Signature", "v0=fixture"}};
+    request = local;
+    request.method = BARE_POST;
+    request.headers = headers;
+    request.header_count = 2;
+    request.body = BARE_STR("{\"ok\":true}");
+    if (fetch(http, "/hook", request, &out) != BARE_OK || out.status != 201 || out.body.len != 11 ||
+        memcmp(out.body.data, "{\"ok\":true}", 11)) return BARE_CONFLICT;
+    if (fetch(http, "/redirect", request, &out) != BARE_OK || out.status != 302) return BARE_CONFLICT;
+    request = local;
+    request.timeout_ms = 100;
+    return fetch(http, "/slow", request, &out) == BARE_DEADLINE ? BARE_OK : BARE_CONFLICT;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2 || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 2;
     bare_status status = !strcmp(argv[1], "s3") ? s3() : !strcmp(argv[1], "smtp") ? smtp() :
-        !strcmp(argv[1], "http") ? http() : BARE_INVALID;
+        !strcmp(argv[1], "http") ? http() : !strcmp(argv[1], "public") ? public_fetch() : BARE_INVALID;
     curl_global_cleanup();
     if (status != BARE_OK) fprintf(stderr, "network probe status %d\n", status);
     return status == BARE_OK ? 0 : 1;

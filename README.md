@@ -113,7 +113,7 @@ Use `bare_layer` for application-wide or route-specific middleware. Built-in hel
 
 Name a route and call `bare_url_for()` to build escaped links, redirects or absolute URLs for mail. The team starter checks CSRF on session and workspace writes before handlers run. Use `{{{csrf_field}}}` inside an HTML form. [Named routes](docs/http.md#link-to-a-named-route) · [Protect a browser write](docs/sessions.md#protect-a-browser-write)
 
-Use `bare_http_send()` to call a configured HTTPS provider, then inspect the upstream status separately from transport errors. The optional network profile provides the libcurl driver, and app tests can inject a local fixture. Run `make http-client-example` to try the API. [HTTPS client guide](docs/http-client.md)
+Use `bare_http_send()` to call a configured HTTPS provider, then inspect the upstream status separately from transport errors. The optional network profile provides the libcurl driver, and app tests can inject a local fixture. Run `make http-client-example` to try the API. For a URL that a user supplied, `bare_public_fetch()` connects only to public addresses, rechecks redirects and bounds bytes and time. [HTTPS client guide](docs/http-client.md)
 
 ## Validate input with contracts
 
