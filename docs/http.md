@@ -32,6 +32,7 @@ Add this entry to the `routes` array.
 | --- | --- |
 | `BARE_PUBLIC` | A route available to anyone, such as liveness |
 | `BARE_SESSION` | A browser route for a signed-in user |
+| `BARE_OPTIONAL_SESSION` | A page that works signed out and shows more to a signed-in user |
 | `BARE_WORKSPACE_MEMBER` | A browser route under a workspace that requires current membership |
 | `BARE_API_TOKEN` | A route whose caller supplies a bearer credential |
 
@@ -83,6 +84,19 @@ bare explain route PATCH '/api/rooms/{room_id}' --json
 
 Use the declared pattern with braces when inspecting a route. [Contract API](../include/bare_contract.h)
 
+## Accept a webhook or script write
+
+Browsers send `Origin` on writes, and bare refuses a write whose origin it can't confirm. A webhook sender or command-line script usually sends no `Origin` at all. Set `.machine = true` on a route that such a client calls.
+
+```c
+{.method = BARE_POST, .path = "/hooks/{hook_token}", .access = BARE_PUBLIC,
+ .machine = true, .handler = receive_hook, .source = BARE_SOURCE},
+```
+
+On a machine route, a POST, PUT, PATCH or DELETE without `Origin` reaches the handler when it also has no `Cookie` header. This applies in loopback and standalone exposure, including URL-encoded and multipart bodies such as Slack-style slash commands. A request that does send `Origin` must still match the configured origin, and a cookie-carrying request without one still gets 403. Spooled uploads follow the same rule.
+
+The route carries no ambient browser credential, so authenticate the caller yourself. Use `BARE_API_TOKEN` with a bearer guard, or check a secret path token or signature in the handler. `bare explain route` and OpenAPI (`x-bare-machine`) report the flag.
+
 ## Request layers
 
 Include `bare_middleware.h` to compose middleware. An application layer can inspect the matched route and decorate errors. A route layer runs only after successful authorization. Entered layers finish in reverse order, including when a layer produces an early response.
@@ -102,11 +116,34 @@ bare_app app = {
 
 Keep the options and arrays alive until stop completes. The app's `authorize` callback derives trusted identity. Resource policies belong in the service so calls through HTTP and the host use the same rules.
 
-- **Security headers.** Add frame, referrer and browser permissions policies. Set a CSP that matches the application's actual scripts and styles. Enable HSTS only for an HTTPS origin.
+- **Security headers.** Add frame, referrer and browser permissions policies. Set a CSP that matches the application's actual scripts and styles. Enable HSTS only for an HTTPS origin. A header the handler already set, such as `X-Frame-Options: SAMEORIGIN` on an embeddable preview, is left unchanged. [Build a CSP per request](#build-a-csp-per-request)
 - **CORS.** Install an exact allowed origin at app scope. Include specific methods and request headers. Cookies and form writes still require same-origin protection. Cross-origin mutations require a route with bearer authorization.
-- **Rate limits.** Open a bounded limiter and attach its layer. The default key is the immediate peer. Set `.authorized` to run an app layer after the guard and derive its key from a verified actor. Use edge limits for traffic before authorization. An exhausted window returns 429 with `Retry-After`. [Per-actor limits](rate-limits.md)
+- **Rate limits.** Open a bounded limiter and attach its layer. The default key is the client address from `bare_request_client_ip()`, which is the immediate peer unless you [trust a proxy](deployment.md#client-addresses-behind-a-proxy). Set `.authorized` to run an app layer after the guard and derive its key from a verified actor. Use edge limits for traffic before authorization. An exhausted window returns 429 with `Retry-After`. [Per-actor limits](rate-limits.md)
 
 Responses with session or identity data default to private storage policy. Protect JSON and HTML with the same tenant and resource predicates. [Sessions and CSRF](sessions.md)
+
+### Build a CSP per request
+
+A policy that names the request's host, such as a WebSocket `connect-src`, can't be a fixed string. Give the security options a callback. It runs on the request worker after the handler and writes one line into a 4 KiB buffer.
+
+```c
+static bool page_policy(bare_request *request, char *buffer, size_t capacity, void *context)
+{
+    (void)context;
+    bare_str host = bare_request_header(request, "Host");
+    int size = snprintf(buffer, capacity,
+        "default-src 'self'; connect-src 'self' wss://%.*s; frame-ancestors 'none'",
+        (int)host.len, host.data);
+    return size > 0 && (size_t)size < capacity;
+}
+
+const bare_security_options web = {
+    .content_security_policy = "default-src 'self'; frame-ancestors 'none'",
+    .content_security_policy_for = page_policy,
+};
+```
+
+Return false, or write a value with a line break, and bare sends `.content_security_policy` instead. The server has already checked the Host header against its configured host. Set `.permissions_policy` when the app needs a browser feature such as `camera=(self)`. [Middleware API](../include/bare_middleware.h)
 
 ## Return an error
 

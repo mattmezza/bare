@@ -51,3 +51,18 @@ Bind fields the same way you would for a JSON handler. On validation failure, re
 Call `bare_htmx_redirect(request, "/sign-in")` to redirect an expired session. A normal document request receives an HTTP redirect. An htmx request receives the `HX-Redirect` instruction to navigate the whole browser.
 
 [Validate a form](validation.md) · [Complete browser interaction](issue-editor.md#follow-the-edit-in-a-browser)
+
+## Serve CSS and scripts
+
+The build embeds the compiled Tailwind CSS, htmx and, in the webmaster starter, Alpine. Each comes with a `bare_asset` that holds the bytes, a gzip copy and a content hash ETag. Reply with it from a public GET route.
+
+```c
+static bare_response *css(bare_request *request)
+{
+    return bare_asset_reply(request, &app_css_asset, false);
+}
+```
+
+The browser revalidates with `If-None-Match` and gets a 304 while the file is unchanged. A client that accepts gzip receives the compressed copy with `Content-Encoding: gzip` and `Vary: Accept-Encoding`. With `false`, responses carry `Cache-Control: no-cache`. Pass `true` only when the page links to a URL that changes with the content, such as `/assets/app.css?v=` followed by the hash inside `app_css_asset.etag`. The browser then caches the file for a year without asking again.
+
+`tools/embed.py` writes these assets into `build/assets.gen.c`. Hashes and gzip use only the file bytes, so a rebuild of the same input produces the same output. [File and asset API](../include/bare_files.h)

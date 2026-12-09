@@ -26,7 +26,7 @@ python3 features/issue_label/test.py build/app
 
 Choose the next migration number for a populated project. The test applies migrations to a separate SQLite fixture and checks scoped lists, individual reads, writes and role denials. Use `bare test --profile api` and `python3 features/issue_label/test.py build/api/app` to verify the API-only build. [CRUD walkthrough](../../../docs/crud.md)
 
-Protected responses use `Cache-Control: private, no-store` automatically. Leave that header to the runtime. For socket tests of loopback writes, send `Origin` equal to the server's bound HTTP origin.
+Protected responses use `Cache-Control: private, no-store` automatically. Leave that header to the runtime. For socket tests of loopback writes, send `Origin` equal to the server's bound HTTP origin. Mark a webhook or script route `.machine = true` so a write without `Origin` and without `Cookie` reaches it, then authenticate it with a bearer guard or a path token. Use `BARE_OPTIONAL_SESSION` for a page that serves visitors and members: the handler sees an actor only after a successful guard. Serve embedded CSS and scripts with `bare_asset_reply(request, &app_css_asset, false)`. [Routes guide](../../../docs/http.md#accept-a-webhook-or-script-write)
 
 ## Test policies using a fresh fixture
 

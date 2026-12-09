@@ -23,6 +23,31 @@ export BARE_MAIL_DIR="$PWD/mail"
 
 The default listener is `127.0.0.1:8080`. Configure `BARE_HOST` as the exact Host the proxy forwards and `BARE_ORIGIN` as the external HTTPS origin. Preserve the HTTPS origin for browser writes. Configure secrets in the service environment using your deployment secret manager. Use Caddy for TLS termination in the default profile. Read the [release gates](release.md) for profile coverage.
 
+### Client addresses behind a proxy
+
+Behind a reverse proxy, every connection comes from the proxy's address. To see the visitor's address in rate limits and logs, list the proxy addresses in the server options.
+
+```c
+bare_server_options options = {
+    .exposure = BARE_STANDALONE,
+    .trusted_proxies = "127.0.0.1,::1",
+};
+```
+
+`bare_request_client_ip()` then returns the rightmost `X-Forwarded-For` address that isn't a trusted proxy. Requests from any other peer keep their own address, so a client can't choose its bucket by sending the header directly. A request with two `X-Forwarded-For` headers gets 400. `bare_request_peer()` still returns the immediate peer. List numeric addresses only, at most 16. Startup fails with `BARE_INVALID` for a host name or range.
+
+Caddy's `reverse_proxy` sets `X-Forwarded-For` for you. It replaces any value a client sent unless that client is in Caddy's own `trusted_proxies`, so a single Caddy hop needs no extra configuration. With nginx, overwrite the header with the connecting address.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+}
+```
+
+Use `$proxy_add_x_forwarded_for` instead only when nginx itself sits behind another trusted proxy, and list that proxy too.
+
 ## Caddy and broker
 
 Use a dedicated OAuth2 Proxy instance with the generic `oidc` provider and a registered redirect URI `https://app.example.com/oauth2/callback`. For Google use the issuer `https://accounts.google.com`. For a standards-compliant broker use its verified issuer and discovery URL. If evaluating Humux, first confirm it provides discovery and signed ID tokens with stable subject, verified email and nonce checks.

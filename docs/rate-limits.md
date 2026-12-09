@@ -22,6 +22,19 @@ After a successful open, set `app.authorized = bare_rate_limit(limiter)` or inst
 
 The first admitted request opens a fixed window for a key. A full window returns HTTP 429 and a `Retry-After` value in seconds. New keys are rejected when the bounded key table is full. An authentication failure never consumes a verified actor's window.
 
+## Limit sign-in attempts by client address
+
+Before authentication, the only key is the network address. The default key, `bare_request_client_ip()`, is the immediate peer. Behind Caddy or nginx every request comes from the proxy, so one bucket would cover all visitors. List the proxy in the server's `trusted_proxies` option and bare reads the client from `X-Forwarded-For`. [Configure the proxy](deployment.md#client-addresses-behind-a-proxy)
+
+```c
+bare_rate_limiter *sign_in;
+bare_status status = bare_rate_open(&(bare_rate_options){
+    .requests = 10, .window_ms = 60000, .capacity = 4096,
+}, &sign_in);
+```
+
+Attach `bare_rate_limit(sign_in)` as a layer on the sign-in route. A handler that keeps its own counters can call `bare_request_client_ip()` directly.
+
 ## Share a window across same-host processes
 
 The default in-memory mode resets on restart. To share windows, use the migrated SQLite rate ledger. Pass `.shared` and a stable `.bucket` to `bare_rate_open()`, and use identical limits on each process for that bucket. Each shared decision runs a short write transaction.

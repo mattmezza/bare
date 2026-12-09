@@ -10,9 +10,24 @@ Use a session for a signed-in browser and a bearer credential for an API client.
 | --- | --- | --- |
 | Signed-in browser | `BARE_SESSION` | Session cookie |
 | Signed-in browser on a workspace route | `BARE_WORKSPACE_MEMBER` | Session cookie and current membership |
+| Any browser, signed in or not | `BARE_OPTIONAL_SESSION` | Session cookie when present |
 | Script or service | `BARE_API_TOKEN` | `Authorization: Bearer …` |
 
 Start a local session after matching a verified identity to an authorized local account. For provider setup, see [Caddy and the identity broker](deployment.md#caddy-and-broker).
+
+## Serve signed-in and signed-out visitors
+
+A home page often shows a sign-in prompt to a visitor and the dashboard to a member. Declare it with `BARE_OPTIONAL_SESSION` instead of calling your guard from a public handler.
+
+```c
+static bare_response *home(bare_request *request)
+{
+    const app_actor *actor = bare_request_actor(request);
+    return actor ? render_dashboard(request, actor) : bare_redirect(request, "/sign-in");
+}
+```
+
+bare calls the app's `authorize` callback with `BARE_OPTIONAL_SESSION`. When it returns `BARE_UNAUTHENTICATED`, the handler runs with no actor and no CSRF token. Any other error, such as a database outage, stops the request as on a session route. After a successful guard, unsafe methods need the CSRF token and the `.authorized` layer runs, as on `BARE_SESSION`. Responses stay `private, no-store` either way, since the content depends on the cookie.
 
 ## How a session works
 
