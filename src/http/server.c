@@ -59,6 +59,20 @@ struct network_peer {
     size_t upload_size;
 };
 
+/* One allocation per bare_server_publish: the topic, then the payload. */
+typedef struct published {
+    struct published *next;
+    bare_ws_message_type type;
+    size_t topic_length, payload_length;
+    char bytes[];
+} published;
+
+typedef struct {
+    published *head, *tail;
+    unsigned count;
+    size_t bytes;
+} publish_queue;
+
 struct bare_server {
     const bare_app *app;
     bare_server_options options;
@@ -85,6 +99,8 @@ struct bare_server {
     bare_trace *traces;
     size_t trace_count, trace_next;
     network_peer *peers;
+    bare_ws_topics *topics; /* Reactor only. */
+    publish_queue publishing; /* Guarded by mutex. */
     request_work *head, *tail, *inflight;
     unsigned inflight_count;
     ip_address proxies[16];
@@ -570,7 +586,7 @@ static void upgrade_websocket(request_work *work)
     if (full) ++server->metrics.rejected;
     pthread_mutex_unlock(&server->mutex);
     int error = full ? 503 : bare_ws_upgrade(&work->request, work->http, server->origin,
-                                             &work->websocket);
+                                             server->topics, &work->websocket);
     if (error) {
         work->response_code = error;
         simple_reply(work->http, error);
@@ -894,6 +910,60 @@ static void finish_spool(request_work *work, uint64_t now, bool stopping)
     }
 }
 
+bare_status bare_server_publish(bare_server *server, bare_str topic, bare_ws_message_type type, bare_str payload)
+{
+    bare_status status = server ? bare_ws_check_publish(topic, type, payload) : BARE_INVALID;
+    if (status != BARE_OK) return status;
+    size_t size = topic.len + payload.len;
+    published *message = malloc(sizeof(*message) + size);
+    if (!message) return BARE_INTERNAL;
+    *message = (published){.type = type, .topic_length = topic.len, .payload_length = payload.len};
+    memcpy(message->bytes, topic.data, topic.len);
+    if (payload.len) memcpy(message->bytes + topic.len, payload.data, payload.len);
+    pthread_mutex_lock(&server->mutex);
+    publish_queue *queue = &server->publishing;
+    if (server->stopping) status = BARE_CANCELLED;
+    else if (queue->count >= server->options.publish_queue ||
+             size > server->options.publish_bytes - queue->bytes) {
+        status = BARE_BUSY;
+        ++server->metrics.publish_rejects;
+    } else {
+        if (queue->tail) queue->tail->next = message;
+        else {
+            queue->head = message;
+            wake_reactor(server);
+        }
+        queue->tail = message;
+        ++queue->count;
+        queue->bytes += size;
+        ++server->metrics.published;
+    }
+    pthread_mutex_unlock(&server->mutex);
+    if (status != BARE_OK) free(message);
+    return status;
+}
+
+bare_status bare_request_publish(const bare_request *request, bare_str topic, bare_ws_message_type type,
+                                 bare_str payload)
+{
+    if (!request) return BARE_INVALID;
+    return request->server ? bare_server_publish(request->server, topic, type, payload)
+                           : bare_ws_check_publish(topic, type, payload);
+}
+
+/* Delivers before the socket ticks flush, or frees the messages once stopping. */
+static void drain_published(bare_server *server, published *message, bool stopping)
+{
+    while (message) {
+        published *next = message->next;
+        if (!stopping)
+            bare_ws_deliver(server->topics, (bare_str){message->bytes, message->topic_length}, message->type,
+                            (bare_str){message->bytes + message->topic_length, message->payload_length});
+        free(message);
+        message = next;
+    }
+}
+
 static void reactor_tick(evutil_socket_t fd, short events, void *argument)
 {
     (void)events;
@@ -904,7 +974,10 @@ static void reactor_tick(evutil_socket_t fd, short events, void *argument)
     }
     pthread_mutex_lock(&server->mutex);
     bool stopping = server->stopping;
+    published *messages = server->publishing.head;
+    server->publishing = (publish_queue){0};
     pthread_mutex_unlock(&server->mutex);
+    drain_published(server, messages, stopping);
     if (stopping && server->listener) {
         evhttp_del_accept_socket(server->http, server->listener);
         server->listener = NULL;
@@ -992,6 +1065,8 @@ static void *reactor_main(void *argument)
 
 static void release_server(bare_server *server)
 {
+    drain_published(server, server->publishing.head, true);
+    bare_ws_topics_free(server->topics);
     if (server->wake_event) event_free(server->wake_event);
     if (server->timer) event_free(server->timer);
     if (server->http) evhttp_free(server->http);
@@ -1035,10 +1110,13 @@ static bare_status configure(bare_server *server, const bare_server_options *opt
     if (!o->max_response) o->max_response = 1024 * 1024;
     if (!o->upload_bytes) o->upload_bytes = 8 * 1024 * 1024;
     if (!o->upload_slots) o->upload_slots = 4;
+    if (!o->publish_queue) o->publish_queue = 256;
+    if (!o->publish_bytes) o->publish_bytes = 1024 * 1024;
 
     if (o->workers > 128 || o->queue_depth > 4096 || o->max_inflight > 4096 || o->max_connections > 4096 ||
         o->max_websockets > 4096 || o->trace_capacity > 512 ||
         o->upload_slots > 32 || o->upload_bytes > 64 * 1024 * 1024 ||
+        o->publish_queue > 4096 || o->publish_bytes > 64 * 1024 * 1024 ||
         o->max_body > 1024 * 1024 || o->max_headers > 65536 || o->max_response > 1024 * 1024 ||
         o->max_response < 256 || (o->exposure != BARE_LOOPBACK_ONLY && o->exposure != BARE_STANDALONE) ||
         (o->host && (strlen(o->host) >= sizeof(server->host) || !bare_valid_header("Host", o->host))) ||
@@ -1204,6 +1282,8 @@ bare_status bare_server_start(const bare_app *app, const bare_server_options *op
         server->latency = calloc(1, sizeof(*server->latency));
         if (!server->latency) status = BARE_INTERNAL;
     }
+    if (status == BARE_OK && !(server->topics = bare_ws_topics_new(server->options.max_websockets)))
+        status = BARE_INTERNAL;
     if (status == BARE_OK) status = setup_http(server, &address);
     if (status == BARE_OK && (server->options.file_io || server->options.upload_directory)) {
         server->accept_uploads = server->options.upload_directory != NULL;
