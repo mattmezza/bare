@@ -1,5 +1,6 @@
 #include "bare_drivers.h"
 #include "bare_jobs.h"
+#include "bare_webhook.h"
 
 #include <assert.h>
 #include <pthread.h>
@@ -348,6 +349,247 @@ static void worker_cases(void)
     assert(bare_db_close(db) == BARE_OK && !unlink(path));
 }
 
+static bool has_header(const bare_webhook_headers *headers, const char *name, const char *value)
+{
+    for (size_t i = 0; i < headers->count; ++i)
+        if (!strcmp(headers->items[i].name, name)) return !strcmp(headers->items[i].value, value);
+    return false;
+}
+
+static void webhook_signer_cases(void)
+{
+    static const char slack_body[] = "token=xyzz0WbapA4vBCDEFasx0q6G&team_id=T1DC2JH3J&team_domain=testteamnow"
+        "&channel_id=G8PSS9T3V&channel_name=foobar&user_id=U2CERLKJA&user_name=roadrunner"
+        "&command=%2Fwebhook-collect&text=&response_url=https%3A%2F%2Fhooks.slack.com%2Fcommands%2FT1DC2JH3J"
+        "%2F397700885554%2F96rGlfmibIGlgcZRskXaIFfN&trigger_id=398738663015.47445629121.803a0bc887a14d10d2c447fce8b6703c";
+    bare_webhook_headers headers;
+    const bare_webhook_signer slack = {.sign = bare_webhook_sign_slack};
+    assert(bare_webhook_sign(&slack, &(bare_webhook_message){.body = {slack_body, sizeof(slack_body) - 1},
+        .secret = BARE_STR("8f742231b10e8888abcd99yyyzzz85a5"), .timestamp = 1531420618}, &headers) == BARE_OK);
+    assert(headers.count == 2 && !strcmp(headers.items[0].name, "X-Slack-Signature") &&
+           has_header(&headers, "X-Slack-Signature", "v0=a2114d57b48eac39b9ad189dd8316235a7b4a8d21a10bd27519666489c69b503") &&
+           has_header(&headers, "X-Slack-Request-Timestamp", "1531420618"));
+    const bare_webhook_hmac chat = {"X-Chat-Signature", "X-Chat-Delivery"};
+    const bare_webhook_signer hmac = {&chat, bare_webhook_sign_hmac};
+    const bare_webhook_message hi = {.id = BARE_STR("42"), .body = BARE_STR("{\"text\":\"hi\"}"),
+        .secret = BARE_STR("chat-secret"), .timestamp = 1};
+    assert(bare_webhook_sign(&hmac, &hi, &headers) == BARE_OK && headers.count == 2 &&
+           has_header(&headers, "X-Chat-Signature", "sha256=3eed80198bb2bc7e85cd1f898ed91aa64bc5907684be4a91332d4097a86629fc") &&
+           has_header(&headers, "X-Chat-Delivery", "42"));
+    assert(bare_webhook_sign(&hmac, &(bare_webhook_message){.body = hi.body, .secret = hi.secret}, &headers) ==
+           BARE_INVALID && !headers.count);
+    const bare_webhook_signer bare = {.sign = bare_webhook_sign_bare};
+    assert(bare_webhook_sign(&bare, &(bare_webhook_message){.id = BARE_STR("delivery-1"),
+        .topic = BARE_STR("issue.created"), .body = BARE_STR("{\"id\":1}"),
+        .secret = BARE_STR("local-webhook-fixture-only-0123456789"), .timestamp = 1700000000}, &headers) == BARE_OK);
+    assert(headers.count == 4 && has_header(&headers, "Bare-Delivery-Id", "delivery-1") &&
+           has_header(&headers, "Bare-Topic", "issue.created") && has_header(&headers, "Bare-Timestamp", "1700000000") &&
+           has_header(&headers, "Bare-Signature", "v1=547ce1c9c63ccca3892052d36bf1e86bd1a13217ceeb0bcf85aa879f427f8def"));
+    assert(bare_webhook_sign(&bare, &(bare_webhook_message){.id = BARE_STR("a\r\nb"), .topic = BARE_STR("t"),
+        .secret = BARE_STR("k"), .timestamp = 1}, &headers) == BARE_INVALID);
+    assert(bare_webhook_sign(&slack, &(bare_webhook_message){.timestamp = 1}, &headers) == BARE_INVALID);
+    assert(bare_webhook_header_add(&headers, "X-Bad", BARE_STR("a\nb")) == BARE_INVALID);
+    assert(bare_webhook_signature_equal(BARE_STR("v0=abc"), BARE_STR("v0=abc")) &&
+           !bare_webhook_signature_equal(BARE_STR("v0=abc"), BARE_STR("v0=abd")) &&
+           !bare_webhook_signature_equal(BARE_STR("v0=abc"), BARE_STR("v0=ab")));
+    bare_webhook_transport transport;
+    assert(bare_webhook_public_transport(&(bare_webhook_fetch_options){.timeout_ms = 60001}, &transport) ==
+           BARE_INVALID && !transport.post);
+    assert(bare_webhook_public_transport(NULL, &transport) == BARE_OK && transport.post);
+}
+
+typedef struct {
+    char url[64], secret[64];
+    bare_status resolved, sent;
+    int reply, posts;
+    char subscription[65], headers[1024], body[BARE_WEBHOOK_MAX_BODY + 1];
+} hook_fixture;
+
+static bare_status hook_resolve(void *context, bare_tx *tx, bare_str subscription, bare_webhook_target *target)
+{
+    (void)tx;
+    hook_fixture *fixture = context;
+    snprintf(fixture->subscription, sizeof(fixture->subscription), "%.*s", (int)subscription.len, subscription.data);
+    snprintf(target->url, sizeof(target->url), "%s", fixture->url);
+    snprintf(target->secret, sizeof(target->secret), "%s", fixture->secret);
+    target->signer = (bare_webhook_signer){.sign = bare_webhook_sign_slack};
+    return fixture->resolved;
+}
+
+static bare_status hook_post(void *context, const bare_webhook_post *post, int *http_status)
+{
+    hook_fixture *fixture = context;
+    fixture->posts++;
+    size_t used = 0;
+    for (size_t i = 0; i < post->header_count; ++i)
+        used += (size_t)snprintf(fixture->headers + used, sizeof(fixture->headers) - used, "%s: %s\n",
+                                 post->headers[i].name, post->headers[i].value);
+    assert(!strcmp(post->url, fixture->url) && post->body.len < sizeof(fixture->body));
+    memcpy(fixture->body, post->body.data, post->body.len);
+    fixture->body[post->body.len] = 0;
+    *http_status = fixture->sent == BARE_OK ? fixture->reply : 0;
+    return fixture->sent;
+}
+
+typedef struct { const bare_webhook_event *event; } hook_enqueue;
+
+static bare_status hook_enqueue_tx(bare_tx *tx, void *context)
+{
+    return bare_webhook_enqueue(tx, ((hook_enqueue *)context)->event);
+}
+
+static bare_status hook_sql_tx(bare_tx *tx, void *context)
+{
+    return bare_tx_exec(tx, context, NULL, 0, NULL);
+}
+
+typedef struct { char id[65], status[16], kind[32], payload[80]; int64_t attempts, last, delivered_at, size; } hook_row;
+
+static bare_status hook_row_read(const bare_row *row, void *context)
+{
+    hook_row *out = context;
+    bare_str id = bare_row_get(row, 0).bytes, status = bare_row_get(row, 1).bytes;
+    snprintf(out->id, sizeof(out->id), "%.*s", (int)id.len, id.data);
+    snprintf(out->status, sizeof(out->status), "%.*s", (int)status.len, status.data);
+    out->attempts = bare_row_get(row, 2).i64;
+    out->last = bare_row_get(row, 3).i64;
+    out->delivered_at = bare_row_get(row, 4).i64;
+    out->size = bare_row_get(row, 5).i64;
+    bare_str kind = bare_row_get(row, 6).bytes, payload = bare_row_get(row, 7).bytes;
+    snprintf(out->kind, sizeof(out->kind), "%.*s", (int)kind.len, kind.data);
+    snprintf(out->payload, sizeof(out->payload), "%.*s", (int)payload.len, payload.data);
+    return BARE_OK;
+}
+
+static bare_status hook_row_tx(bare_tx *tx, void *context)
+{
+    return bare_tx_query(tx, "SELECT d.id,d.status,d.attempts,d.last_status,coalesce(d.delivered_at,0),"
+        " length(d.body),j.kind,j.payload FROM bare_webhook_deliveries d JOIN bare_jobs j ON j.payload=d.id"
+        " ORDER BY j.id DESC LIMIT 1", NULL, 0, hook_row_read, context);
+}
+
+static hook_row hook_latest(bare_db *db)
+{
+    hook_row row = {0};
+    assert(bare_db_read(db, NULL, hook_row_tx, &row) == BARE_OK);
+    return row;
+}
+
+static bare_status hook_enqueue_event(bare_db *db, const bare_webhook_event *event)
+{
+    return bare_db_write(db, NULL, hook_enqueue_tx, &(hook_enqueue){event});
+}
+
+static void webhook_outbox_cases(void)
+{
+    char path[] = "/tmp/bare-outbox-XXXXXX";
+    int file = mkstemp(path);
+    assert(file >= 0);
+    close(file);
+    FILE *source = fopen("starters/team/migrations/0019_webhook_deliveries.sql", "rb");
+    assert(source);
+    static char schema[4096];
+    schema[fread(schema, 1, sizeof(schema) - 1, source)] = 0;
+    fclose(source);
+    const bare_migration migrations[] = {{.id = "0001_jobs", .sql = "CREATE TABLE bare_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        " kind TEXT NOT NULL, payload TEXT NOT NULL, locale TEXT NOT NULL, available_at INTEGER NOT NULL,"
+        " max_attempts INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,"
+        " lease_until INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending') STRICT"},
+        {.id = "0019_webhook_deliveries", .sql = schema}};
+    bare_db *db;
+    assert(bare_db_open(&(bare_db_options){.path = path}, &db) == BARE_OK);
+    assert(bare_db_migrate(db, migrations, 2, BARE_MIGRATE_APPLY, NULL, NULL) == BARE_OK);
+
+    static char large[BARE_WEBHOOK_MAX_BODY + 2];
+    memset(large, 'a', sizeof(large));
+    memcpy(large, "{\"text\":\"", 9);
+    memcpy(large + 60000 - 2, "\"}", 2);
+    bare_webhook_event event = {.topic = BARE_STR("message.created"), .json = {large, 60000},
+        .subscription = BARE_STR("integration:42"), .reference = BARE_STR("message:7"), .max_attempts = 3};
+    bare_webhook_event bad = event;
+    bad.subscription = BARE_STR("integration 42");
+    assert(hook_enqueue_event(db, &bad) == BARE_INVALID);
+    bad = event;
+    bad.subscription = (bare_str){0};
+    assert(hook_enqueue_event(db, &bad) == BARE_INVALID);
+    bad.reference = (bare_str){0};
+    assert(hook_enqueue_event(db, &bad) == BARE_INVALID);
+    bad = event;
+    memcpy(large + BARE_WEBHOOK_MAX_BODY - 1, "\"}", 2);
+    bad.json = (bare_str){large, BARE_WEBHOOK_MAX_BODY + 1};
+    assert(hook_enqueue_event(db, &bad) == BARE_INVALID);
+    bad.json = BARE_STR("[1]");
+    assert(hook_enqueue_event(db, &bad) == BARE_BAD_INPUT);
+    assert(hook_enqueue_event(db, &event) == BARE_OK);
+    hook_row row = hook_latest(db);
+    assert(!strcmp(row.status, "pending") && !row.attempts && row.size == 60000 &&
+           !strcmp(row.kind, BARE_WEBHOOK_DELIVERY_JOB) && strlen(row.payload) == 64 && !strcmp(row.payload, row.id));
+
+    hook_fixture *fixture = calloc(1, sizeof(*fixture));
+    assert(fixture);
+    snprintf(fixture->url, sizeof(fixture->url), "https://hooks.example.test/42");
+    snprintf(fixture->secret, sizeof(fixture->secret), "rotated-after-enqueue");
+    fixture->sent = BARE_OK;
+    fixture->reply = 503;
+    const bare_webhook_outbox outbox = {.db = db, .context = fixture, .resolve = hook_resolve,
+        .transport = {.context = fixture, .post = hook_post}};
+    assert(bare_db_write(db, NULL, hook_sql_tx, "UPDATE bare_webhook_deliveries SET body='{\"text\":\"edited\"}'"
+        " WHERE reference='message:7' AND status='pending'") == BARE_OK);
+    bare_job job;
+    assert(bare_job_claim(db, 100, 30, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 100) == BARE_IO && fixture->posts == 1);
+    row = hook_latest(db);
+    assert(!strcmp(row.status, "pending") && row.attempts == 1 && row.last == 503);
+    assert(bare_job_fail(db, 100, &job) == BARE_OK);
+    fixture->reply = 204;
+    assert(bare_job_claim(db, 200, 30, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 200) == BARE_OK && fixture->posts == 2);
+    assert(!strcmp(fixture->subscription, "integration:42") && !strcmp(fixture->body, "{\"text\":\"edited\"}"));
+    bare_webhook_headers expected;
+    assert(bare_webhook_sign(&(bare_webhook_signer){.sign = bare_webhook_sign_slack}, &(bare_webhook_message){
+        .body = BARE_STR("{\"text\":\"edited\"}"), .secret = BARE_STR("rotated-after-enqueue"), .timestamp = 200},
+        &expected) == BARE_OK);
+    char line[160];
+    snprintf(line, sizeof(line), "Content-Type: application/json\nX-Slack-Signature: %s\nX-Slack-Request-Timestamp: 200\n",
+             expected.items[0].value);
+    assert(!strcmp(fixture->headers, line));
+    row = hook_latest(db);
+    assert(!strcmp(row.status, "delivered") && row.attempts == 2 && row.last == 204 && row.delivered_at == 200);
+    assert(bare_job_ack(db, 200, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 201) == BARE_OK && fixture->posts == 2);
+
+    event.json = BARE_STR("{\"text\":\"second\"}");
+    event.max_attempts = 1;
+    assert(hook_enqueue_event(db, &event) == BARE_OK);
+    fixture->sent = BARE_IO;
+    assert(bare_job_claim(db, 300, 30, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 300) == BARE_IO && fixture->posts == 3);
+    row = hook_latest(db);
+    assert(!strcmp(row.status, "failed") && row.attempts == 1 && row.last == 0);
+    assert(bare_job_fail(db, 300, &job) == BARE_OK);
+
+    assert(hook_enqueue_event(db, &event) == BARE_OK);
+    fixture->resolved = BARE_NOT_FOUND;
+    assert(bare_job_claim(db, 400, 30, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 400) == BARE_OK && fixture->posts == 3);
+    row = hook_latest(db);
+    assert(!strcmp(row.status, "failed"));
+    assert(bare_job_ack(db, 400, &job) == BARE_OK);
+
+    assert(hook_enqueue_event(db, &event) == BARE_OK);
+    assert(bare_db_write(db, NULL, hook_sql_tx, "DELETE FROM bare_webhook_deliveries WHERE status='pending'") == BARE_OK);
+    assert(bare_job_claim(db, 500, 30, &job) == BARE_OK);
+    assert(bare_webhook_deliver(&outbox, &job, 500) == BARE_OK && fixture->posts == 3);
+    assert(bare_job_ack(db, 500, &job) == BARE_OK);
+
+    assert(hook_enqueue_event(db, &(bare_webhook_event){.topic = BARE_STR("issue.created"),
+        .json = BARE_STR("{\"id\":1}"), .max_attempts = 1}) == BARE_OK);
+    assert(bare_job_claim(db, 600, 30, &job) == BARE_OK && !strcmp(job.kind, BARE_WEBHOOK_JOB));
+    assert(bare_webhook_deliver(&outbox, &job, 600) == BARE_INVALID);
+    free(fixture);
+    assert(bare_db_close(db) == BARE_OK && !unlink(path));
+}
+
 int main(void)
 {
     cache_driver_cases();
@@ -380,6 +622,8 @@ int main(void)
 
     mail_cases();
     worker_cases();
-    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs, mail and workers pass");
+    webhook_signer_cases();
+    webhook_outbox_cases();
+    puts("drivers: cache expiry, bounded loads, concurrent invalidation, atomic and ranged blobs, mail, workers and webhooks pass");
     return 0;
 }
