@@ -9,7 +9,12 @@
 #include <string.h>
 #include <time.h>
 
-enum { SUBJECT_LIMIT = 240, BODY_LIMIT = 64 * 1024 };
+enum {
+    SUBJECT_LIMIT = 240,
+    BODY_LIMIT = 64 * 1024,
+    INLINE_COUNT_LIMIT = 8,
+    INLINE_DATA_LIMIT = 1024 * 1024 + 8 * 1024,
+};
 
 static bool valid_header(bare_str header, size_t limit)
 {
@@ -40,11 +45,43 @@ static bare_status valid_bodies(bare_str text, bare_str html)
     return bare_valid_utf8(text) && bare_valid_utf8(html) ? BARE_OK : BARE_INVALID;
 }
 
+static bool equal_bytes(bare_str left, bare_str right)
+{
+    return left.len == right.len && !memcmp(left.data, right.data, left.len);
+}
+
+static bool inline_image_type(bare_str type)
+{
+    return type.data && (equal_bytes(type, BARE_STR("image/png")) ||
+        equal_bytes(type, BARE_STR("image/jpeg")) || equal_bytes(type, BARE_STR("image/gif")) ||
+        equal_bytes(type, BARE_STR("image/webp")));
+}
+
+static bare_status validate_inline(const bare_mail *mail)
+{
+    if (!mail->inline_count) return BARE_OK;
+    if (mail->inline_count > INLINE_COUNT_LIMIT) return BARE_TOO_LARGE;
+    if (!mail->html.len || !mail->inline_parts) return BARE_INVALID;
+
+    size_t remaining = INLINE_DATA_LIMIT;
+    for (size_t i = 0; i < mail->inline_count; ++i) {
+        const bare_mail_inline *part = &mail->inline_parts[i];
+        if (!bare_mail_address(part->content_id) || !inline_image_type(part->content_type) ||
+            !part->data.data || !part->data.len) return BARE_INVALID;
+        if (part->data.len > remaining) return BARE_TOO_LARGE;
+        remaining -= part->data.len;
+        for (size_t j = 0; j < i; ++j)
+            if (equal_bytes(part->content_id, mail->inline_parts[j].content_id)) return BARE_INVALID;
+    }
+    return BARE_OK;
+}
+
 static bare_status validate(const bare_mail *mail)
 {
     if (!mail || !valid_header(mail->from, 254) || !valid_header(mail->to, 254) ||
         !valid_header(mail->subject, SUBJECT_LIMIT)) return BARE_INVALID;
-    return valid_bodies(mail->body, mail->html);
+    bare_status status = valid_bodies(mail->body, mail->html);
+    return status == BARE_OK ? validate_inline(mail) : status;
 }
 
 static void clear(bare_str value)
@@ -173,6 +210,23 @@ static void line64(message_writer *writer, const unsigned char *bytes, size_t co
     OPENSSL_cleanse(encoded, sizeof(encoded));
 }
 
+static void inline_image(message_writer *writer, const bare_mail_inline *part)
+{
+    emit(writer, BARE_STR("--bare_related\r\n"));
+    header(writer, BARE_STR("Content-Type: "), part->content_type);
+    emit(writer, BARE_STR("Content-ID: <"));
+    emit(writer, part->content_id);
+    emit(writer, BARE_STR(">\r\nContent-Disposition: inline\r\nContent-Transfer-Encoding: base64\r\n\r\n"));
+    const unsigned char *data = (const unsigned char *)part->data.data;
+    size_t remaining = part->data.len;
+    while (remaining && writer->status == BARE_OK) {
+        size_t length = remaining > 57 ? 57 : remaining;
+        line64(writer, data, length);
+        data += length;
+        remaining -= length;
+    }
+}
+
 static void body(message_writer *writer, bare_str type, bare_str value)
 {
     header(writer, BARE_STR("Content-Type: "), type);
@@ -220,7 +274,13 @@ bare_status bare_mail_write(const bare_mail *mail, bare_mail_sink sink, void *co
     body(&writer, BARE_STR("text/plain; charset=UTF-8"), mail->body);
     if (mail->html.len) {
         emit(&writer, BARE_STR("--bare_alt\r\n"));
+        if (mail->inline_count)
+            emit(&writer, BARE_STR("Content-Type: multipart/related; type=\"text/html\"; "
+                "boundary=\"bare_related\"\r\n\r\n--bare_related\r\n"));
         body(&writer, BARE_STR("text/html; charset=UTF-8"), mail->html);
+        for (size_t i = 0; i < mail->inline_count; ++i)
+            inline_image(&writer, &mail->inline_parts[i]);
+        if (mail->inline_count) emit(&writer, BARE_STR("--bare_related--\r\n"));
         emit(&writer, BARE_STR("--bare_alt--\r\n"));
     }
     return writer.status;

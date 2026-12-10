@@ -2,7 +2,15 @@
 #define BARE_MAIL_H
 #include "bare_template.h"
 
-typedef struct { bare_str from, to, subject, body, html; } bare_mail;
+/* An image referenced from the HTML as cid:<content_id>. Supply an unbracketed
+ * addr-spec and a lowercase image/png, image/jpeg, image/gif or image/webp type.
+ * data is a borrowed byte view and can contain NUL or other non-text bytes. */
+typedef struct { bare_str content_id, content_type, data; } bare_mail_inline;
+typedef struct {
+    bare_str from, to, subject, body, html;
+    const bare_mail_inline *inline_parts;
+    size_t inline_count;
+} bare_mail;
 typedef struct {
     void *context;
     bare_status (*send)(void *, const bare_request *, const bare_mail *);
@@ -24,12 +32,16 @@ void bare_mail_content_destroy(bare_mail_content *);
 /* Checks the plain addr-spec subset supported by the SMTP driver. */
 bool bare_mail_address(bare_str);
 /* body is UTF-8 plain text and html is its optional HTML alternative.
+ * Nonempty HTML can have up to eight inline images with unique content IDs
+ * and up to 1 MiB + 8 KiB of image bytes in total. Invalid parts produce
+ * BARE_INVALID and exceeded size or part limits produce BARE_TOO_LARGE.
  * Send is synchronous. The driver uses borrowed views on the caller's thread. */
 bare_status bare_mail_send(const bare_mail_driver *, const bare_request *, const bare_mail *);
 
 typedef bare_status (*bare_mail_sink)(void *, bare_str);
 /* Emit a UTF-8 MIME message for plain addr-spec From and To, with an optional
- * multipart/alternative HTML body. Mail is borrowed for the call. Sink views
+ * multipart/alternative HTML body and inline images grouped with that HTML
+ * in multipart/related. Mail is borrowed for the call. Sink views
  * expire when each callback returns. A sink error can leave partial output. */
 bare_status bare_mail_write(const bare_mail *, bare_mail_sink, void *);
 #endif

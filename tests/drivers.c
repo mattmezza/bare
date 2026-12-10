@@ -95,6 +95,42 @@ static void mail_cases(void)
     message.html.len = 64 * 1024;
     assert(bare_mail_send(&mail, NULL, &message) == BARE_TOO_LARGE && delivered == 1);
     assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_TOO_LARGE && writes == 1);
+
+    message.html = BARE_STR("<b>B</b>");
+    bare_mail_inline parts[] = {
+        {.content_id = BARE_STR("logo@example.test"), .content_type = BARE_STR("image/png"),
+         .data = BARE_STR("\0\xff\n\r\r\n")},
+        {.content_id = BARE_STR("another@example.test"), .content_type = BARE_STR("image/gif"),
+         .data = BARE_STR("GIF89a")},
+    };
+    message.inline_parts = parts;
+    message.inline_count = 2;
+    assert(bare_mail_send(&mail, NULL, &message) == BARE_OK && delivered == 2);
+
+    message.inline_count = 9;
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_TOO_LARGE && writes == 1);
+    message.inline_count = 2;
+
+    parts[1].content_id = parts[0].content_id;
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    parts[1].content_id = BARE_STR("another@example.test");
+
+    parts[0].content_id = BARE_STR("logo@example.test>\r\nX-Extra: yes");
+    assert(bare_mail_send(&mail, NULL, &message) == BARE_INVALID && delivered == 2);
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    parts[0].content_id = BARE_STR("logo@example.test");
+
+    parts[0].content_type = BARE_STR("image/png\r\nX-Extra: yes");
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    parts[0].content_type = BARE_STR("image/svg+xml");
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    parts[0].content_type = BARE_STR("image/png");
+
+    message.html = (bare_str){0};
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
+    message.html = BARE_STR("<b>B</b>");
+    message.inline_parts = NULL;
+    assert(bare_mail_write(&message, fail_mail_write, &writes) == BARE_INVALID && writes == 1);
 }
 
 /* Asserts the buffer holds exactly the expected markup, then frees it. */

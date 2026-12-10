@@ -24,7 +24,7 @@ bare_mail_content content;
 bare_status status = bare_mail_render(view, fields, 1, &content);
 if (status != BARE_OK) return status;
 
-const bare_mail mail = {
+bare_mail mail = {
     .from = sender,
     .to = recipient,
     .subject = content.subject,
@@ -39,6 +39,25 @@ return status;
 The renderer substitutes text directly into the subject and plain body and escapes it in HTML text and quoted attributes. Unknown fields and raw markup fail rendering. Build links from an application-validated origin and known paths. Render and deliver on the worker after the business transaction has committed. Capture and SMTP share the same MIME writer. Message bodies have a combined 64 KiB limit and subjects have a 240-byte limit.
 
 [Mail API](../include/bare_mail.h) · [Worker test and capture fixture](../tools/mail_smoke.py)
+
+## Embed an image in HTML email
+
+Reference an image in the HTML with a CID URL, for example `<img src="cid:logo@example.test" alt="Example">`. At delivery time, supply the bytes alongside the rendered message.
+
+```c
+const bare_mail_inline image = {
+    .content_id = BARE_STR("logo@example.test"),
+    .content_type = BARE_STR("image/png"),
+    .data = logo_bytes,
+};
+mail.inline_parts = &image;
+mail.inline_count = 1;
+status = bare_mail_send(driver, NULL, &mail);
+```
+
+Here `mail` is a writable `bare_mail` and `logo_bytes` is a `bare_str` containing the original binary data. Keep both the image descriptor and bytes alive until the synchronous send returns. Use an unbracketed, unique email-style content ID and one of `image/png`, `image/jpeg`, `image/gif`, or `image/webp`. A message can carry up to eight images with a combined size of 1 MiB plus 8 KiB before base64 encoding.
+
+The MIME message places plain text first and groups HTML and its images in a multipart alternative. Keep instructions and links in the plain text for readers whose email client blocks images.
 
 ## Preview without sending
 

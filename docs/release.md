@@ -1,5 +1,9 @@
 # bare release notes
 
+## 0.9.6
+
+Email can embed PNG, JPEG, GIF, and WebP images referenced by content ID. Set `inline_parts` and `inline_count` on `bare_mail` to send images with the HTML alternative. The MIME writer preserves the original bytes and keeps the plain-text version available. [Inline images](email.md#embed-an-image-in-html-email)
+
 ## 0.9.5
 
 Use `.private_revalidate` on file and blob replies with a strong ETag to allow browser-private caching with authorization on each revalidation. Existing protected responses keep their no-store policy. Remote blob replies can answer a matching validator without fetching the stored bytes. [File replies](connections.md#send-a-download)

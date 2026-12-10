@@ -356,6 +356,25 @@ def probe_drivers(probe, cert, key):
         message = BytesParser(policy=policy.strict).parsebytes(MailFixture.delivered)
         assert message["Subject"] == "bare driver fixture"
         assert message.get_content_type() == "text/plain" and "mail fixture content" in message.get_content()
+        subprocess.run([probe, "smtp-inline"], env=environment, check=True, timeout=8)
+        assert len(MailFixture.delivered) < 1500 * 1024
+        assert all(len(line) <= 100 for line in MailFixture.delivered.splitlines())
+        message = BytesParser(policy=policy.strict).parsebytes(MailFixture.delivered)
+        assert message.get_content_type() == "multipart/alternative"
+        plain, related = list(message.iter_parts())
+        assert plain.get_content_type() == "text/plain" and "mail fixture content" in plain.get_content()
+        assert related.get_content_type() == "multipart/related"
+        assert related.get_param("type") == "text/html"
+        html, logo, banner = list(related.iter_parts())
+        assert html.get_content_type() == "text/html"
+        assert 'src="cid:logo@example.test"' in html.get_content()
+        assert 'src="cid:banner@example.test"' in html.get_content()
+        for part, name, mime, length in ((logo, "logo", "image/png", 1024 * 1024),
+                                         (banner, "banner", "image/jpeg", 8 * 1024)):
+            assert part.get_content_type() == mime
+            assert part["Content-ID"] == f"<{name}@example.test>"
+            assert part.get_content_disposition() == "inline"
+            assert part.get_payload(decode=True) == bytes(range(256)) * (length // 256)
     finally:
         for server in (web, mail):
             server.shutdown()

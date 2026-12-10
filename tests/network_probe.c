@@ -55,7 +55,7 @@ static bare_status s3(void)
     return status;
 }
 
-static bare_status smtp(void)
+static bare_status smtp(bool inline_images)
 {
     const bare_curl_endpoint options = {.endpoint = getenv("BARE_TEST_SMTP"),
         .username = getenv("BARE_TEST_USER"), .password = getenv("BARE_TEST_PASSWORD"),
@@ -66,8 +66,32 @@ static bare_status smtp(void)
     const char *from = getenv("BARE_TEST_FROM");
     const char *to = getenv("BARE_TEST_TO");
     if (!from || !to) return BARE_INVALID;
-    return bare_mail_send(&driver, NULL, &(bare_mail){.from = {from, strlen(from)}, .to = {to, strlen(to)},
-        .subject = BARE_STR("bare driver fixture"), .body = BARE_STR("mail fixture content\n")});
+    bare_mail message = {.from = {from, strlen(from)}, .to = {to, strlen(to)},
+        .subject = BARE_STR("bare driver fixture"), .body = BARE_STR("mail fixture content\n")};
+    if (!inline_images) return bare_mail_send(&driver, NULL, &message);
+
+    const size_t primary_size = 1024 * 1024, small_size = 8 * 1024;
+    unsigned char *bytes = malloc(primary_size + small_size + 1);
+    if (!bytes) return BARE_INTERNAL;
+    for (size_t i = 0; i < primary_size + small_size + 1; ++i) bytes[i] = (unsigned char)i;
+    bare_mail_inline parts[] = {
+        {.content_id = BARE_STR("logo@example.test"), .content_type = BARE_STR("image/png"),
+         .data = {(const char *)bytes, primary_size}},
+        {.content_id = BARE_STR("banner@example.test"), .content_type = BARE_STR("image/jpeg"),
+         .data = {(const char *)bytes + primary_size, small_size + 1}},
+    };
+    message.html = BARE_STR("<img src=\"cid:logo@example.test\"><img src=\"cid:banner@example.test\">");
+    message.inline_parts = parts;
+    message.inline_count = 2;
+    status = driver.send(driver.context, NULL, &message);
+    if (status == BARE_TOO_LARGE) {
+        parts[1].data.len = small_size;
+        status = bare_mail_send(&driver, NULL, &message);
+    } else {
+        status = BARE_CONFLICT;
+    }
+    free(bytes);
+    return status;
 }
 
 static bare_status http(void)
@@ -206,7 +230,8 @@ static bare_status webhook(void)
 int main(int argc, char **argv)
 {
     if (argc != 2 || curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 2;
-    bare_status status = !strcmp(argv[1], "s3") ? s3() : !strcmp(argv[1], "smtp") ? smtp() :
+    bare_status status = !strcmp(argv[1], "s3") ? s3() : !strcmp(argv[1], "smtp") ? smtp(false) :
+        !strcmp(argv[1], "smtp-inline") ? smtp(true) :
         !strcmp(argv[1], "http") ? http() : !strcmp(argv[1], "public") ? public_fetch() :
         !strcmp(argv[1], "webhook") ? webhook() : BARE_INVALID;
     curl_global_cleanup();
