@@ -5,7 +5,7 @@ description: Build and maintain bare C applications using the bare CLI, typed co
 
 # bare
 
-Framework version `0.8.1`.
+Framework version `0.9.0`.
 
 ```sh
 bare new fieldnotes
