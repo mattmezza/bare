@@ -2,7 +2,7 @@
 set -euo pipefail
 framework=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 
-if [[ ${1:-} == http || ${1:-} == public || ${1:-} == s3 || ${1:-} == smtp || ${1:-} == webhook ]]; then
+if [[ ${1:-} == http || ${1:-} == public || ${1:-} == s3 || ${1:-} == smtp || ${1:-} == smtp-inline || ${1:-} == webhook ]]; then
     certificates=()
     if [[ -n ${BARE_TEST_CA:-} ]]; then
         certificates=(--mount "type=bind,src=$BARE_TEST_CA,dst=/ca.pem,readonly" -e BARE_TEST_CA=/ca.pem)

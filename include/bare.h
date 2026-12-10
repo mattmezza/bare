@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BARE_VERSION "0.9.6"
+#define BARE_VERSION "0.9.7"
 
 typedef struct bare_request bare_request;
 typedef struct bare_response bare_response;

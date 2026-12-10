@@ -1,8 +1,10 @@
 # bare release notes
 
-## 0.9.6
+## 0.9.7
 
 Email can embed PNG, JPEG, GIF, and WebP images referenced by content ID. Set `inline_parts` and `inline_count` on `bare_mail` to send images with the HTML alternative. The MIME writer preserves the original bytes and keeps the plain-text version available. [Inline images](email.md#embed-an-image-in-html-email)
+
+The 0.9.6 tag includes the same mail API. Its scratch-image test launcher did not recognize the new SMTP probe mode, so its release archives were never published.
 
 ## 0.9.5
 
