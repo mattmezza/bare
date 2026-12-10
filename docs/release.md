@@ -1,5 +1,9 @@
 # bare release notes
 
+## 0.9.8
+
+Independent embedded servers can run concurrently without racing on libevent’s debug-mode startup flag. The vendored patch preserves the libevent debug-mode API and its initialization rules. [libevent issue #777](https://github.com/libevent/libevent/issues/777) · [Upstream fix](https://github.com/libevent/libevent/pull/1839)
+
 ## 0.9.7
 
 Email can embed PNG, JPEG, GIF, and WebP images referenced by content ID. Set `inline_parts` and `inline_count` on `bare_mail` to send images with the HTML alternative. The MIME writer preserves the original bytes and keeps the plain-text version available. [Inline images](email.md#embed-an-image-in-html-email)

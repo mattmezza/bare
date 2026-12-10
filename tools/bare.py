@@ -16,7 +16,7 @@ import urllib.request
 
 FILE = Path(__file__).resolve()
 ROOT = FILE.parents[1]
-VERSION = "0.9.7"
+VERSION = "0.9.8"
 STARTERS = {
     "minimal": "a small C server and a route test (default)",
     "rest-api": "typed JSON, bearer authentication, SQLite, and OpenAPI",

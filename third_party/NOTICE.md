@@ -4,7 +4,7 @@ The [source lock](versions.json) records archive URLs, versions and SHA-256 hash
 
 | Component | Configuration |
 | --- | --- |
-| libevent 2.1.13-stable | Static core and HTTP/1.1. Small adapter patches provide [connection admission](libevent-connection-hook.patch), [per-route body policy](libevent-request-policy.patch) and [transport ownership after upgrade](libevent-upgrade.patch). |
+| libevent 2.1.13-stable | Static core and HTTP/1.1. Small adapter patches provide [connection admission](libevent-connection-hook.patch), [per-route body policy](libevent-request-policy.patch) and [transport ownership after upgrade](libevent-upgrade.patch). [The debug-mode patch](libevent-debug-mode-race.patch) addresses [libevent issue #777](https://github.com/libevent/libevent/issues/777) in Bare’s independent reactors. |
 | wslay 1.1.1 | Static server-side WebSocket framing with bounded message assembly and output managed by bare. The [compatibility patch](wslay-compat.patch) adds explicit C prototypes and accepts registered peer close codes 1012–1014. |
 | SQLite 3.54.1 | Amalgamation, multi-thread mode, built-in FTS5, dynamic extension loading and double-quoted string literals disabled, WAL with FULL synchronization. |
 | yyjson 0.12.0 | Native C archive, scalar-only typed inputs with a 64 KiB bound. |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned libevent archive with bare's incoming-connection hook."""
+"""Build the pinned libevent archive with bare's adapter patches."""
 import argparse
 import json
 import os
@@ -29,7 +29,13 @@ def main():
     with tarfile.open(cache / lock["sha256"]) as archive:
         archive.extractall(args.output, filter="data")
     (args.output / f"libevent-release-{lock['version']}").rename(source)
-    for patch in ("libevent-connection-hook.patch", "libevent-upgrade.patch", "libevent-request-policy.patch"):
+    patches = (
+        "libevent-connection-hook.patch",
+        "libevent-upgrade.patch",
+        "libevent-request-policy.patch",
+        "libevent-debug-mode-race.patch",
+    )
+    for patch in patches:
         with (ROOT / "third_party" / patch).open("rb") as contents:
             subprocess.run(["patch", "-p1"], cwd=source, stdin=contents, check=True)
     target = os.environ.get("BARE_EVENT_TARGET_ARCH")

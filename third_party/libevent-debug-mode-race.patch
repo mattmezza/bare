@@ -1,0 +1,87 @@
+Fix the libevent #777 debug-mode flag race on independent event bases.
+Upstream PR #1839 (d9e8653ecdff) locks the first write, but EVLOCK is inactive
+with Bare's EVENT__DISABLE_THREAD_SUPPORT build. Use C11 atomic accesses
+for this flag while preserving the public debug-mode contract.
+
+--- a/event.c
++++ b/event.c
+@@ -49,6 +49,7 @@
+ #include <ctype.h>
+ #include <errno.h>
+ #include <signal.h>
++#include <stdatomic.h>
+ #include <string.h>
+ #include <time.h>
+ #include <limits.h>
+@@ -220,7 +221,16 @@
+ #endif
+ 
+ /* Set if it's too late to enable event_debug_mode. */
+-static int event_debug_mode_too_late = 0;
++static atomic_int event_debug_mode_too_late = 0;
++
++static inline void
++event_debug_mode_too_late_set(void)
++{
++	/* This monotonic flag does not publish any other state. */
++	if (!atomic_load_explicit(&event_debug_mode_too_late, memory_order_relaxed))
++		atomic_store_explicit(&event_debug_mode_too_late, 1, memory_order_relaxed);
++}
++
+ #ifndef EVENT__DISABLE_THREAD_SUPPORT
+ static void *event_debug_map_lock_ = NULL;
+ #endif
+@@ -257,7 +267,7 @@
+ 	EVLOCK_UNLOCK(event_debug_map_lock_, 0);
+ 
+ out:
+-	event_debug_mode_too_late = 1;
++	event_debug_mode_too_late_set();
+ }
+ /* record that ev is no longer setup */
+ static void event_debug_note_teardown_(const struct event *ev)
+@@ -275,7 +285,7 @@
+ 	EVLOCK_UNLOCK(event_debug_map_lock_, 0);
+ 
+ out:
+-	event_debug_mode_too_late = 1;
++	event_debug_mode_too_late_set();
+ }
+ /* Macro: record that ev is now added */
+ static void event_debug_note_add_(const struct event *ev)
+@@ -301,7 +311,7 @@
+ 	EVLOCK_UNLOCK(event_debug_map_lock_, 0);
+ 
+ out:
+-	event_debug_mode_too_late = 1;
++	event_debug_mode_too_late_set();
+ }
+ /* record that ev is no longer added */
+ static void event_debug_note_del_(const struct event *ev)
+@@ -327,7 +337,7 @@
+ 	EVLOCK_UNLOCK(event_debug_map_lock_, 0);
+ 
+ out:
+-	event_debug_mode_too_late = 1;
++	event_debug_mode_too_late_set();
+ }
+ /* assert that ev is setup (i.e., okay to add or inspect) */
+ static void event_debug_assert_is_setup_(const struct event *ev)
+@@ -572,7 +582,7 @@
+ #ifndef EVENT__DISABLE_DEBUG_MODE
+ 	if (event_debug_mode_on_)
+ 		event_errx(1, "%s was called twice!", __func__);
+-	if (event_debug_mode_too_late)
++	if (atomic_load_explicit(&event_debug_mode_too_late, memory_order_relaxed))
+ 		event_errx(1, "%s must be called *before* creating any events "
+ 		    "or event_bases",__func__);
+ 
+@@ -609,7 +619,7 @@
+ 	int should_check_environment;
+ 
+ #ifndef EVENT__DISABLE_DEBUG_MODE
+-	event_debug_mode_too_late = 1;
++	event_debug_mode_too_late_set();
+ #endif
+ 
+ 	if ((base = mm_calloc(1, sizeof(struct event_base))) == NULL) {
