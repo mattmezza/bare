@@ -1,5 +1,9 @@
 # bare release notes
 
+## 0.9.1
+
+This release carries everything listed for 0.9.0 below. The 0.9.0 tag was never published because its release smoke tests did not forward the webhook probe and collided with migration `0019_webhook_deliveries`. 0.9.1 fixes the tests and changes no library code.
+
 ## 0.9.0
 
 A request can share one SQLite transaction between its guard, middleware and handler with `bare_request_tx()`. It commits when the response status is below 400 and rolls back otherwise, before anything is sent, and a failed commit replaces the response with the matching error. `bare_tx_i64()`, `bare_tx_text()`, `bare_tx_row()` and `bare_tx_json()` read one value, one row or a JSON array, and `bare_tx_last_insert_id()` and `bare_tx_changes()` report the latest insert and change count. `bare_tx_sqlite()` exposes the connection for SQLite APIs bare doesn't wrap, such as FTS5 or incremental blobs. bare denies transaction control through it, and read transactions reject writes made through it. `bare_db_options.committed` runs after each successful write commit, and `memory_temp` keeps temporary tables and sorts in memory. [Request transactions](storage.md#share-one-transaction-across-a-request)
@@ -145,12 +149,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.9.0 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.9.1 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.9.0 -f publish=false
+gh workflow run release.yml -f tag=v0.9.1 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)
