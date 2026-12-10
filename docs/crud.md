@@ -33,7 +33,7 @@ Members can list and create labels in their own workspace and read labels create
 Choose the next unused migration number. This walkthrough uses `0019`.
 
 ```sh
-cp features/issue_label/create.sql.draft migrations/0019_issue_label.sql
+cp features/issue_label/create.sql.draft migrations/0020_issue_label.sql
 printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
 bare test
 ./build/app migrate plan

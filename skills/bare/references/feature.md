@@ -19,7 +19,7 @@ For a redirect to a registered route, give the destination a `.name` and use `ba
 Generate an editable workspace resource with `bare generate crud issue_label --field title:text:80 --field rank:i64 --field active:bool`. Review the generated policy and drafts. For a fresh project, run:
 
 ```sh
-cp features/issue_label/create.sql.draft migrations/0019_issue_label.sql
+cp features/issue_label/create.sql.draft migrations/0020_issue_label.sql
 printf '#include "issue_label/routes.inc"\n' >> features/routes.inc
 bare test
 python3 features/issue_label/test.py build/app
