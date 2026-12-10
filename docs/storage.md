@@ -46,6 +46,8 @@ Call `bare_db_write(db, request, complete_task, &task)` after applying your serv
 
 Use a small connection pool sized for the workers that access it. Adjust `bare_db_options.cache_kib` to tune the suggested page-cache size per connection. Use your query mix to measure the tradeoff. [Performance and memory](performance.md)
 
+Set `bare_db_options.memory_temp` when the host has no writable temporary directory, such as a read-only container, so temporary tables and large sorts stay in memory. A single SQL value is limited to 4 MiB. Read larger legacy blobs incrementally with `sqlite3_blob_open` on the handle from `bare_tx_sqlite`.
+
 ## Share one transaction across a request
 
 When the guard and the handler both need the database, ask for the request's transaction with `bare_request_tx()`. In this example, `app_db` is the handle the app opened at startup. The first call begins it, and every later call in the same request gets the same transaction and connection. Read helpers return one value, one row or a JSON array without a row callback.

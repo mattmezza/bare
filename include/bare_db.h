@@ -19,6 +19,9 @@ typedef struct {
      * short: wake a publisher, do not run SQL on this handle from it. */
     void (*committed)(void *context);
     void *commit_context;
+    /* Keep temporary tables, indexes and large sorts in memory instead of
+     * temporary files, for hosts without a writable temporary directory. */
+    bool memory_temp;
 } bare_db_options;
 
 typedef enum { BARE_NULL, BARE_I64, BARE_TEXT, BARE_BLOB } bare_value_type;

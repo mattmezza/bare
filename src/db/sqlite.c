@@ -218,6 +218,8 @@ bare_status bare_db_open(const bare_db_options *options, bare_db **out)
             NULL, NULL, NULL);
         if (rc == SQLITE_OK && options->cache_kib)
             rc = sqlite3_exec(conn->sql, page_cache, NULL, NULL, NULL);
+        if (rc == SQLITE_OK && options->memory_temp)
+            rc = sqlite3_exec(conn->sql, "PRAGMA temp_store=MEMORY", NULL, NULL, NULL);
         if (rc != SQLITE_OK) {
             bare_db_close(db);
             return result(rc);

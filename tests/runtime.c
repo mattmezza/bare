@@ -915,6 +915,31 @@ static bare_status add_note(bare_tx *tx, void *argument)
     return bare_tx_exec(tx, "INSERT INTO notes(title) VALUES ('callback')", NULL, 0, NULL);
 }
 
+static void db_memory_temp(void)
+{
+    char directory[] = "build/bare-temp-XXXXXX";
+    assert(mkdtemp(directory));
+    char path[128];
+    snprintf(path, sizeof(path), "%s/database", directory);
+    bare_db *db;
+    assert(bare_db_open(&(bare_db_options){.path = path, .connections = 1, .memory_temp = true}, &db) == BARE_OK);
+    bare_tx *tx;
+    assert(bare_tx_begin_write(db, NULL, &tx) == BARE_OK);
+    assert(bare_tx_exec(tx, "CREATE TEMP TABLE scratch(n INTEGER)", NULL, 0, NULL) == BARE_OK);
+    assert(bare_tx_exec(tx, "INSERT INTO scratch VALUES (1), (2)", NULL, 0, NULL) == BARE_OK);
+    int64_t total = 0;
+    assert(bare_tx_i64(tx, "SELECT sum(n) FROM scratch", NULL, 0, &total) == BARE_OK && total == 3);
+    bare_tx_rollback(tx);
+    assert(bare_db_close(db) == BARE_OK);
+    char file[160];
+    unlink(path);
+    snprintf(file, sizeof(file), "%s-wal", path);
+    unlink(file);
+    snprintf(file, sizeof(file), "%s-shm", path);
+    unlink(file);
+    assert(!rmdir(directory));
+}
+
 static void db_helpers(void)
 {
     char directory[] = "build/bare-helpers-XXXXXX";
@@ -1395,6 +1420,7 @@ int main(void)
     assets();
     shared_writers();
     db_helpers();
+    db_memory_temp();
     request_transactions();
     session_store();
     session_write_protection();
