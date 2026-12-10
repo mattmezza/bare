@@ -32,11 +32,15 @@ typedef struct {
     const char *content_type; /* Defaults to application/octet-stream. */
     const char *attachment;   /* Optional display filename, never a filesystem path. */
     const char *etag;         /* Optional quoted strong ETag supplied by the app. */
+    bool private_revalidate;  /* Allow private caching only with a validator and reauthorization on every use. */
 } bare_file_options;
 
 /* Consumes a readable regular file descriptor on every return path. Call on a
  * request worker after authorization. Supports HEAD, one byte range, If-Range
- * and matching If-None-Match. Keep the inode contents immutable during send. */
+ * and matching If-None-Match. Keep the inode contents immutable during send.
+ * With .private_revalidate and an ETag, successful replies use Cache-Control
+ * "private, no-cache" and vary on Cookie and Authorization. Check access and
+ * select the authorized representation before calling, even on a cache hit. */
 bare_response *bare_file_reply(bare_request *, int fd, const bare_file_options *);
 
 #define BARE_ASSET_MAX ((size_t)16 * 1024 * 1024)
@@ -72,6 +76,7 @@ typedef struct {
     const char *attachment;
     const char *etag;
     size_t max_window;        /* Most bytes fetched for one range. Defaults to 1 MiB. */
+    bool private_revalidate;  /* As in bare_file_options. */
 } bare_blob_reply_options;
 
 /* Reply with a stored object on a request worker after authorization, with

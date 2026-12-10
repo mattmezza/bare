@@ -116,6 +116,8 @@ static bare_status disposition(bare_response *response, const char *name)
     return bare_response_header(response, "Content-Disposition", encoded);
 }
 
+static bool none_match(bare_str header, const char *tag);
+
 /* Choose 200, 206, 304 or 416 for a representation of size bytes and add the
  * shared headers. A 206 sends at most window bytes from the requested start.
  * On 200 and 206, offset and length name the bytes to send. */
@@ -134,7 +136,7 @@ static bare_response *plan_reply(bare_request *request, size_t size, size_t wind
     char content_range[96] = {0};
     *offset = 0;
     *length = size;
-    if (equal(match, "*") || equal(match, etag)) code = 304;
+    if (etag ? none_match(match, etag) : equal(match, "*")) code = 304;
     else if (requested.data && (!if_range.data || equal(if_range, etag))) {
         if (range(requested, size, offset, length)) {
             code = 206;
@@ -152,6 +154,7 @@ static bare_response *plan_reply(bare_request *request, size_t size, size_t wind
         (*content_range && bare_response_header(response, "Content-Range", content_range) != BARE_OK))
         return bare_error(request, BARE_INTERNAL);
     bare_status status = disposition(response, options ? options->attachment : NULL);
+    response->private_revalidate = etag && options->private_revalidate && code != 416;
     return status == BARE_OK ? response : bare_error(request, status);
 }
 
@@ -289,7 +292,8 @@ bare_response *bare_blob_reply(bare_request *request, const bare_blob_driver *dr
                                const bare_blob_reply_options *options)
 {
     if (!driver || !options) return bare_error(request, BARE_INVALID);
-    const bare_file_options file_options = {options->content_type, options->attachment, options->etag};
+    const bare_file_options file_options = {.content_type = options->content_type, .attachment = options->attachment,
+        .etag = options->etag, .private_revalidate = options->private_revalidate};
     bare_local_blobs *local = bare_blob_local(driver);
     if (local) {
         int fd;

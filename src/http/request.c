@@ -458,7 +458,7 @@ bare_status bare_response_header(bare_response *response, const char *name, cons
         !strcasecmp(name, "Connection") || !strcasecmp(name, "Content-Type") ||
         !strcasecmp(name, "X-Request-Id") ||
         (!strcasecmp(name, "Cache-Control") &&
-         (response->request->actor ||
+         (response->private_revalidate || response->request->actor ||
           (response->request->route && response->request->route->access != BARE_PUBLIC)))) {
         return BARE_INVALID;
     }

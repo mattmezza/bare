@@ -28,18 +28,18 @@ Download the Linux bundle for the target machine. These musl builds include SQLi
 
 | Download | Use it for |
 | --- | --- |
-| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.9.4/bare-0.9.4-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
-| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.9.4/bare-0.9.4-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
-| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.9.4/bare-0.9.4-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
-| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.9.4/bare-0.9.4-source.tar.gz) | The complete tagged framework source |
-| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.9.4/SHA256SUMS) | Verify the downloaded archives |
+| [Linux amd64](https://github.com/mattmezza/bare/releases/download/v0.9.5/bare-0.9.5-linux-amd64.tar.gz) | x86-64 hosts, with HTTPS termination at Caddy |
+| [Linux arm64](https://github.com/mattmezza/bare/releases/download/v0.9.5/bare-0.9.5-linux-arm64.tar.gz) | AArch64 hosts, with HTTPS termination at Caddy |
+| [Linux amd64 with TLS and network drivers](https://github.com/mattmezza/bare/releases/download/v0.9.5/bare-0.9.5-linux-amd64-network.tar.gz) | Direct HTTPS and optional HTTPS/S3 and SMTP drivers |
+| [Source archive](https://github.com/mattmezza/bare/releases/download/v0.9.5/bare-0.9.5-source.tar.gz) | The complete tagged framework source |
+| [SHA256SUMS](https://github.com/mattmezza/bare/releases/download/v0.9.5/SHA256SUMS) | Verify the downloaded archives |
 
 After downloading the matching archive and `SHA256SUMS`, check the selected file. These commands use amd64.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf bare-0.9.4-linux-amd64.tar.gz
-cd bare-0.9.4-linux-amd64
+tar -xzf bare-0.9.5-linux-amd64.tar.gz
+cd bare-0.9.5-linux-amd64
 
 install -d -m 700 data
 export BARE_DB="$PWD/data/demo.db"

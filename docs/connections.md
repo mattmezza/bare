@@ -27,7 +27,9 @@ The parser uses an 8 KiB scratch window and stores offsets into the existing bod
 
 ## Send a download
 
-Enable `.file_io` and open a regular file after checking workspace and resource access. Pass the descriptor to `bare_file_reply`. It consumes the descriptor on success and failure. Downloads support HEAD, a single byte range, `If-Range` and exact `If-None-Match` when the handler supplies an ETag. Keep the contents immutable while a response is active. Pass a safe attachment display name and serve user-provided content as `application/octet-stream` by default.
+Enable `.file_io` and open a regular file after checking workspace and resource access. Pass the descriptor to `bare_file_reply`. It consumes the descriptor on success and failure. Downloads support HEAD, a single byte range, `If-Range` and `If-None-Match` when the handler supplies an ETag. Keep the contents immutable while a response is active. Pass a safe attachment display name and serve user-provided content as `application/octet-stream` by default.
+
+Set `.private_revalidate = true` with an ETag on a file or blob reply to let the browser reuse bytes after revalidation. The reply sends `Cache-Control: private, no-cache` and varies on `Cookie` and `Authorization`. Check the actor’s current access and select the representation before calling the reply helper, including when the client sends `If-None-Match`. Use a different strong ETag when the bytes change.
 
 Disk reads and writes use a separate server thread. Connection, deadline and buffer limits still apply. See the public [file API](../include/bare_files.h) and the real-socket tests. [Runtime tests](../tests/runtime.c)
 

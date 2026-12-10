@@ -650,6 +650,7 @@ static void file_transport(void)
 
 static bool socket_policy(bare_request *, char *, size_t, void *);
 static bare_response *framed_page(bare_request *);
+static bare_status csrf_guard(bare_request *, bare_access);
 static atomic_uint blob_fetches;
 
 static bare_status alphabet_get_range(void *context, const bare_request *request, bare_str key,
@@ -669,13 +670,25 @@ static bare_status alphabet_get(void *context, const bare_request *request, bare
     return alphabet_get_range(context, request, key, 0, 0, sink, output);
 }
 
-static bare_response *download_blob(bare_request *request)
+static bare_response *reply_with_blob(bare_request *request, bool revalidate)
 {
     const bare_blob_driver *driver = bare_request_app_context(request);
     bare_str size = bare_request_param(request, "size");
     const bare_blob_reply_options options = {.size = strtoul(size.data, NULL, 10), .etag = "\"v1\"",
-        .content_type = "text/plain", .max_window = 4};
+        .content_type = "text/plain", .max_window = 4, .private_revalidate = revalidate};
     return bare_blob_reply(request, driver, BARE_STR("letters"), &options);
+}
+
+static bare_response *download_blob(bare_request *request)
+{
+    return reply_with_blob(request, false);
+}
+
+static bare_response *download_private_blob(bare_request *request)
+{
+    bare_response *response = reply_with_blob(request, true);
+    assert(bare_response_header(response, "Cache-Control", "public, max-age=3600") == BARE_INVALID);
+    return response;
 }
 
 static void reply_contains(const char *address, const char *method, const char *target,
@@ -702,8 +715,9 @@ static void blob_transport(void)
         .max_bytes = 64};
     const bare_route routes[] = {
         {.method = BARE_GET, .path = "/blob/{size}", .access = BARE_PUBLIC, .handler = download_blob},
+        {.method = BARE_GET, .path = "/private/{size}", .access = BARE_SESSION, .handler = download_private_blob},
     };
-    const bare_app app = {.routes = routes, .route_count = 1, .context = &remote};
+    const bare_app app = {.routes = routes, .route_count = 2, .authorize = csrf_guard, .context = &remote};
     bare_server *server;
     assert(bare_server_start(&app, &(bare_server_options){.upload_directory = directory}, &server) == BARE_OK);
     const char *address = bare_server_address(server);
@@ -717,10 +731,17 @@ static void blob_transport(void)
     reply_contains(address, "GET", "/blob/25", "", " 500 ", NULL);
     assert(atomic_load(&blob_fetches) == 6);
     reply_contains(address, "GET", "/blob/26", "Range: bytes=26-\r\n", " 416 ", "Content-Range: bytes */26");
-    reply_contains(address, "GET", "/blob/26", "If-None-Match: \"v1\"\r\n", " 304 ", NULL);
+    reply_contains(address, "GET", "/blob/26", "If-None-Match: \"v1\"\r\n", " 304 ", "Cache-Control: private, no-store");
     reply_contains(address, "HEAD", "/blob/26", "", " 200 ", "Content-Length: 26\r\n");
     reply_contains(address, "HEAD", "/blob/26", "Range: bytes=0-\r\n", " 206 ", "Content-Length: 4\r\n");
+    reply_contains(address, "GET", "/private/26", "If-None-Match: \"v1\"\r\n", " 401 ", "Cache-Control: private, no-store");
+    reply_contains(address, "GET", "/private/26", "Cookie: session=valid\r\nIf-None-Match: \"old\", W/\"v1\"\r\n",
+                   " 304 ", "Cache-Control: private, no-cache");
+    reply_contains(address, "HEAD", "/private/26", "Cookie: session=valid\r\n", " 200 ", "Vary: Cookie, Authorization");
     assert(atomic_load(&blob_fetches) == 6);
+    reply_contains(address, "GET", "/private/26", "Cookie: session=valid\r\nIf-None-Match: \"old\"\r\n",
+                   "Cache-Control: private, no-cache", "\r\n\r\nabcdefghijklmnopqrstuvwxyz");
+    assert(atomic_load(&blob_fetches) == 7);
     remote.get_range = NULL;
     reply_contains(address, "GET", "/blob/26", "Range: bytes=2-\r\n", " 200 ", "Content-Length: 26\r\n");
     assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
@@ -733,10 +754,12 @@ static void blob_transport(void)
     bare_local_blobs *local;
     assert(bare_local_blobs_open(directory, 64, &local) == BARE_OK);
     bare_blob_driver blobs = bare_local_blobs_interface(local);
-    const bare_app local_app = {.routes = routes, .route_count = 1, .context = &blobs};
+    const bare_app local_app = {.routes = routes, .route_count = 2, .authorize = csrf_guard, .context = &blobs};
     assert(bare_server_start(&local_app, &(bare_server_options){.file_io = true}, &server) == BARE_OK);
     address = bare_server_address(server);
     reply_contains(address, "GET", "/blob/0", "Range: bytes=24-\r\n", "Content-Range: bytes 24-25/26", "yz");
+    reply_contains(address, "GET", "/private/0", "Cookie: session=valid\r\nIf-None-Match: \"v1\"\r\n",
+                   " 304 ", "Cache-Control: private, no-cache");
     assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
     bare_local_blobs_close(local);
     assert(!unlink(filename) && !rmdir(directory));

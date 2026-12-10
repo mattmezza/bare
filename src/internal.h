@@ -24,6 +24,7 @@ struct bare_response {
     const char *content_type;
     bare_str body;
     bool body_borrowed;
+    bool private_revalidate;
     bare_header headers[BARE_LIMIT_RESPONSE_HEADERS];
     size_t header_count;
     bare_request *request;

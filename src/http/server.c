@@ -637,7 +637,10 @@ static void send_response(request_work *work, uint64_t now, bool expired)
         }
         evhttp_add_header(headers, header->name, header->value);
     }
-    if (!has_cache_control) {
+    if (response->private_revalidate) {
+        evhttp_add_header(headers, "Cache-Control", "private, no-cache");
+        evhttp_add_header(headers, "Vary", "Cookie, Authorization");
+    } else if (!has_cache_control) {
         evhttp_add_header(headers, "Cache-Control", "private, no-store");
     }
 

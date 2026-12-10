@@ -1,5 +1,9 @@
 # bare release notes
 
+## 0.9.5
+
+Use `.private_revalidate` on file and blob replies with a strong ETag to allow browser-private caching with authorization on each revalidation. Existing protected responses keep their no-store policy. Remote blob replies can answer a matching validator without fetching the stored bytes. [File replies](connections.md#send-a-download)
+
 ## 0.9.4
 
 Serve embedded assets up to 16 MiB per representation with `bare_asset_reply()`. The HTTP server sends them from static storage. Generated responses continue to use the configured `max_response` limit. [Asset embedding](html.md#serve-css-and-scripts)
