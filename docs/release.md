@@ -1,5 +1,9 @@
 # bare release notes
 
+## 0.9.3
+
+Static builds on Alpine 3.23 keep bare’s C17 and warning flags on bare targets. libevent and libcurl inherit the caller’s compiler flags, so their CMake probes can detect the POSIX functions provided by musl.
+
 ## 0.9.2
 
 `tools/embed.py` can package templates and CSS without htmx. A separate `--assets` mode embeds a list of browser files, including manifests, fonts and icons, as a `bare_named_asset` table. The generated entries include a MIME type, ETag and gzip when compression saves space. [Asset embedding](html.md#serve-css-and-scripts)
@@ -155,12 +159,12 @@ See [the roadmap](roadmap.md) for prioritized additions and the application work
 
 ## Artifacts
 
-`BARE_PACKAGE_DIR=dist/0.9.2 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
+`BARE_PACKAGE_DIR=dist/0.9.3 tools/package.sh` assembles the source archive and three Linux bundles with `SHA256SUMS`. Each binary archive carries its source revision, dependency metadata, notices, deployment guide and versioned skill. For the dependency update path, see [third-party notices](../third_party/NOTICE.md).
 
 For a new release, synchronize the version in the public header, CLI and bundled skill. Run the tests on the tagged source and push the annotated version tag. The Linux release workflow builds and smoke-tests each native target, packages the four archives and checksums, and records the originating revision. Run it with publishing off to review the bundles as workflow artifacts or enable publishing to create the GitHub release. The package step can also run locally after the static build and smoke scripts in this checkout.
 
 ```sh
-gh workflow run release.yml -f tag=v0.9.2 -f publish=false
+gh workflow run release.yml -f tag=v0.9.3 -f publish=false
 ```
 
 [Linux release workflow](../.github/workflows/release.yml) · [Published downloads](https://github.com/mattmezza/bare/releases)
