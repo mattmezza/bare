@@ -16,6 +16,7 @@
 - A text or integer field can name an app C function with `check` for a semantic rule. It reports `invalid` when it returns false. [App checks](validation.md#add-an-app-check)
 - Upgrade notes: contracts without the new keys generate the same C and bind as before. A machine API route now binds a URL-encoded body instead of reporting `media_type`, and OpenAPI lists that media type for it.
 - JSON and form bodies bound by contracts and forms are now limited only by the server's `max_body` (at most 1 MiB) instead of a fixed 64 KiB.
+- A text field's `max` can be up to 1 MiB, matching the largest `max_body`, instead of 64 KiB.
 
 ## 0.8.1
 

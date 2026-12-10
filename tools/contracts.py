@@ -57,8 +57,8 @@ def field_rules(source, where, identifier, typ, spec, common, checks):
     if typ == "text":
         minimum, maximum = spec.get("min", 0), spec.get("max")
         if (type(minimum) is not int or type(maximum) is not int or
-                not 0 <= minimum <= maximum or not 1 <= maximum <= 65536):
-            fail(source, where, "text requires 0 <= min <= max, with max between 1 and 65536")
+                not 0 <= minimum <= maximum or not 1 <= maximum <= 1048576):
+            fail(source, where, "text requires 0 <= min <= max, with max between 1 and 1048576")
         if minimum:
             rules.append(f".min_bytes = {minimum}")
         nonblank = spec.get("nonblank", False)
