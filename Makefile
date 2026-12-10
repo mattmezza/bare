@@ -7,7 +7,8 @@ BUILD ?= build
 override BUILD := $(abspath $(BUILD))
 CFLAGS ?= -O2 -g
 override CPPFLAGS += -D_GNU_SOURCE -Iinclude -Isrc -I$(BUILD)/deps/sqlite -I$(BUILD)/deps/yyjson -I$(BUILD)/deps/$(EVENT_VARIANT)/source/include -I$(BUILD)/deps/$(EVENT_VARIANT)/build/include $(shell $(PKG_CONFIG) --cflags libcrypto)
-override CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
+# Keep bare's compiler policy out of the flags inherited by dependency probes.
+override BARE_CFLAGS = $(CFLAGS) -std=c17 -Wall -Wextra -Wpedantic -Werror -pthread
 CRYPTO_LIBS ?= $(shell $(PKG_CONFIG) --libs libcrypto)
 ifeq ($(TLS),1)
 override CPPFLAGS += -DBARE_ENABLE_TLS
@@ -50,7 +51,7 @@ $(BUILD)/bare: tools/bare.py | $(BUILD)
 
 $(BUILD)/%.o: src/%.c | $(BUILD)
 	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/deps/sqlite/.sha256: tools/dependencies.py third_party/versions.json | $(BUILD)
 	$(PYTHON) tools/dependencies.py sqlite $(BUILD)/deps/sqlite
@@ -60,11 +61,11 @@ $(BUILD)/deps/yyjson/.sha256: tools/dependencies.py third_party/versions.json | 
 
 $(BUILD)/codec/contract.o $(BUILD)/auth/identity.o $(BUILD)/db/outbox.o $(BUILD)/telemetry/otlp.o $(BUILD)/telemetry/log.o: $(BUILD)/deps/yyjson/.sha256
 $(BUILD)/yyjson.o: $(BUILD)/deps/yyjson/.sha256
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -c $(BUILD)/deps/yyjson/yyjson.c -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) -Wno-error -c $(BUILD)/deps/yyjson/yyjson.c -o $@
 
 $(BUILD)/db/sqlite.o: $(BUILD)/deps/sqlite/.sha256
 $(BUILD)/sqlite3.o: $(BUILD)/deps/sqlite/.sha256
-	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-error -DSQLITE_THREADSAFE=2 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) -Wno-error -DSQLITE_THREADSAFE=2 -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_OMIT_LOAD_EXTENSION \
 	    -DSQLITE_DQS=0 -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2 -DSQLITE_ENABLE_FTS5 -c $(BUILD)/deps/sqlite/sqlite3.c -o $@
 
 $(BUILD)/sqlite3.o: Makefile
@@ -81,7 +82,7 @@ $(BUILD)/http/websocket.o: private override CPPFLAGS += -I$(BUILD)/deps/wslay -I
 
 .PHONY: FORCE
 $(BUILD)/configuration: FORCE | $(BUILD)
-	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(IMAGES)' '$(CC)' '$(CFLAGS)' '$(CPPFLAGS)' > $@.tmp
+	@printf '%s\n' '$(PROFILE)' '$(TLS)' '$(NETWORK)' '$(IMAGES)' '$(CC)' '$(BARE_CFLAGS)' '$(CPPFLAGS)' > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 $(LIB_OBJECTS): $(BUILD)/configuration
@@ -103,31 +104,31 @@ $(BUILD)/libbare.a: $(LIB_OBJECTS) $(EVENT_ARCHIVE) $(WSLAY_ARCHIVE) $(CURL_ARCH
 	mv $@.tmp $@
 
 $(BUILD)/embedded: examples/embedded/main.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(BUILD)/cache-example: examples/cache/main.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 cache-example: $(BUILD)/cache-example
 	$(BUILD)/cache-example
 
 $(BUILD)/http-client-example: examples/http-client/main.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 http-client-example: $(BUILD)/http-client-example
 	$(BUILD)/http-client-example
 
 $(BUILD)/runtime-test: tests/runtime.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(BUILD)/contracts-test/contracts.gen.c $(BUILD)/contracts-test/contracts.gen.h &: tests/contracts/contracts.json tools/contracts.py
 	$(PYTHON) tools/contracts.py $< $(BUILD)/contracts-test --display-source tests/contracts/contracts.json
 
 $(BUILD)/contracts-test/test: tests/contracts/main.c $(BUILD)/contracts-test/contracts.gen.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) -I$(BUILD)/contracts-test $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) -I$(BUILD)/contracts-test $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 $(BUILD)/fuzz: tests/fuzz.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -fsanitize=fuzzer $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) -fsanitize=fuzzer $^ $(LDLIBS) -o $@
 
 .PHONY: fuzz
 fuzz: $(BUILD)/fuzz
@@ -136,13 +137,13 @@ fuzz: $(BUILD)/fuzz
 	$(BUILD)/fuzz $(BUILD)/fuzz-corpus -runs=10000 -max_len=4096
 
 $(BUILD)/drivers-test: tests/drivers.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 
 ifeq ($(NETWORK),1)
 .PHONY: network-probe
 network-probe: $(BUILD)/network-probe
 $(BUILD)/network-probe: tests/network_probe.c $(BUILD)/libbare.a
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
+	$(CC) $(CPPFLAGS) $(BARE_CFLAGS) $(LDFLAGS) $^ $(LDLIBS) -o $@
 endif
 
 check: all
