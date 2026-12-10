@@ -23,6 +23,7 @@ struct bare_response {
     int code;
     const char *content_type;
     bare_str body;
+    bool body_borrowed;
     bare_header headers[BARE_LIMIT_RESPONSE_HEADERS];
     size_t header_count;
     bare_request *request;

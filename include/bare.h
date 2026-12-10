@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define BARE_VERSION "0.9.3"
+#define BARE_VERSION "0.9.4"
 
 typedef struct bare_request bare_request;
 typedef struct bare_response bare_response;
@@ -144,7 +144,7 @@ typedef struct {
     unsigned websocket_idle_ms; /* Time without inbound bytes. */
     size_t max_body;
     size_t max_headers;
-    size_t max_response;
+    size_t max_response;        /* Generated response ceiling. Defaults to 1 MiB, maximum 1 MiB. */
     bare_host_dispatcher dispatch_to_host;
     void *host_context;
     bool log_requests;          /* Log redacted HTTP completions. Defaults to JSON stderr when no logger is given. */

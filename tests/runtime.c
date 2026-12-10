@@ -859,6 +859,48 @@ static void assets(void)
     bare_test_response_destroy(&response);
 }
 
+static const char large_asset_bytes[1024 * 1024 + 1] = "embedded asset";
+
+static bare_response *large_asset_page(bare_request *request)
+{
+    static const bare_asset asset = {.content_type = "application/octet-stream",
+        .data = {large_asset_bytes, sizeof(large_asset_bytes)}, .etag = "\"large\""};
+    return bare_asset_reply(request, &asset, true);
+}
+
+static bare_response *large_generated_page(bare_request *request)
+{
+    return bare_reply(request, 200, "application/octet-stream",
+        (bare_str){large_asset_bytes, sizeof(large_asset_bytes)});
+}
+
+static void large_assets(void)
+{
+    const bare_route routes[] = {
+        {.method = BARE_GET, .path = "/model", .access = BARE_PUBLIC, .handler = large_asset_page},
+        {.method = BARE_GET, .path = "/generated", .access = BARE_PUBLIC, .handler = large_generated_page},
+    };
+    const bare_app app = {.routes = routes, .route_count = sizeof(routes) / sizeof(*routes)};
+    bare_server *server;
+    assert(bare_server_start(&app, NULL, &server) == BARE_OK);
+    const char *address = bare_server_address(server);
+    expect(send_request(address, "HEAD", "/model", "\r\n"), "Content-Length: 1048577", true);
+    expect(send_request(address, "GET", "/model", "If-None-Match: \"large\"\r\n\r\n"), " 304 ", true);
+    expect(send_request(address, "GET", "/generated", "\r\n"), " 500 ", true);
+    int fd = send_request(address, "GET", "/model", "\r\n");
+    size_t total = 0;
+    for (;;) {
+        char block[4096];
+        ssize_t received = read(fd, block, sizeof(block));
+        assert(received >= 0);
+        if (!received) break;
+        total += (size_t)received;
+    }
+    assert(total > sizeof(large_asset_bytes) && total < sizeof(large_asset_bytes) + 4096);
+    close(fd);
+    assert(bare_server_stop(server, 2000) == BARE_OK && bare_server_destroy(server) == BARE_OK);
+}
+
 static void shared_writers(void)
 {
     char directory[] = "build/bare-writers-XXXXXX";
@@ -1418,6 +1460,7 @@ int main(void)
     metrics_queue_wait();
     middleware();
     assets();
+    large_assets();
     shared_writers();
     db_helpers();
     db_memory_temp();

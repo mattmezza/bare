@@ -247,7 +247,7 @@ bare_response *bare_asset_reply(bare_request *request, const bare_asset *asset, 
     const char *etag = asset ? asset->etag : NULL;
     size_t size = etag ? strlen(etag) : 0;
     if (!asset || (asset->data.len && !asset->data.data) || (asset->gzip.len && !asset->gzip.data) ||
-        asset->data.len > request->max_response || asset->gzip.len > request->max_response ||
+        asset->data.len > BARE_ASSET_MAX || asset->gzip.len > BARE_ASSET_MAX ||
         (etag && (size < 3 || size > 256 || etag[0] != '"' || etag[size - 1] != '"' ||
                   memchr(etag + 1, '"', size - 2) || !bare_valid_header("ETag", etag))))
         return bare_error(request, BARE_INVALID);
@@ -258,7 +258,10 @@ bare_response *bare_asset_reply(bare_request *request, const bare_asset *asset, 
                  none_match(bare_request_header(request, "If-None-Match"), tag);
     bare_response *response = bare_reply(request, fresh ? 304 : 200, asset->content_type, BARE_STR(""));
     if (!response) return bare_error(request, BARE_INTERNAL);
-    if (!fresh) response->body = gzip ? asset->gzip : asset->data;
+    if (!fresh) {
+        response->body = gzip ? asset->gzip : asset->data;
+        response->body_borrowed = true;
+    }
     if ((etag && bare_response_header(response, "ETag", tag) != BARE_OK) ||
         (gzip && !fresh && bare_response_header(response, "Content-Encoding", "gzip") != BARE_OK) ||
         (asset->gzip.len && bare_response_header(response, "Vary", "Accept-Encoding") != BARE_OK))

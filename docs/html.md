@@ -108,7 +108,7 @@ Embed your project's own scripts, manifest, fonts or icons in a separate source 
 python3 tools/embed.py build/browser.gen.c --assets build/app.js assets/manifest.webmanifest assets/icon.png
 ```
 
-Compile the generated source alongside the app. It exports `app_assets` as an array of `bare_named_asset` and `app_asset_count` as a `size_t`. Each entry contains the file's basename and a `bare_asset` with the original bytes, MIME type and ETag. Pass the matched entry's `.asset` to `bare_asset_reply()`. Basenames must be unique and use letters, digits, underscores, hyphens or dots. The embedder adds gzip for compressible types when it saves space.
+Compile the generated source alongside the app. It exports `app_assets` as an array of `bare_named_asset` and `app_asset_count` as a `size_t`. Each entry contains the file's basename and a `bare_asset` with the original bytes, MIME type and ETag. Pass the matched entry's `.asset` to `bare_asset_reply()`. Basenames must be unique and use letters, digits, underscores, hyphens or dots. The embedder adds gzip for compressible types when it saves space. Each representation can be up to 16 MiB and is sent directly from the asset's static storage. Generated responses still use the server's `max_response` setting.
 
 ```c
 static bare_response *css(bare_request *request)

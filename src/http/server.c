@@ -690,7 +690,12 @@ static void send_response(request_work *work, uint64_t now, bool expired)
     }
 
     struct evbuffer *body = evbuffer_new();
-    if (!body || evbuffer_add(body, response->body.data, response->body.len)) {
+    int added = -1;
+    if (body)
+        added = response->body_borrowed && response->body.len
+            ? evbuffer_add_reference(body, response->body.data, response->body.len, NULL, NULL)
+            : evbuffer_add(body, response->body.data, response->body.len);
+    if (added) {
         if (body) {
             evbuffer_free(body);
         }
