@@ -150,6 +150,7 @@ test: check $(BUILD)/runtime-test $(BUILD)/drivers-test $(BUILD)/contracts-test/
 	$(BUILD)/runtime-test
 	$(BUILD)/contracts-test/test
 	$(PYTHON) tests/contracts/check_generator.py
+	$(PYTHON) tests/check_embed.py
 	$(BUILD)/drivers-test
 clean:
 	rm -rf -- $(BUILD)

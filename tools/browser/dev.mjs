@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { chromium } from 'playwright';
@@ -31,7 +31,12 @@ try {
   run(bare, ['new', project, '--starter', 'team'], directory);
   run(bare, ['build'], project);
   run(join(project, 'build/app'), ['migrate', 'apply'], project);
-  supervisor = spawn(bare, ['dev'], { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const frontend = join(project, 'pwa', 'nested');
+  await mkdir(frontend, { recursive: true });
+  const component = join(frontend, 'Example.svelte');
+  await writeFile(component, '<p>Before</p>\n');
+  supervisor = spawn(bare, ['dev', '--watch', 'pwa/**/*.svelte', '--watch', 'pwa/**/*.js'],
+    { cwd: project, env, stdio: ['ignore', 'pipe', 'pipe'] });
   supervisor.stdout.on('data', bytes => { logs += bytes; });
   supervisor.stderr.on('data', bytes => { logs += bytes; });
   const end = Date.now() + 180000;
@@ -83,7 +88,17 @@ try {
     ['mail', 'preview', 'invitation', 'en', 'text'], { cwd: project, env, encoding: 'utf8', timeout: 5000 });
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /Preview fixture updated/);
-  console.log('Dev: authenticated SSE, web assets, C rebuilds and mail templates pass with last-good recovery');
+
+  await writeFile(component, '<p>After</p>\n');
+  await wait(() => (logs.match(/^Reload generation /gm) ?? []).length === 5);
+  const script = join(frontend, 'entry.js');
+  await writeFile(script, 'export const ready = true;\n');
+  await wait(() => (logs.match(/^Reload generation /gm) ?? []).length === 6);
+  await rm(script);
+  await wait(() => (logs.match(/^Reload generation /gm) ?? []).length === 7);
+  assert.equal((logs.match(/^listening /gm) ?? []).length, 6);
+  assert.equal((await (await fetch(`${base}/health/live`)).json()).status, 'recovered');
+  console.log('Dev: authenticated SSE, web assets, C rebuilds, mail templates and extra source globs pass with last-good recovery');
 } catch (error) {
   console.error(logs.slice(-14000));
   throw error;

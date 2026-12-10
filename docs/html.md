@@ -100,6 +100,16 @@ Use a template when the page is mostly fixed markup with a few values, and the b
 
 The build embeds the compiled Tailwind CSS, htmx and, in the webmaster starter, Alpine. Each comes with a `bare_asset` that holds the bytes, a gzip copy and a content hash ETag. Reply with it from a public GET route.
 
+When using a custom browser build, pass only the standard assets you serve. For example, `python3 tools/embed.py build/assets.gen.c --templates templates --css build/app.css` embeds templates and CSS. Add `--htmx`, `--alpine` or `--file-script` when the app uses the corresponding assets.
+
+Embed your project's own scripts, manifest, fonts or icons in a separate source file.
+
+```sh
+python3 tools/embed.py build/browser.gen.c --assets build/app.js assets/manifest.webmanifest assets/icon.png
+```
+
+Compile the generated source alongside the app. It exports `app_assets` as an array of `bare_named_asset` and `app_asset_count` as a `size_t`. Each entry contains the file's basename and a `bare_asset` with the original bytes, MIME type and ETag. Pass the matched entry's `.asset` to `bare_asset_reply()`. Basenames must be unique and use letters, digits, underscores, hyphens or dots. The embedder adds gzip for compressible types when it saves space.
+
 ```c
 static bare_response *css(bare_request *request)
 {

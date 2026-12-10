@@ -16,7 +16,7 @@ import urllib.request
 
 FILE = Path(__file__).resolve()
 ROOT = FILE.parents[1]
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 STARTERS = {
     "minimal": "a small C server and a route test (default)",
     "rest-api": "typed JSON, bearer authentication, SQLite, and OpenAPI",
@@ -84,13 +84,14 @@ def fingerprint(files):
     return result
 
 
-def changes(folder):
+def changes(folder, watch):
     return (
         fingerprint([*folder.glob("*.c"), *folder.glob("*.h"), folder / "Makefile", folder / "starter.mk",
                      *folder.glob("features/**/*.c"), *folder.glob("features/**/*.h"),
                      *folder.glob("features/**/*.inc"),
                      *folder.glob("mail_templates/*/*/*"),
                      *folder.glob("assets/*.js"),
+                     *(path for pattern in watch for path in folder.glob(pattern) if path.is_file()),
                      folder / "contracts.json", *ROOT.glob("src/**/*.c"), *ROOT.glob("src/**/*.h"),
                      *ROOT.glob("include/*.h"), *ROOT.glob("tools/scaffolds/reload/*.[ch]")]),
         fingerprint([*folder.glob("templates/*.html"), *folder.glob("features/*/*.html"),
@@ -151,7 +152,7 @@ def ready(child, address):
     return False
 
 
-def dev(folder):
+def dev(folder, watch):
     from tempfile import TemporaryDirectory
 
     def interrupted(*_):
@@ -198,7 +199,7 @@ def dev(folder):
 
         try:
             good = None
-            state = changes(folder)
+            state = changes(folder, watch)
             if rebuild(True):
                 good = install_build()
                 if browser:
@@ -206,12 +207,12 @@ def dev(folder):
                 child = launch(good)
             while True:
                 time.sleep(0.2)
-                updated = changes(folder)
+                updated = changes(folder, watch)
                 if updated == state:
                     continue
                 while True:
                     time.sleep(0.25)
-                    next_state = changes(folder)
+                    next_state = changes(folder, watch)
                     if next_state == updated:
                         break
                     updated = next_state
@@ -270,7 +271,9 @@ def main():
     explain.add_argument("method", choices=("GET", "POST", "PUT", "PATCH", "DELETE"))
     explain.add_argument("path")
     explain.add_argument("--json", action="store_true")
-    subs.add_parser("dev")
+    development = subs.add_parser("dev")
+    development.add_argument("--watch", action="append", default=[], metavar="GLOB",
+                             help="rebuild when a file matching this project-relative glob changes (repeatable)")
     doctor = subs.add_parser("doctor")
     doctor.add_argument("--profile", default="native", choices=("native", "api", "static"))
     doctor.add_argument("--probe", action="store_true", help="check the configured SMTP relay and S3 bucket")
@@ -305,7 +308,9 @@ def main():
         write_crud(folder, args.name, args.field)
         return
     if args.verb == "dev":
-        dev(folder)
+        if any(not pattern or Path(pattern).is_absolute() for pattern in args.watch):
+            development.error("--watch expects a glob relative to the project")
+        dev(folder, args.watch)
         return
     profile = getattr(args, "profile", "native")
     out = folder / "build" if folder != ROOT / "starters/team" else ROOT / "build/team"

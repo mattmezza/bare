@@ -10,6 +10,14 @@ Run `bare dev` in the generated app. Apply migrations first if the app has a dat
 | A C edit with a compiler error | Prints the compiler diagnostic and continues serving the last healthy child |
 | SQL under `migrations/` | Prints the commands for reviewing and applying the migration |
 
+For sources built by your project's Makefile, add a quoted `--watch` glob for each set of files. These paths are relative to the project root. `**` matches nested directories.
+
+```sh
+bare dev --watch 'pwa/**/*.svelte' --watch 'pwa/**/*.js'
+```
+
+Declare those files as dependencies of your generated assets in Make so the rebuild includes the edits. When a matching file is created, changed or removed, the supervisor runs the same build and readiness check as for a C edit.
+
 In Webmaster and Team, an open document subscribes to the local reload endpoint over authenticated SSE. When it reconnects after a restart, it compares the active generation and refreshes if needed. The reload route and script are compiled only for development. The application WebSocket API works independently. [WebSocket and file API guide](connections.md)
 
 ## Follow a feature from HTTP to SQLite
